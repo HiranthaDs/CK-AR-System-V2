@@ -4,12 +4,23 @@ set local lock_timeout = '10s';
 set local statement_timeout = '120s';
 set local app.erp_rpc_guard = 'enabled';
 
-update public.employees e
-set employee_no = c.code || '-EMP-' || pg_catalog.substring(e.employee_no from '^CKP ([0-9]+)$')
-from public.companies c
-where c.id = e.company_id
-  and c.code in ('CK', 'AR')
-  and e.employee_no ~ '^CKP [0-9]+$';
+do $backfill$
+declare
+  v_company record;
+begin
+  for v_company in
+    select id, code from public.companies where code in ('CK', 'AR')
+  loop
+    perform pg_catalog.set_config('app.current_company_id', v_company.id::text, true);
+    update public.employees e
+    set employee_no = v_company.code || '-EMP-' ||
+      pg_catalog.substring(e.employee_no, '^CKP ([0-9]+)$')
+    where e.company_id = v_company.id
+      and e.employee_no ~ '^CKP [0-9]+$';
+  end loop;
+  perform pg_catalog.set_config('app.current_company_id', '', true);
+end;
+$backfill$;
 
 create function private.assign_company_employee_number()
 returns trigger
@@ -30,8 +41,8 @@ begin
   perform pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtextextended('employee-number:' || new.company_id::text, 0)
   );
-  select coalesce(pg_catalog.max(pg_catalog.substring(e.employee_no from
-    ('^' || v_prefix || '([0-9]+)$'))::bigint), 0) + 1
+  select coalesce(pg_catalog.max(pg_catalog.substring(e.employee_no,
+    '^' || v_prefix || '([0-9]+)$')::bigint), 0) + 1
     into v_next
   from public.employees e
   where e.company_id = new.company_id and e.employee_no like v_prefix || '%';
