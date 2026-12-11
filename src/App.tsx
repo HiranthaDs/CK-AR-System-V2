@@ -1,10 +1,13 @@
-import { lazy, Suspense, type ReactNode } from 'react'
+import { lazy, Suspense, useState, type ReactNode } from 'react'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import { useAuth } from './auth/AuthProvider'
 import { LoadingState } from './components/UI'
 import { AppShell } from './layout/AppShell'
 import { canUseNavigation, useAppContext } from './layout/AppShell'
 import { companyPath, getCompanyPortal } from './lib/companyPortal'
+import { setActiveCompanyId } from './lib/api'
+import { createBusinessQueryClient } from './lib/queryClient'
 
 const LoginPage = lazy(() => import('./auth/LoginPage').then((module) => ({ default: module.LoginPage })))
 const DashboardPage = lazy(() => import('./pages/DashboardPage').then((module) => ({ default: module.DashboardPage })))
@@ -26,7 +29,15 @@ function ProtectedApp() {
   if (loading) return <div className="full-page-state"><LoadingState label="Restoring secure session..." /></div>
   if (!portal) return <Navigate to="/login" replace />
   if (!session) return <Navigate to={companyPath(portal.routeCode, 'login')} state={{ from: location.pathname }} replace />
-  return <AppShell />
+  return <CompanyWorkspace key={`${session.user.id}:${portal.companyId}`} companyId={portal.companyId} />
+}
+
+function CompanyWorkspace({ companyId }: { companyId: string }) {
+  const [queryClient] = useState(createBusinessQueryClient)
+  // Set the request context before any child query runs. A new workspace also
+  // gets a new cache, so records from another company cannot be reused.
+  setActiveCompanyId(companyId)
+  return <QueryClientProvider client={queryClient}><AppShell /></QueryClientProvider>
 }
 
 function PortalIndex() {

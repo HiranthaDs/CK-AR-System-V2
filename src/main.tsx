@@ -1,8 +1,8 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ApiError } from './lib/api'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { createBusinessQueryClient } from './lib/queryClient'
 import { configurationError } from './lib/supabase'
 import { AuthProvider } from './auth/AuthProvider'
 import { ToastProvider } from './components/Toast'
@@ -17,24 +17,7 @@ favicon.rel = 'icon'
 favicon.href = BRAND_LOGO_URL
 if (!favicon.parentNode) document.head.appendChild(favicon)
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      // Business data remains memory-only. Only the encrypted-in-transit Supabase
-      // session tokens are persisted by the auth client.
-      staleTime: 10_000,
-      gcTime: 2 * 60_000,
-      refetchOnWindowFocus: true,
-      refetchOnReconnect: true,
-      refetchOnMount: 'always',
-      retry: (failureCount, error) => {
-        if (error instanceof ApiError && error.status >= 400 && error.status < 500) return false
-        return failureCount < 2
-      },
-    },
-    mutations: { retry: false },
-  },
-})
+const queryClient = createBusinessQueryClient()
 
 const apiConfigurationError = null
 

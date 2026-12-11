@@ -2352,7 +2352,7 @@ function EmployeeDialog({
             }
             error={form.formState.errors.employee_no?.message}
           >
-            <Input readOnly placeholder="CKP 001 · assigned on save" {...form.register('employee_no')} />
+            <Input readOnly placeholder="CK-EMP-001 or AR-EMP-001 · assigned on save" {...form.register('employee_no')} />
           </Field>
           <Field label="Full name" required error={form.formState.errors.name?.message}>
             <Input {...form.register('name')} />
