@@ -1,0 +1,67 @@
+name: Apply production Supabase migrations
+
+on:
+  push:
+    branches: [main]
+    paths: ['supabase/migrations/**']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: List pending migrations without applying them
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-supabase-migrations
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 15
+    env:
+      PRODUCTION_PROJECT_REF: wnutabervhntqceselwf
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '22'
+
+      - name: Verify the production target and list pending migrations
+        env:
+          PRODUCTION_SUPABASE_DB_URL: ${{ secrets.PRODUCTION_SUPABASE_DB_URL }}
+        run: |
+          node --input-type=module <<'JS'
+          const connection = process.env.PRODUCTION_SUPABASE_DB_URL
+          if (!connection) {
+            console.error('Set PRODUCTION_SUPABASE_DB_URL in the GitHub production environment.')
+            process.exit(1)
+          }
+          const url = URL.parse(connection)
+          const project = process.env.PRODUCTION_PROJECT_REF
+          const direct = url?.hostname === `db.${project}.supabase.co`
+          const sessionPooler = url?.hostname.endsWith('.pooler.supabase.com') && url.username.endsWith(`.${project}`)
+          const targetOverride = ['host', 'hostaddr', 'port', 'user', 'dbname', 'service'].some((key) => url?.searchParams.has(key))
+          const sslModes = url?.searchParams.getAll('sslmode') ?? []
+          if (!url || !['postgres:', 'postgresql:'].includes(url.protocol) || !url.password ||
+              url.pathname !== '/postgres' || (url.port && url.port !== '5432') || (!direct && !sessionPooler) || targetOverride ||
+              sslModes.length !== 1 || !['require', 'verify-ca', 'verify-full'].includes(sslModes[0])) {
+            console.error('Use the production project Postgres URI on port 5432 with TLS enabled.')
+            process.exit(1)
+          }
+          JS
+          npx --yes supabase@2.122.1 db push --db-url "$PRODUCTION_SUPABASE_DB_URL" --dry-run
+
+      - name: Apply pending migrations
+        if: github.event_name == 'push' || inputs.dry_run == false
+        env:
+          PRODUCTION_SUPABASE_DB_URL: ${{ secrets.PRODUCTION_SUPABASE_DB_URL }}
+        run: npx --yes supabase@2.122.1 db push --db-url "$PRODUCTION_SUPABASE_DB_URL" --yes

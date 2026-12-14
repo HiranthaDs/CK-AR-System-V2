@@ -57,6 +57,8 @@ npx supabase@2.122.1 db push --linked
 
 Run the SQL checks in `supabase/tests/` against a non-production project before cutover. Disable public signup in Supabase Auth. Configure custom SMTP and the checked-in `supabase/templates/recovery.html` template when six-digit recovery PIN delivery is required.
 
+The [production migration workflow](.github/workflows/supabase-migrations.yml) applies pending schema migrations when migration files change on `main`. Configure the database URL secret and run the first dry run using the [production cutover guide](docs/ATTENDANCE_PLAN.md#11-production-cutover).
+
 ## Local setup
 
 Copy `.env.example` to `.env.local` and set:
