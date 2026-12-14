@@ -51,6 +51,12 @@ export const READABLE_SOURCES = new Set([
   'catalog_api_credentials',
   'company_shift_settings',
   'employee_salary_advance_view',
+  'company_attendance_settings',
+  'attendance_register',
+  'attendance_assignments',
+  'attendance_punches',
+  'fingerprint_sync_settings',
+  'fingerprint_sync_jobs',
 ])
 
 const TIEBREAKERS = {
@@ -102,6 +108,12 @@ const TIEBREAKERS = {
   catalog_api_credentials: 'id',
   company_shift_settings: 'company_id',
   employee_salary_advance_view: 'id',
+  company_attendance_settings: 'company_id',
+  attendance_register: 'id',
+  attendance_assignments: 'id',
+  attendance_punches: 'id',
+  fingerprint_sync_settings: 'company_id',
+  fingerprint_sync_jobs: 'id',
 }
 
 const UNSCOPED = new Set([

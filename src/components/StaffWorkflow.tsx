@@ -32,6 +32,7 @@ import {
   titleCase,
 } from '../lib/format'
 import type {
+  AttendanceDay,
   DailyWork,
   Employee,
   MutationReceipt,
@@ -41,6 +42,8 @@ import type {
   ShiftSettings,
 } from '../types/api'
 import { ActionMenu } from './ActionMenu'
+import { AttendanceReview } from './AttendanceWorkspace'
+import { attendanceLabel } from '../lib/attendance'
 import { Dialog } from './Dialog'
 import { RemoteSelect } from './RemoteSelect'
 import {
@@ -164,15 +167,31 @@ type DailyLogFilter = 'all' | 'present' | 'absent' | 'late' | 'ot'
 export function EmployeeDailyLogDialog({
   employee,
   year,
+  company,
+  attendanceEnabled,
+  supervisor,
+  onEdit,
   onClose,
 }: {
   employee: Employee | null
   year: number
+  company: string
+  attendanceEnabled: boolean
+  supervisor: boolean
+  onEdit?: ((work: DailyWork, attendance: AttendanceDay | null) => void) | undefined
   onClose: () => void
 }) {
   const [month, setMonth] = useState(() => monthForFiscalYear(year, localIsoMonth()))
   const [filter, setFilter] = useState<DailyLogFilter>('all')
   const range = rangeForMonth(month)
+  const [reviewing, setReviewing] = useState<AttendanceDay | null>(null)
+  const attendanceQuery = useQuery({
+    queryKey: ['attendance-days', company, employee?.id, month, 'log'],
+    queryFn: ({ signal }) => api.list<AttendanceDay>('/attendance/days', {
+      ...range, employee_id: employee!.id, page_size: 100,
+    }, signal),
+    enabled: !!employee && attendanceEnabled,
+  })
   const workQuery = useQuery({
     queryKey: ['employee-daily-log', 'work', employee?.id, month],
     queryFn: ({ signal }) =>
@@ -214,18 +233,20 @@ export function EmployeeDailyLogDialog({
         .filter((item) => item.status !== 'reversed')
         .map((item) => [item.work_date, item]),
     )
+    const attendanceByDate = new Map((attendanceQuery.data?.items ?? []).map((item) => [item.work_date, item]))
     const days = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate()
     return Array.from({ length: days }, (_, index) => {
       const date = `${month}-${String(index + 1).padStart(2, '0')}`
       const work = workByDate.get(date)
       const overtime = otByDate.get(date)
+      const attendance = attendanceByDate.get(date) ?? null
       const absent = Boolean(work?.is_absent)
       const present = Boolean(work) && !absent
-      const late = Boolean(work && !absent && work.is_late)
+      const late = Boolean(work && !absent && (attendance ? attendance.late_minutes : work.is_late))
       const otHours = overtime ? numberValue(overtime.hours) : numberValue(work?.night_ot_hours)
-      return { date, work, absent, present, late, otHours }
+      return { date, work, absent, present, late, otHours, attendance }
     })
-  }, [month, workQuery.data?.items, overtimeQuery.data?.items])
+  }, [month, workQuery.data?.items, overtimeQuery.data?.items, attendanceQuery.data?.items])
   const visibleRows = rows.filter(
     (row) =>
       filter === 'all' ||
@@ -243,7 +264,7 @@ export function EmployeeDailyLogDialog({
     <Dialog
       open={Boolean(employee)}
       title={`${employee?.name ?? 'Employee'} · ${monthLabel(month)} Log`}
-      description="Attendance, time, OT, activity, and notes from actual Daily Work records. Financial values are excluded."
+      description="Attendance, time, OT, activity, and notes from actual Daily Work records. Review dated attendance and any approved changes."
       size="workspace"
       onClose={onClose}
       footer={
@@ -349,7 +370,7 @@ export function EmployeeDailyLogDialog({
               </tr>
             </thead>
             <tbody>
-              {visibleRows.map(({ date, work, absent, present, late, otHours }) => (
+              {visibleRows.map(({ date, work, absent, present, late, otHours, attendance }) => (
                 <tr key={date}>
                   <td data-label="Date">
                     <strong>
@@ -362,8 +383,13 @@ export function EmployeeDailyLogDialog({
                   </td>
                   <td data-label="Attendance">
                     <Badge tone={absent ? 'danger' : late ? 'warning' : present ? 'success' : 'neutral'}>
-                      {absent ? 'Absent' : late ? 'Late' : present ? 'Present' : 'No record'}
+                      {attendance ? attendanceLabel(attendance) : absent ? 'Absent' : late ? 'Late' : present ? 'Present' : 'No record'}
                     </Badge>
+                    {attendance?.late_minutes ? <small className="table-subtext">{attendance.late_minutes} min late · {attendance.half_hours / 2} h deductible</small> : null}
+                    {attendance?.leave_remaining != null && attendance.choice === 'absent' && <small className="table-subtext">{attendance.leave_remaining} days leave left</small>}
+                    {attendance && attendance.notice != null && <small className="table-subtext">{attendance.notice ? 'Reported' : 'Unreported'}</small>}
+                    {attendance?.covered != null && <small className="table-subtext">{attendance.covered ? 'Covering confirmed' : 'No covering'}</small>}
+                    {attendance && Number(attendance.deduction) > 0 && <small className="table-subtext">{money(attendance.deduction)} deduction</small>}
                   </td>
                   <td data-label="In / Out">{absent ? '—' : `${clockLabel(work?.in_time)} / ${clockLabel(work?.out_time)}`}</td>
                   <td data-label="Working hours">
@@ -373,13 +399,20 @@ export function EmployeeDailyLogDialog({
                     </span>
                   </td>
                   <td data-label="Activity">{work?.activity || '—'}</td>
-                  <td data-label="Notes">{work?.notes || (work ? '—' : 'No Daily Work record')}</td>
+                  <td data-label="Notes">
+                    {attendance?.reason || work?.notes || (work ? '—' : 'No Daily Work record')}
+                    {work && onEdit && !work.claimed_payroll_id && !attendance?.claimed_payroll_id
+                      && <Button size="small" variant="secondary" onClick={() => onEdit(work, attendance)}>Edit</Button>}
+                    {attendance && supervisor && !attendance.claimed_payroll_id
+                      && <Button size="small" variant="secondary" onClick={() => setReviewing(attendance)}>Review</Button>}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </TableWrap>
       )}
+      {reviewing && <AttendanceReview key={reviewing.id} row={reviewing} onClose={() => setReviewing(null)} />}
     </Dialog>
   )
 }

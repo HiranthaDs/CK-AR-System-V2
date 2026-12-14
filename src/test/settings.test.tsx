@@ -7,6 +7,11 @@ import { ToastProvider } from '../components/Toast'
 import { api, ApiError } from '../lib/api'
 import { PURGE_CONFIRMATION, SettingsPage } from '../pages/SettingsPage'
 
+vi.mock(import('../lib/supabase'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  supabaseProjectUrl: 'https://example.supabase.co',
+}))
+
 vi.mock('../layout/AppShell', () => ({
   useAppContext: () => ({
     me: {
@@ -224,7 +229,7 @@ describe('super-admin settings', () => {
     )
 
     const publicUrl = await screen.findByLabelText<HTMLInputElement>(/Public website data URL/)
-    expect(publicUrl.value).toContain('/functions/v1/website-catalog?catalog_id=')
+    await waitFor(() => expect(publicUrl.value).toContain('/functions/v1/website-catalog?catalog_id='))
     expect(screen.queryByLabelText(/Catalog ID/)).not.toBeInTheDocument()
     expect(screen.queryByLabelText(/Copy-and-paste JavaScript/)).not.toBeInTheDocument()
     expect(screen.getByText('Catalog ID and JavaScript are locked')).toBeInTheDocument()

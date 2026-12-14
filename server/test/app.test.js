@@ -71,6 +71,22 @@ describe('Node API handler', () => {
     expect((await forged.json()).code).toBe('company_access_denied')
   })
 
+  it('accepts a padded machine UID and preserves numeric assignment clients', async () => {
+    const assign = (uid, company) => fetch(`${origin}/api/v1/attendance/assignments`, {
+      method: 'POST',
+      headers: auth({ 'Content-Type': 'application/json', 'X-Company-ID': company, 'Idempotency-Key': 'fingerprint-uid-test' }),
+      body: JSON.stringify({ device_id: 'RS9N-TEST', employee_id: USER_ID, device_user_id: uid }),
+    })
+    expect((await assign('00000501', OTHER_COMPANY_ID)).status).toBe(200)
+    expect(gateway.execute).toHaveBeenLastCalledWith('attendance.assign', expect.objectContaining({ device_user_id: 501 }),
+      'fingerprint-uid-test', expect.objectContaining({ companyId: OTHER_COMPANY_ID }))
+    expect((await assign(500, COMPANY_ID)).status).toBe(200)
+    expect(gateway.execute).toHaveBeenLastCalledWith('attendance.assign', expect.objectContaining({ device_user_id: 500 }),
+      'fingerprint-uid-test', expect.objectContaining({ companyId: COMPANY_ID }))
+    expect((await assign('5e2', COMPANY_ID)).status).toBe(422)
+    expect(gateway.execute).toHaveBeenCalledTimes(2)
+  })
+
   it('requires an idempotency key and validates mutations before executing', async () => {
     const payload = { name: 'Frame', product_type: 'Photo frame', selling_price: 1250 }
     const missingKey = await fetch(`${origin}/api/v1/products`, {

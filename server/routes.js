@@ -1,4 +1,5 @@
 import { createHash, createHmac } from 'node:crypto'
+import { z } from 'zod'
 import { ApiError } from './errors.js'
 import { isUuid } from './gateway.js'
 import { parse, schemas } from './validation.js'
@@ -328,6 +329,160 @@ async function execute(ctx, operation, payload) {
     companyId: ctx.principal.companyId,
   })
 }
+
+const attendanceAccess = ['employees.write', 'payroll.read', 'payroll.write', 'attendance.supervise']
+const attendanceDevice = z.string().regex(/^[A-Za-z0-9._-]{1,80}$/)
+const fingerprintAssignmentUid = z.union([
+  z.number(),
+  z.string().trim().regex(/^[0-9]{1,8}$/).transform(Number),
+]).pipe(z.number().int().min(1).max(1000))
+const attendanceImport = z.object({
+  device_id: attendanceDevice,
+  events: z.array(z.object({
+    event_id: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/),
+    device_user_id: z.number().int().min(0).max(99999999),
+    punch_at: z.iso.datetime({ offset: true }),
+    io_mode: z.number().int().min(0).max(255).optional(),
+    verify_mode: z.number().int().min(0).max(255).optional(),
+  }).strict()).max(100),
+}).strict()
+
+add('POST', '/attendance/import', { public: true }, async (ctx) => {
+  const token = /^Bearer ([a-f0-9]{64})$/i.exec(ctx.headers.authorization || '')?.[1]
+  if (!token) throw new ApiError(401, 'Attendance collector credential required', { code: 'unauthorized' })
+  const data = body(ctx, attendanceImport)
+  const receipts = await ctx.gateway.serviceRpc('erp_attendance_import', {
+    p_device: data.device_id,
+    p_secret_hash: createHash('sha256').update(token).digest('hex'),
+    p_events: data.events,
+  }, { requestId: ctx.requestId, retrySafe: true })
+  return { body: { receipts } }
+})
+
+const fingerprintLease = { id: z.uuid(), lease_id: z.uuid() }
+const fingerprintCollector = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('claim'), device_id: attendanceDevice }).strict(),
+  z.object({ action: z.literal('prepare'), device_id: attendanceDevice, ...fingerprintLease,
+    occupied: z.array(z.number().int().min(0).max(99999999)).max(5000) }).strict(),
+  z.object({ action: z.literal('verify'), device_id: attendanceDevice, ...fingerprintLease,
+    device_user_id: z.number().int().min(1).max(1000) }).strict(),
+  z.object({ action: z.literal('fail'), device_id: attendanceDevice, ...fingerprintLease,
+    detail: z.string().trim().min(1).max(300) }).strict(),
+])
+
+add('POST', '/attendance/fingerprint/collector', { public: true }, async (ctx) => {
+  const token = /^Bearer ([a-f0-9]{64})$/i.exec(ctx.headers.authorization || '')?.[1]
+  if (!token) throw new ApiError(401, 'Fingerprint collector credential required', { code: 'unauthorized' })
+  const { action, device_id, ...data } = body(ctx, fingerprintCollector)
+  return { body: await ctx.gateway.serviceRpc('erp_fingerprint_sync', {
+    p_device: device_id,
+    p_secret_hash: createHash('sha256').update(token).digest('hex'),
+    p_action: action,
+    p_data: data,
+  }, { requestId: ctx.requestId, retrySafe: false }) }
+})
+
+for (const source of ['settings', 'jobs']) {
+  add('GET', '/attendance/fingerprint/' + source, { permissions: ['employees.read'] }, async (ctx) => {
+    const settings = source === 'settings'
+    return { body: await ctx.gateway.selectPage('fingerprint_sync_' + source, {
+      ...pagination(ctx.query, ctx.config),
+      token: ctx.principal.token, requestId: ctx.requestId, companyId: ctx.principal.companyId,
+      select: settings ? '*' : 'id,company_id,employee_id,device_id,device_user_id,status,detail,updated_at',
+      order: settings ? 'company_id.asc' : 'updated_at.desc',
+      filters: settings ? [] : fingerprintEmployeeFilters(ctx.query),
+    }) }
+  })
+}
+
+add('POST', '/attendance/fingerprint/settings', { permissions: ['system.admin'] }, async (ctx) => {
+  const payload = body(ctx, z.object({ device_id: attendanceDevice, auto_sync: z.boolean() }).strict())
+  return { body: await execute(ctx, 'fingerprint.settings', payload) }
+})
+
+add('POST', '/attendance/fingerprint/jobs', { permissions: ['employees.write'] }, async (ctx) => {
+  const payload = body(ctx, z.object({ employee_id: z.uuid() }).strict())
+  return { status: 202, body: await execute(ctx, 'fingerprint.queue', payload) }
+})
+
+const attendanceCollections = [
+  ['settings', 'company_attendance_settings', 'effective_date', null, ['employees.read', ...attendanceAccess]],
+  ['days', 'attendance_register', 'work_date', 'work_date', attendanceAccess],
+  ['assignments', 'attendance_assignments', 'starts_at', null, attendanceAccess],
+  ['punches', 'attendance_punches', 'punch_at', null, attendanceAccess],
+]
+for (const [name, source, order, date, permissions] of attendanceCollections) {
+  add('GET', '/attendance/' + name, { permissions, anyPermission: true }, async (ctx) => {
+    const values = collection(ctx.query)
+    const constraints = date ? filters(values, { dateColumn: date, includeStatus: false }) : []
+    if (name !== 'settings') constraints.push(...employeeExtra(ctx))
+    if (name === 'assignments') {
+      constraints.push(...fingerprintEmployeeFilters(ctx.query))
+      if (booleanQuery(ctx.query, 'active', false)) constraints.push(f('ends_at', 'is', 'null'))
+    }
+    if (name === 'days') {
+      constraints.push(f('active', 'eq', true))
+      const kind = ctx.query.get('kind')
+      if (kind === 'late') constraints.push(f('late_minutes', 'gt', 0))
+      if (kind === 'ot') constraints.push(f('ot_minutes', 'gt', 0))
+      if (kind === 'no_pay' || kind === 'pending') constraints.push(f('outcome', 'eq', kind))
+    }
+    return { body: await ctx.gateway.selectPage(source, {
+      ...pagination(ctx.query, ctx.config),
+      token: ctx.principal.token,
+      requestId: ctx.requestId,
+      companyId: ctx.principal.companyId,
+      select: name === 'punches' ? '*,employee:employees(name,employee_no)' : '*',
+      filters: constraints,
+      order: order + '.desc',
+    }) }
+  })
+}
+
+const attendanceActions = [
+  ['settings', 'configure', 'system.admin', z.object({
+    mode: z.enum(['off', 'attendance', 'preview', 'payroll']),
+    effective_date: z.iso.date(),
+  }).strict()],
+  ['days/:id/review', 'review', 'attendance.supervise', z.object({
+    covered: z.boolean().optional(),
+    ot_approved: z.boolean().optional(),
+    override_deduction: z.number().min(0).max(100000000).nullable().optional(),
+    reason: z.string().trim().min(1).max(500),
+    expected_updated_at: z.iso.datetime({ offset: true }),
+  }).strict()],
+  ['leave-opening', 'opening', 'attendance.supervise', z.object({
+    employee_id: z.uuid(),
+    year: z.number().int().min(1900).max(9998),
+    days_used: z.number().int().min(0).max(21),
+  }).strict()],
+  ['assignments', 'assign', 'system.admin', z.object({
+    device_id: attendanceDevice,
+    employee_id: z.uuid(),
+    device_user_id: fingerprintAssignmentUid,
+    remove: z.boolean().default(false),
+  }).strict()],
+]
+for (const [path, operation, permission, schema] of attendanceActions) {
+  add('POST', '/attendance/' + path, { permissions: [permission] }, async (ctx) => {
+    const data = body(ctx, schema)
+    if (ctx.params.id) data.id = requireUuid(ctx.params.id)
+    return { body: await execute(ctx, 'attendance.' + operation, data) }
+  })
+}
+
+add('POST', '/attendance/devices', { permissions: ['system.admin'] }, async (ctx) => {
+  if (!ctx.principal.isSuperAdmin) throw new ApiError(403, 'Group administrator access required', { code: 'permission_denied' })
+  if (!ctx.config.secretKey) throw new ApiError(503, 'Collector registration requires a server secret', { code: 'server_configuration_error' })
+  const { device_id, revoke } = body(ctx, z.object({ device_id: attendanceDevice, revoke: z.boolean().default(false) }).strict())
+  const token = createHmac('sha256', ctx.config.secretKey)
+    .update(['attendance', ctx.principal.userId, ctx.principal.companyId, device_id, idempotency(ctx)].join(':')).digest('hex')
+  const receipt = await execute(ctx, 'attendance.device', {
+    device_id,
+    secret_hash: revoke ? null : createHash('sha256').update(token).digest('hex'),
+  })
+  return { headers: { 'Cache-Control': 'no-store' }, body: { ...receipt, token: revoke ? null : token } }
+})
 
 // Public health and ordering routes are registered before dynamic routes.
 add('GET', '/health/live', { public: true }, async (ctx) => ({
@@ -1363,6 +1518,16 @@ function employeeExtra(ctx) {
   return ctx.query.get('employee_id')
     ? [f('employee_id', 'eq', requireUuid(ctx.query.get('employee_id'), 'employee_id'))]
     : []
+}
+
+function fingerprintEmployeeFilters(query) {
+  const conditions = []
+  const device = query.get('device_id')
+  if (device) conditions.push(f('device_id', 'eq', parse(attendanceDevice, device)))
+  const ids = query.get('employee_ids')?.split(',') ?? []
+  if (ids.length > 100) throw new ApiError(422, 'Limit the list to 100 employees', { code: 'request_validation_failed' })
+  if (ids.length) conditions.push(f('employee_id', 'in', ids.map((id) => requireUuid(id, 'employee_ids')).join(',')))
+  return conditions
 }
 
 function stageExtra(ctx) {

@@ -12,7 +12,7 @@ ENV VITE_SUPABASE_URL=$VITE_SUPABASE_URL \
 
 COPY package.json package-lock.json ./
 RUN npm ci
-COPY index.html tsconfig*.json vite.config.ts eslint.config.js ./
+COPY index.html Logo.png tsconfig*.json vite.config.ts eslint.config.js ./
 COPY src ./src
 RUN npm run build
 
@@ -29,7 +29,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY server ./server
-COPY scripts/run-api.mjs ./scripts/run-api.mjs
+COPY scripts/run-api.mjs scripts/attendance-collector.mjs scripts/rs9n-profile-sync.mjs ./scripts/
 COPY --from=build /app/dist ./dist
 
 USER node

@@ -4,6 +4,21 @@ import { routeManifest } from '../routes.js'
 
 const expected = `
 GET /health/live
+GET /attendance/settings
+GET /attendance/days
+GET /attendance/assignments
+GET /attendance/punches
+POST /attendance/import
+GET /attendance/fingerprint/settings
+GET /attendance/fingerprint/jobs
+POST /attendance/fingerprint/settings
+POST /attendance/fingerprint/jobs
+POST /attendance/fingerprint/collector
+POST /attendance/settings
+POST /attendance/days/:id/review
+POST /attendance/leave-opening
+POST /attendance/assignments
+POST /attendance/devices
 GET /health/ready
 GET /public/catalog
 POST /public/orders
@@ -125,7 +140,7 @@ POST /admin/purge-business-data
 describe('Node API route parity', () => {
   it('contains every original API method and path exactly once', () => {
     const actual = routeManifest().map((route) => `${route.method} ${route.path}`)
-    expect(actual).toHaveLength(117)
+    expect(actual).toHaveLength(expected.length)
     expect(new Set(actual).size).toBe(actual.length)
     expect(actual.sort()).toEqual(expected)
   })

@@ -18,7 +18,8 @@
     "manual:screenshots": "node scripts/capture_manual_screenshots.mjs",
     "manual:build": "node scripts/build_user_manual.mjs",
     "check": "npm run lint && npm test && npm run build",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "attendance:collector": "node scripts/attendance-collector.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.9.1",

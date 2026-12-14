@@ -448,6 +448,73 @@ export interface DailyPiecework extends JsonRecord {
   amount: Numeric
 }
 
+export type AttendanceChoice = 'present' | 'absent' | 'no_pay'
+
+export interface FingerprintSyncSettings extends JsonRecord {
+  company_id: Id
+  device_id: string
+  auto_sync: boolean
+}
+
+export interface FingerprintAssignment extends JsonRecord {
+  id: Id
+  employee_id: Id
+  device_id: string
+  device_user_id: number
+}
+
+export interface FingerprintSyncJob extends JsonRecord {
+  id: Id
+  employee_id: Id
+  device_id: string
+  device_user_id: number | null
+  status: 'queued' | 'checking' | 'creating' | 'verified' | 'failed'
+  detail: string | null
+}
+
+export interface AttendanceSettings extends JsonRecord {
+  company_id: Id
+  mode: 'off' | 'attendance' | 'preview' | 'payroll'
+  effective_date: string
+}
+
+export interface AttendanceDay extends JsonRecord {
+  id: Id
+  daily_work_id: Id
+  employee_id: Id
+  employee_name: string
+  work_date: string
+  choice: AttendanceChoice
+  notice: boolean | null
+  covered: boolean | null
+  permanent: boolean | null
+  outcome: 'present' | 'paid_leave' | 'covered' | 'no_pay' | 'pending'
+  late_minutes: number
+  half_hours: number
+  hourly_rate: Numeric
+  deduction: Numeric
+  ot_minutes: number
+  ot_approved: boolean
+  overtime_amount: Numeric
+  leave_remaining: Numeric | null
+  claimed_payroll_id: Id | null
+  shift_start: string | null
+  shift_end: string | null
+  scheduled_shift: 'day' | 'night'
+  reason: string | null
+  updated_at: string
+}
+
+export interface AttendancePunch extends JsonRecord {
+  id: Id
+  device_id: string
+  device_user_id: number
+  employee_id: Id | null
+  punch_at: string
+  employee?: Pick<Employee, 'name' | 'employee_no'> | null
+  io_mode: number | null
+}
+
 export interface DailyWork extends JsonRecord {
   id: Id
   reference_no: string

@@ -5,7 +5,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { AppShell } from '../layout/AppShell'
-import { api, getActiveCompanyId, setActiveCompanyId } from '../lib/api'
+import { api, ApiError, getActiveCompanyId, setActiveCompanyId } from '../lib/api'
+import { EmployeesPage } from '../pages/EmployeesPage'
 
 vi.mock('../auth/AuthProvider', () => ({
   useAuth: () => ({
@@ -62,6 +63,51 @@ describe('permission-scoped workspace access', () => {
     expect(screen.getByText('operations')).toBeInTheDocument()
     await waitFor(() => expect(getActiveCompanyId()).toBe('00000000-0000-4000-8000-000000000001'))
     expect(api.get).toHaveBeenCalledWith('/me', undefined, expect.any(AbortSignal))
+  })
+
+  it('keeps staff workflows available before the attendance migration is applied', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, 'get').mockResolvedValue({
+      user_id: 'authenticated-user',
+      email: 'staff@example.com',
+      display_name: 'Staff User',
+      is_active: true,
+      active_company_id: '00000000-0000-4000-8000-000000000001',
+      active_company_code: 'CK',
+      active_company_name: 'CK Plastics',
+      is_super_admin: false,
+      role_codes: ['payroll'],
+      permission_codes: ['employees.read', 'employees.write', 'payroll.read'],
+    })
+    const list = vi.spyOn(api, 'list').mockImplementation((path) => {
+      if (path === '/attendance/settings') {
+        return Promise.reject(new ApiError('The Supabase ERP schema update is not deployed.', 503, { code: 'supabase_schema_unavailable' }))
+      }
+      return Promise.resolve({ items: [], page: 1, page_size: 25, pages: 0, total: 0 })
+    })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/ck/employees']}>
+          <ToastProvider>
+            <Routes>
+              <Route path="/:companyCode" element={<AppShell />}>
+                <Route path="employees" element={<EmployeesPage />} />
+              </Route>
+            </Routes>
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByText('Employee master')).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Daily Work' }))
+    await waitFor(() => expect(list.mock.calls.some(([path]) => path === '/daily-work')).toBe(true))
+    await user.click(screen.getByRole('tab', { name: 'Attendance' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('The Supabase ERP schema update is not deployed.')
+    expect(screen.queryByRole('button', { name: 'Setup' })).not.toBeInTheDocument()
+    expect(list.mock.calls.some(([path]) => path === '/attendance/fingerprint/settings')).toBe(false)
   })
 
   it('shows pending catalogue orders in the Sales badge and notification bell', async () => {

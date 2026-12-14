@@ -1,0 +1,5 @@
+/sdk/
+/.env
+/.env.local
+/.env.*.local
+/attendance-queue.sqlite*

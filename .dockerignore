@@ -4,10 +4,13 @@ coverage
 .git
 .env
 .env.local
+.env.*.local
 backend/.env
 backend/.venv
 legacy-html
 .agents
 agent
 *.log
+sdk/
 
+attendance-queue.sqlite*

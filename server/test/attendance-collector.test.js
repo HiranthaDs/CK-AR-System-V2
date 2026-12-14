@@ -1,0 +1,52 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from 'vitest'
+import { once } from 'node:events'
+import { gzipSync } from 'node:zlib'
+import { createCollector, parsePunch } from '../../scripts/attendance-collector.mjs'
+
+const terminal = 'TEST-RS9N'
+const punch = Buffer.from(JSON.stringify({
+  dev_id: terminal, user_id: '00000501', io_time: '20261213083500', verify_mode: 1, io_mode: 0,
+}))
+
+describe('RS9n attendance collector', () => {
+  it('reads compressed punch metadata without retaining a binary tail', () => {
+    const packet = Buffer.concat([punch, Buffer.from([0xff, 0xd8, 0xff])])
+    expect(parsePunch(gzipSync(packet), terminal)).toEqual(parsePunch(punch, terminal))
+    expect(parsePunch(packet, terminal)).toMatchObject({ device_user_id: 501, punch_at: '2026-12-13T03:05:00.000Z' })
+    expect(parsePunch(Buffer.from([0xff, 0xd8, 0xff]), terminal)).toBeNull()
+    expect(() => parsePunch(punch, 'OTHER')).toThrow('terminal identity')
+  })
+
+  it('reads the terminal’s length-prefixed JSON framing', () => {
+    const length = Buffer.alloc(4)
+    length.writeUInt32LE(punch.length)
+    const packet = Buffer.concat([length, punch, Buffer.from([0xff, 0xd8, 0xff])])
+    expect(parsePunch(packet, terminal)).toEqual(parsePunch(punch, terminal))
+    expect(() => parsePunch(packet.subarray(0, 12), terminal)).toThrow('Incomplete framed punch metadata')
+  })
+
+  it('acknowledges retries with a stable queue entry and excludes enrollment callbacks', async () => {
+    const fetcher = vi.fn()
+    const { server } = createCollector({ file: ':memory:', deviceId: terminal, deviceIp: '127.0.0.1', enabled: false, fetcher })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const origin = 'http://127.0.0.1:' + server.address().port
+    try {
+      for (const code of ['realtime_enroll_data', 'realtime_glog', 'realtime_glog']) {
+        const response = await fetch(origin, { method: 'POST', headers: { dev_id: terminal, request_code: code }, body: punch })
+        expect(response.headers.get('response_code')).toBe(code === 'realtime_glog' ? 'OK' : null)
+        expect(await response.text()).toBe('OK')
+      }
+      const poll = await fetch(origin, { method: 'POST', headers: { request_code: 'receive_cmd' } })
+      expect(poll.status).toBe(200)
+      expect(poll.headers.get('response_code')).toBeNull()
+      const status = await fetch(origin + '/health')
+      expect(await status.json()).toMatchObject({ pending: 1 })
+      expect(fetcher).not.toHaveBeenCalled()
+    } finally {
+      server.close()
+      await once(server, 'close')
+    }
+  })
+})

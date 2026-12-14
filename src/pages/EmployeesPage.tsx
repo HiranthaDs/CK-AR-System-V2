@@ -31,6 +31,8 @@ import {
 } from 'lucide-react'
 import { z } from 'zod/v3'
 import { api, getActiveCompanyId } from '../lib/api'
+import { AttendanceWorkspace, useAttendanceSettings, type AttendancePrefill } from '../components/AttendanceWorkspace'
+import { attendancePayrollTypes, calculateAttendance, formatFingerprintUid, lateAmount } from '../lib/attendance'
 import { supabase } from '../lib/supabase'
 import { dateForFiscalYear, monthForFiscalYear } from '../lib/fiscalYear'
 import {
@@ -48,8 +50,13 @@ import { payrollWhatsAppMessage } from '../lib/payrollMessage'
 import { sharePayrollPaysheetPdf } from '../lib/payrollPaysheetPdf'
 import { normalizeWhatsAppPhone } from '../lib/salesInvoice'
 import type {
+  AttendanceDay,
+  AttendanceSettings,
   DailyWork,
   Employee,
+  FingerprintAssignment,
+  FingerprintSyncJob,
+  FingerprintSyncSettings,
   MutationReceipt,
   OpenEarning,
   OvertimeRecord,
@@ -95,6 +102,7 @@ import {
 type StaffTab =
   | 'employees'
   | 'daily-work'
+  | 'attendance'
   | 'overtime'
   | 'advances'
   | 'earnings'
@@ -205,6 +213,11 @@ const dailyWorkSchema = z
     employee_id: z.string().uuid('Select an employee.'),
     work_date: z.string().min(1, 'Select a work date.'),
     is_absent: z.boolean(),
+    attendance_choice: z.enum(['present', 'absent', 'no_pay']).optional(),
+    absence_notice: z.boolean().optional(),
+    scheduled_shift: z.enum(['day', 'night']).optional(),
+    punch_ids: z.array(z.string().uuid()).length(2).optional(),
+    attendance_reason: z.string().max(500).optional(),
     in_time: z.string(),
     out_time: z.string(),
     target_hours: z.coerce.number().min(0).max(8, 'Daily Target is limited to 8 hours.'),
@@ -213,6 +226,8 @@ const dailyWorkSchema = z
     notes: z.string().max(2000),
   })
   .superRefine((value, context) => {
+    if (value.attendance_choice === 'absent' && value.absence_notice === undefined)
+      context.addIssue({ code: 'custom', path: ['absence_notice'], message: 'Select Yes or No.' })
     if (!value.is_absent && (!value.in_time || !value.out_time))
       context.addIssue({
         code: 'custom',
@@ -370,6 +385,12 @@ function statusTone(status: string | null | undefined) {
 
 export function EmployeesPage() {
   const { year, me } = useAppContext()
+  const admin = me.permission_codes.includes('system.admin')
+  const canWriteWork = admin || me.permission_codes.includes('employees.write')
+  const attendanceSupervisor = admin || me.permission_codes.includes('attendance.supervise')
+  const attendanceAccess = canWriteWork || attendanceSupervisor || me.permission_codes.includes('payroll.read')
+  const canReadEmployees = canWriteWork || me.permission_codes.includes('employees.read')
+  const attendanceSettings = useAttendanceSettings(me.active_company_id, attendanceAccess || canReadEmployees)
   const toast = useToast()
   const queryClient = useQueryClient()
   const [tab, setTab] = useState<StaffTab>('employees')
@@ -380,6 +401,8 @@ export function EmployeesPage() {
   const [deleteEmployee, setDeleteEmployee] = useState<Employee | null>(null)
   const [workOpen, setWorkOpen] = useState(false)
   const [editingWork, setEditingWork] = useState<DailyWork | null>(null)
+  const [workPrefill, setWorkPrefill] = useState<AttendancePrefill | undefined>()
+  const [attendanceRecord, setAttendanceRecord] = useState<AttendanceDay | null>(null)
   const [reverseWork, setReverseWork] = useState<DailyWork | null>(null)
   const [overtimeOpen, setOvertimeOpen] = useState(false)
   const [overtimeEmployee, setOvertimeEmployee] = useState<Employee | null>(null)
@@ -412,6 +435,38 @@ export function EmployeesPage() {
     queryFn: ({ signal }) =>
       api.list<Employee>('/employees', { page, page_size: pageSize, q: search, descending: false }, signal),
     enabled: tab === 'employees',
+  })
+  const fingerprintSettings = useQuery({
+    queryKey: ['fingerprint-settings', me.active_company_id],
+    queryFn: ({ signal }) => api.list<FingerprintSyncSettings>('/attendance/fingerprint/settings', { page_size: 1 }, signal),
+    select: (result) => result.items[0],
+    enabled: tab === 'employees' && canReadEmployees && attendanceSettings.isSuccess,
+  })
+  const pageEmployees = employeesQuery.data?.items.map((employee) => employee.id).join(',')
+  const fingerprintDevice = fingerprintSettings.data?.device_id
+  const fingerprintJobs = useQuery({
+    queryKey: ['fingerprint-jobs', me.active_company_id, fingerprintDevice, pageEmployees],
+    queryFn: ({ signal }) => api.list<FingerprintSyncJob>('/attendance/fingerprint/jobs', {
+      device_id: fingerprintDevice, employee_ids: pageEmployees, page_size: 100,
+    }, signal),
+    enabled: tab === 'employees' && !!fingerprintDevice && !!pageEmployees,
+    refetchInterval: 5000,
+  })
+  const fingerprintAssignments = useQuery({
+    queryKey: ['attendance-assignments', me.active_company_id, fingerprintDevice, pageEmployees],
+    queryFn: ({ signal }) => api.list<FingerprintAssignment>('/attendance/assignments', {
+      device_id: fingerprintDevice, employee_ids: pageEmployees, active: true, page_size: 100,
+    }, signal),
+    enabled: tab === 'employees' && attendanceAccess && !!fingerprintDevice && !!pageEmployees,
+    refetchInterval: 5000,
+  })
+  const syncFingerprint = useMutation({
+    mutationFn: (employee: Employee) => api.post('/attendance/fingerprint/jobs', { employee_id: employee.id }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['fingerprint-jobs', me.active_company_id] })
+      toast.success('Employee queued for fingerprint sync')
+    },
+    onError: (error) => toast.error('Fingerprint sync could not be started', error instanceof Error ? error.message : 'Try again.'),
   })
   const dailyWorkQuery = useQuery({
     queryKey: ['daily-work', year, page],
@@ -530,6 +585,9 @@ export function EmployeesPage() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['employees'] }),
       queryClient.invalidateQueries({ queryKey: ['daily-work'] }),
+      queryClient.invalidateQueries({ queryKey: ['attendance-days'] }),
+      queryClient.invalidateQueries({ queryKey: ['fingerprint-jobs'] }),
+      queryClient.invalidateQueries({ queryKey: ['employee-daily-log'] }),
       queryClient.invalidateQueries({ queryKey: ['overtime'] }),
       queryClient.invalidateQueries({ queryKey: ['salary-advances'] }),
       queryClient.invalidateQueries({ queryKey: ['shift-settings'] }),
@@ -574,8 +632,10 @@ export function EmployeesPage() {
     onSuccess: async () => {
       setWorkOpen(false)
       setEditingWork(null)
+      setWorkPrefill(undefined)
+      setAttendanceRecord(null)
       await invalidate()
-      toast.success('Daily Target saved', 'The incentive amount is ready for payroll.')
+      toast.success('Daily Work saved')
     },
     onError: (error) =>
       toast.error('Daily Target was not saved', error instanceof Error ? error.message : 'Try again.'),
@@ -740,8 +800,32 @@ export function EmployeesPage() {
     setPage(1)
     setSearch('')
   }
+  function openAttendanceWork(prefill?: AttendancePrefill) {
+    setEditingWork(null)
+    setAttendanceRecord(null)
+    setWorkPrefill(prefill)
+    setWorkOpen(true)
+  }
+
+  async function editAttendanceDay(day: AttendanceDay) {
+    try {
+      const page = await api.list<DailyWork>('/daily-work', {
+        employee_id: day.employee_id, from_date: day.work_date, to_date: day.work_date, page_size: 100,
+      })
+      const work = page.items.find((row) => row.id === day.daily_work_id)
+      if (!work) throw new Error('This Daily Work revision is unavailable.')
+      setEditingWork(work)
+      setAttendanceRecord(day)
+      setWorkPrefill(undefined)
+      setWorkOpen(true)
+    } catch (error) {
+      toast.error('Daily Work could not be opened', error instanceof Error ? error.message : 'Try again.')
+    }
+  }
+
   const tabItems = [
     { value: 'employees' as const, label: 'Employees', icon: Users },
+    ...(attendanceAccess ? [{ value: 'attendance' as const, label: 'Attendance', icon: CalendarCheck }] : []),
     { value: 'daily-work' as const, label: 'Daily Work', icon: CalendarCheck },
     { value: 'overtime' as const, label: 'OT hours', icon: Clock3 },
     { value: 'advances' as const, label: 'Salary advances', icon: WalletCards },
@@ -805,6 +889,9 @@ export function EmployeesPage() {
             setEmployeeOpen(true)
           }}
           onDelete={setDeleteEmployee}
+          fingerprintJobs={fingerprintJobs.data?.items ?? []}
+          fingerprintAssignments={fingerprintAssignments.data?.items}
+          onFingerprintSync={canWriteWork && fingerprintSettings.data ? (employee) => syncFingerprint.mutate(employee) : undefined}
         />
       ) : null}
       {tab === 'daily-work' ? (
@@ -858,6 +945,14 @@ export function EmployeesPage() {
           onReverse={setReverseAdvance}
         />
       ) : null}
+      {tab === 'attendance' && (
+        attendanceSettings.isError ? <ErrorState error={attendanceSettings.error} onRetry={() => void attendanceSettings.refetch()} />
+          : attendanceSettings.isPending ? <LoadingState />
+          : <AttendanceWorkspace company={me.active_company_id} companyCode={me.active_company_code} year={year} canWrite={canWriteWork}
+            supervisor={attendanceSupervisor} admin={admin} groupAdmin={me.is_super_admin}
+            settings={attendanceSettings.data} onEdit={(day) => void editAttendanceDay(day)} onCreate={openAttendanceWork} />
+      )}
+
       {tab === 'shift-settings' ? (
         <ShiftSettingsPanel query={shiftSettingsQuery} mutation={shiftSettingsMutation} />
       ) : null}
@@ -918,6 +1013,16 @@ export function EmployeesPage() {
         key={`${dailyLogEmployee?.id ?? 'closed'}-${year}`}
         employee={dailyLogEmployee}
         year={year}
+        attendanceEnabled={attendanceAccess && attendanceSettings.isSuccess}
+        company={me.active_company_id}
+        supervisor={attendanceSupervisor}
+        onEdit={canWriteWork ? (work, attendance) => {
+          setDailyLogEmployee(null)
+          setWorkPrefill(undefined)
+          setEditingWork(work)
+          setAttendanceRecord(attendance)
+          setWorkOpen(true)
+        } : undefined}
         onClose={() => setDailyLogEmployee(null)}
       />
       <EmployeeProfileDialog
@@ -929,10 +1034,15 @@ export function EmployeesPage() {
         open={workOpen}
         year={year}
         record={editingWork}
+        attendanceRecord={attendanceRecord}
+        settings={attendanceSettings.data}
+        prefill={workPrefill}
         mutation={workMutation}
         onClose={() => {
           setWorkOpen(false)
           setEditingWork(null)
+          setAttendanceRecord(null)
+          setWorkPrefill(undefined)
         }}
       />
       <EmployeeOvertimeDialog
@@ -1107,6 +1217,9 @@ function EmployeeList({
   onOvertime,
   onEdit,
   onDelete,
+  onFingerprintSync,
+  fingerprintJobs,
+  fingerprintAssignments,
 }: {
   query: ReturnType<typeof useQuery<Page<Employee>>>
   page: number
@@ -1120,6 +1233,9 @@ function EmployeeList({
   onOvertime: (employee: Employee) => void
   onEdit: (employee: Employee) => void
   onDelete: (employee: Employee) => void
+  onFingerprintSync?: ((employee: Employee) => void) | undefined
+  fingerprintJobs: FingerprintSyncJob[]
+  fingerprintAssignments?: FingerprintAssignment[] | undefined
 }) {
   const rows = query.data?.items ?? []
   return (
@@ -1158,7 +1274,14 @@ function EmployeeList({
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row) => (
+                {rows.map((row) => {
+                  const sync = fingerprintJobs.find((job) => job.employee_id === row.id)
+                  const assignment = fingerprintAssignments?.find((item) => item.employee_id === row.id)
+                  const uid = assignment?.device_user_id ?? (
+                    fingerprintAssignments && sync?.status === 'verified' ? null : sync?.device_user_id
+                  )
+                  const pending = sync && ['queued', 'checking', 'creating'].includes(sync.status)
+                  return (
                   <tr key={row.id}>
                     <td data-label="Employee">
                       <strong>{row.name}</strong>
@@ -1177,9 +1300,19 @@ function EmployeeList({
                     <td data-label="Joined">{shortDate(row.joined_date)}</td>
                     <td data-label="Status">
                       <Badge tone={statusTone(row.status)}>{titleCase(row.status)}</Badge>
+                      {(sync || assignment) && <span className="table-subtext" title={sync?.detail ?? undefined}>
+                        {uid != null ? 'Machine UID ' + formatFingerprintUid(uid) + ' · ' : ''}
+                        {assignment && sync?.device_user_id !== uid ? 'Linked' :
+                          sync?.status === 'verified' ? (uid == null ? 'UID unlinked' : 'Profile on machine') :
+                          sync ? 'Sync ' + sync.status : 'Linked'}
+                      </span>}
                     </td>
                     <td data-label="Actions">
                       <ActionMenu>
+                        {onFingerprintSync && !pending && sync?.status !== 'verified' && row.status === 'active' &&
+                          <Button size="small" variant="ghost" onClick={() => onFingerprintSync(row)}>
+                            {sync?.status === 'failed' ? 'Retry machine sync' : 'Sync to machine'}
+                          </Button>}
                         <Button size="small" variant="ghost" icon={CalendarCheck} onClick={() => onLog(row)}>
                           Daily log
                         </Button>
@@ -1213,7 +1346,8 @@ function EmployeeList({
                       </ActionMenu>
                     </td>
                   </tr>
-                ))}
+                  )
+                })}
               </tbody>
             </table>
           </TableWrap>
@@ -2621,24 +2755,44 @@ function DailyWorkDialog({
   open,
   year,
   record,
+  attendanceRecord: providedAttendance,
+  settings,
+  prefill,
   mutation,
   onClose,
 }: {
   open: boolean
   year: number
   record: DailyWork | null
+  attendanceRecord: AttendanceDay | null
+  settings?: AttendanceSettings | undefined
+  prefill?: AttendancePrefill | undefined
   mutation: ReturnType<typeof useMutation<MutationReceipt, Error, { id?: string | undefined; body: DailyWorkValues }>>
   onClose: () => void
 }) {
   const [employee, setEmployee] = useState<Employee | null>(null)
+  const company = getActiveCompanyId() || ''
+  const existingAttendance = useQuery({
+    queryKey: ['attendance-days', company, record?.id, 'edit'],
+    queryFn: ({ signal }) => api.list<AttendanceDay>('/attendance/days', {
+      employee_id: record!.employee_id, from_date: record!.work_date, to_date: record!.work_date, page_size: 2,
+    }, signal),
+    enabled: open && !!record && !!settings && !providedAttendance,
+  })
+  const attendanceRecord = providedAttendance ?? existingAttendance.data?.items.find((day) => day.daily_work_id === record?.id)
   const form = useForm<DailyWorkValues>({
     resolver: zodResolver(dailyWorkSchema),
     defaultValues: {
-      employee_id: record?.employee_id ?? '',
-      work_date: record?.work_date ?? dateForFiscalYear(year, localIsoDate()),
+      employee_id: record?.employee_id ?? prefill?.employeeId ?? '',
+      work_date: record?.work_date ?? prefill?.date ?? dateForFiscalYear(year, localIsoDate()),
       is_absent: record?.is_absent ?? false,
-      in_time: timeInputValue(record?.in_time, '08:30'),
-      out_time: timeInputValue(record?.out_time, '17:30'),
+      attendance_choice: attendanceRecord?.choice,
+      absence_notice: attendanceRecord?.notice ?? undefined,
+      scheduled_shift: attendanceRecord?.scheduled_shift,
+      punch_ids: prefill?.punchIds,
+      attendance_reason: '',
+      in_time: timeInputValue(record?.in_time, prefill?.inTime ?? '08:30'),
+      out_time: timeInputValue(record?.out_time, prefill?.outTime ?? '17:30'),
       target_hours: numberValue(record?.target_hours) || 8,
       target_percent: record ? numberValue(record.target_percent) : 100,
       activity: record?.activity ?? '',
@@ -2651,39 +2805,60 @@ function DailyWorkDialog({
     enabled: open,
   })
   const recordEmployeeQuery = useQuery({
-    queryKey: ['employee', 'daily-target-dialog', record?.employee_id],
-    queryFn: ({ signal }) => api.get<Employee>(`/employees/${record!.employee_id}`, undefined, signal),
-    enabled: open && Boolean(record?.employee_id),
+    queryKey: ['employee', 'daily-target-dialog', record?.employee_id ?? prefill?.employeeId],
+    queryFn: ({ signal }) => api.get<Employee>('/employees/' + (record?.employee_id ?? prefill?.employeeId), undefined, signal),
+    enabled: open && Boolean(record?.employee_id ?? prefill?.employeeId),
   })
   const activeEmployee = employee ?? recordEmployeeQuery.data ?? null
+  const workDate = form.watch('work_date')
+  const modern = !!attendanceRecord || (!!settings && settings.mode !== 'off' && workDate >= settings.effective_date)
+  const choice = form.watch('attendance_choice') ?? (form.watch('is_absent') ? 'absent' : 'present')
+  const roster = activeEmployee?.shift?.trim().toLowerCase()
+  const scheduledShift = form.watch('scheduled_shift')
+  const night = (scheduledShift || roster) === 'night'
+  const absenceNotice = form.watch('absence_notice')
   useEffect(() => {
     if (!open) return
     setEmployee(null)
     form.reset({
-      employee_id: record?.employee_id ?? '',
-      work_date: record?.work_date ?? dateForFiscalYear(year, localIsoDate()),
+      employee_id: record?.employee_id ?? prefill?.employeeId ?? '',
+      work_date: record?.work_date ?? prefill?.date ?? dateForFiscalYear(year, localIsoDate()),
       is_absent: record?.is_absent ?? false,
-      in_time: timeInputValue(record?.in_time, '08:30'),
-      out_time: timeInputValue(record?.out_time, '17:30'),
+      attendance_choice: attendanceRecord?.choice,
+      absence_notice: attendanceRecord?.notice ?? undefined,
+      scheduled_shift: attendanceRecord?.scheduled_shift,
+      punch_ids: prefill?.punchIds,
+      attendance_reason: '',
+      in_time: timeInputValue(record?.in_time, prefill?.inTime ?? '08:30'),
+      out_time: timeInputValue(record?.out_time, prefill?.outTime ?? '17:30'),
       target_hours: numberValue(record?.target_hours) || 8,
       target_percent: record ? numberValue(record.target_percent) : 100,
       activity: record?.activity ?? '',
       notes: record?.notes ?? '',
     })
-  }, [open, record?.id, year])
+  }, [open, record?.id, attendanceRecord?.id, prefill, year])
   const shift = shiftQuery.data?.items[0] ?? defaultShiftSettings
   useEffect(() => {
     const savedShift = shiftQuery.data?.items[0]
-    if (!open || record || !savedShift) return
+    if (!open || record || prefill || !savedShift) return
     if (!form.formState.dirtyFields.in_time)
-      form.setValue('in_time', timeInputValue(savedShift.day_start), { shouldDirty: false })
+      form.setValue('in_time', timeInputValue(modern && night ? savedShift.night_start : savedShift.day_start), { shouldDirty: false })
     if (!form.formState.dirtyFields.out_time)
-      form.setValue('out_time', timeInputValue(savedShift.day_end), { shouldDirty: false })
-  }, [open, record?.id, shiftQuery.data?.items, form])
+      form.setValue('out_time', timeInputValue(modern && night ? savedShift.night_end : savedShift.day_end), { shouldDirty: false })
+  }, [open, record?.id, prefill, shiftQuery.data?.items, form, modern, night])
   const isAbsent = form.watch('is_absent')
   const inTime = form.watch('in_time')
   const outTime = form.watch('out_time')
-  const worked = isAbsent ? { total: 0, day: 0, ot: 0 } : workHourBreakdown(inTime, outTime, shift)
+  const effectiveShift = attendanceRecord?.shift_start && attendanceRecord.shift_end && attendanceRecord.scheduled_shift === (night ? 'night' : 'day')
+    ? { ...shift, ...(night ? { night_start: attendanceRecord.shift_start, night_end: attendanceRecord.shift_end }
+      : { day_start: attendanceRecord.shift_start, day_end: attendanceRecord.shift_end }) }
+    : shift
+  const attendancePreview = calculateAttendance(isAbsent ? '' : inTime, outTime, effectiveShift, night)
+  const worked = isAbsent ? { total: 0, day: 0, ot: 0 } : modern ? attendancePreview : workHourBreakdown(inTime, outTime, shift)
+  const previousHourlyRate = attendanceRecord?.scheduled_shift === (night ? 'night' : 'day') ? attendanceRecord.hourly_rate : undefined
+  const lateDeduction = previousHourlyRate != null
+    ? Math.round(attendancePreview.blocks * numberValue(previousHourlyRate) * 50) / 100
+    : lateAmount(attendancePreview.blocks, activeEmployee)
   useEffect(() => {
     if (isAbsent) {
       form.setValue('target_hours', 0, { shouldValidate: true })
@@ -2701,18 +2876,33 @@ function DailyWorkDialog({
   const dailyTarget = hourlyTarget * targetHours
   const targetPercent = numberValue(form.watch('target_percent'))
   const targetAmount = (dailyTarget * targetPercent) / 100
-  const submit = form.handleSubmit((body) =>
+  const submit = () => {
+    if (existingAttendance.isFetching) return
+    if (modern && record && !form.getValues('attendance_reason')?.trim()) {
+      form.setError('attendance_reason', { message: 'Enter a reason for the correction.' })
+      return
+    }
+    if (modern) form.setValue('attendance_choice', choice)
+    return form.handleSubmit((body) =>
     mutation.mutate({
       id: record?.id,
       body: {
         ...body,
+        attendance_choice: modern ? choice : undefined,
+        attendance_reason: modern && record ? body.attendance_reason : undefined,
+        scheduled_shift: modern ? (scheduledShift || (roster === 'night' ? 'night' : 'day')) : undefined,
+        absence_notice: modern && choice === 'absent' ? body.absence_notice : undefined,
+        punch_ids: modern && !body.is_absent ? prefill?.punchIds : undefined,
+        activity: modern && body.is_absent ? '' : body.activity,
+        notes: modern && body.is_absent ? '' : body.notes,
         in_time: body.is_absent ? (undefined as never) : body.in_time,
         out_time: body.is_absent ? (undefined as never) : body.out_time,
         target_hours: body.is_absent ? 0 : body.target_hours,
         target_percent: body.is_absent ? 0 : body.target_percent,
       },
     }),
-  )
+    )()
+  }
 
   return (
     <Dialog
@@ -2727,7 +2917,7 @@ function DailyWorkDialog({
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button loading={mutation.isPending} onClick={() => void submit()}>
+          <Button loading={mutation.isPending} disabled={existingAttendance.isFetching} onClick={() => void submit()}>
             Save Daily Work
           </Button>
         </>
@@ -2736,7 +2926,7 @@ function DailyWorkDialog({
       <style>{`
         .daily-target-form{gap:13px}.daily-target-grid{display:grid;grid-template-columns:minmax(280px,1.5fr) repeat(3,minmax(145px,1fr));gap:10px 12px;align-items:end}.daily-attendance-toggle{display:flex;min-height:41px;align-items:center;gap:9px;padding:8px 11px;color:#9f1d2d;background:#fff5f5;border:1px solid #fecdd3;border-radius:9px;font-weight:750}.daily-target-metric{min-height:41px;display:flex;align-items:center;padding:8px 11px;border:1px solid var(--border,#d1d5db);border-radius:9px;background:var(--surface-soft,#f8fafc);font-weight:750}.daily-target-note{grid-column:span 2}.daily-target-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}.daily-target-summary .card{padding:12px}.daily-target-summary span{display:block;font-size:11px;color:var(--text-muted,#64748b)}.daily-target-summary strong{display:block;margin-top:4px;font-size:17px}.daily-shift-caption{grid-column:1/-1;margin:0;color:var(--text-muted,#64748b);font-size:12px}@container (max-width:1100px){.daily-target-grid{grid-template-columns:1.5fr repeat(2,1fr)}.daily-target-summary{grid-template-columns:1fr 1fr}}@container (max-width:620px){.daily-target-grid,.daily-target-summary{grid-template-columns:1fr}.daily-target-note{grid-column:auto}}
       `}</style>
-      <form className="form-stack daily-target-form" onSubmit={(event) => void submit(event)}>
+      <form className="form-stack daily-target-form" onSubmit={(event) => { event.preventDefault(); void submit() }}>
         <div className="daily-target-grid">
           <RemoteSelect<Employee>
             label="Employee"
@@ -2749,23 +2939,43 @@ function DailyWorkDialog({
             optionValue={(employee) => employee.id}
             optionLabel={(employee) => `${employee.name} · ${employee.employee_no || 'No number'}`}
             required
-            disabled={Boolean(record)}
+            disabled={Boolean(record || prefill)}
             error={form.formState.errors.employee_id?.message}
             selectedLabel={
               record
                 ? `${record.employee_name || 'Current employee'} · ${record.employee_no || record.employee_id.slice(0, 8)}`
-                : undefined
+                : activeEmployee?.name
             }
           />
           <Field label="Work date" required>
             <Input type="date" min={`${year}-01-01`} max={`${year}-12-31`} {...form.register('work_date')} />
           </Field>
           <Field label="Attendance">
-            <label className="daily-attendance-toggle">
+            {modern ? <select className="input" value={choice} onChange={(event) => {
+              const next = event.target.value as AttendanceDay['choice']
+              form.setValue('attendance_choice', next)
+              form.setValue('is_absent', next !== 'present')
+              form.setValue('absence_notice', undefined)
+            }}>
+              <option value="present">Present</option><option value="absent">Absent</option><option value="no_pay">No Pay</option>
+            </select> : <label className="daily-attendance-toggle">
               <input type="checkbox" {...form.register('is_absent')} />
               <span>Absent / No Pay</span>
-            </label>
+            </label>}
           </Field>
+          {modern && choice === 'absent' && <Field label="Was the absence reported?" required error={form.formState.errors.absence_notice?.message}>
+            <select className="input" value={absenceNotice === undefined ? '' : String(absenceNotice)}
+              onChange={(event) => form.setValue('absence_notice', event.target.value === '' ? undefined : event.target.value === 'true')}>
+              <option value="">Select Yes or No</option><option value="true">Yes</option><option value="false">No</option>
+            </select>
+          </Field>}
+          {modern && !isAbsent && (roster === 'rotating' || roster === 'flexible' || attendanceRecord) && <Field label="Scheduled shift">
+            <select className="input" value={scheduledShift || (night ? 'night' : 'day')}
+              onChange={(event) => form.setValue('scheduled_shift', event.target.value as 'day' | 'night')}>
+              <option value="day">Day</option><option value="night">Night</option>
+            </select>
+          </Field>}
+          {!(modern && isAbsent) && <>
           <Field label="In Time" required={!isAbsent} error={form.formState.errors.in_time?.message}>
             <Input type="time" disabled={isAbsent} {...form.register('in_time')} />
           </Field>
@@ -2809,18 +3019,31 @@ function DailyWorkDialog({
           <Field label="Notes" className="daily-target-note">
             <Textarea rows={2} {...form.register('notes')} />
           </Field>
+          </>}
+          {modern && record && <Field label="Reason for correction" required error={form.formState.errors.attendance_reason?.message}>
+            <Input maxLength={500} {...form.register('attendance_reason')} />
+          </Field>}
           <p className="daily-shift-caption">
             Day Shift {timeInputValue(shift.day_start)}–{timeInputValue(shift.day_end)} · Night Shift{' '}
             {timeInputValue(shift.night_start)}–{timeInputValue(shift.night_end)} next day
           </p>
         </div>
-        <div className="daily-target-summary">
+        {modern && <Card>
+          {choice === 'no_pay' || (choice === 'absent' && absenceNotice === false)
+            ? <strong>No Pay · {money(1200)}</strong>
+            : choice === 'absent'
+              ? <strong>{absenceNotice === undefined ? 'Select notice' : activeEmployee?.employment_type?.trim().toLowerCase() === 'permanent'
+                ? 'Check available annual leave on save' : 'Supervisor covering review on save'}</strong>
+              : <strong>{attendancePreview.late} min late · {attendancePreview.blocks / 2} h deductible
+                {' · '}{attendancePreview.blocks === 0 ? money(0) : lateDeduction === null ? 'Basic salary needs review' : money(lateDeduction)}</strong>}
+        </Card>}
+        {!(modern && isAbsent) && <div className="daily-target-summary">
           <Card>
             <span>Attendance</span>
             <strong>
               {isAbsent
                 ? 'Absent'
-                : inTime && clockMinutes(inTime) > clockMinutes(shift.day_start)
+                : modern ? (attendancePreview.late ? 'Late' : 'Present') : inTime && clockMinutes(inTime) > clockMinutes(shift.day_start)
                   ? 'Late'
                   : 'Present'}
             </strong>
@@ -2853,7 +3076,7 @@ function DailyWorkDialog({
             <span>Daily Target Amount</span>
             <strong>{money(isAbsent ? 0 : targetAmount)}</strong>
           </Card>
-        </div>
+        </div>}
       </form>
     </Dialog>
   )
@@ -3080,7 +3303,10 @@ function PayrollDialog({
 }) {
   const toast = useToast()
   const queryClient = useQueryClient()
-  const recordEarningLines = payrollDetails(record, ['earning'])
+  const recordEarningLines = payrollDetails(record, ['earning']).filter((line) =>
+    !attendancePayrollTypes.has(String(line.earning_type ?? line.type ?? '').toLowerCase()))
+  const payrollCompany = getActiveCompanyId() || ''
+  const attendanceSettings = useAttendanceSettings(payrollCompany, open)
   const retainedClaimLines = recordEarningLines.filter((line) =>
     Boolean(line.source_daily_work_id || line.source_conversion_worker_id || line.source_manual_piecework_id),
   )
@@ -3097,7 +3323,7 @@ function PayrollDialog({
     line.source_manual_piecework_id ? [line.source_manual_piecework_id] : [],
   )
   const deductionLines = payrollDetails(record, ['deduction']).filter(
-    (line) => String(line.earning_type ?? line.type ?? '').toLowerCase() !== 'salary_advance',
+    (line) => !['salary_advance', ...attendancePayrollTypes].includes(String(line.earning_type ?? line.type ?? '').toLowerCase()),
   )
   const contributionLines = payrollDetails(record, ['employer_contribution'])
   const recordEmployee = (record?.employee ?? null) as Employee | null
@@ -3147,12 +3373,11 @@ function PayrollDialog({
       status: 'payable',
       payment_method: 'salary_payable',
       earnings: payrollDetails(record, ['earning'])
-        .filter(
-          (line) => !line.source_daily_work_id && !line.source_conversion_worker_id && !line.source_manual_piecework_id,
-        )
+        .filter((line) => !line.source_daily_work_id && !line.source_conversion_worker_id && !line.source_manual_piecework_id
+          && !attendancePayrollTypes.has(String(line.earning_type ?? line.type ?? '').toLowerCase()))
         .map(toEditableLine),
       deductions: payrollDetails(record, ['deduction'])
-        .filter((line) => String(line.earning_type ?? line.type ?? '').toLowerCase() !== 'salary_advance')
+        .filter((line) => !['salary_advance', ...attendancePayrollTypes].includes(String(line.earning_type ?? line.type ?? '').toLowerCase()))
         .map(toEditableDeduction),
       employer_contributions: payrollDetails(record, ['employer_contribution']).map(toEditableDeduction),
       claim_ids: [],
@@ -3242,6 +3467,23 @@ function PayrollDialog({
     enabled: open && Boolean(employeeId) && Boolean(monthRange.from_date),
   })
 
+  const showAttendancePayroll = attendanceSettings.data?.mode === 'preview' || attendanceSettings.data?.mode === 'payroll'
+  const attendancePayroll = useQuery({
+    queryKey: ['attendance-days', payrollCompany, employeeId, salaryMonth, 'payroll'],
+    queryFn: ({ signal }) => api.list<AttendanceDay>('/attendance/days', {
+      employee_id: employeeId, ...monthRange, page_size: 100,
+    }, signal),
+    enabled: open && showAttendancePayroll && !!employeeId && !!monthRange.from_date,
+  })
+  const attendanceRows = (attendancePayroll.data?.items ?? []).filter((row) =>
+    row.work_date >= (attendanceSettings.data?.effective_date || '')
+    && (!row.claimed_payroll_id || row.claimed_payroll_id === record?.id),
+  )
+  const attendanceLate = attendanceRows.filter((row) => row.outcome === 'present' && numberValue(row.deduction) > 0)
+  const attendanceNoPay = attendanceRows.filter((row) => row.outcome === 'no_pay' && numberValue(row.deduction) > 0)
+  const attendanceDeductionTotal = [...attendanceLate, ...attendanceNoPay].reduce((sum, row) => sum + numberValue(row.deduction), 0)
+  const attendanceOtTotal = attendanceRows.reduce((sum, row) => sum + numberValue(row.overtime_amount), 0)
+  const postingAttendance = attendanceSettings.data?.mode === 'payroll'
   const openClaims = (openQuery.data?.items ?? []).filter((item) => {
     const source = String(item.source_type ?? '').toLowerCase()
     const isOvertime = source === 'overtime' || source === 'ot' || source.includes('overtime')
@@ -3349,9 +3591,9 @@ function PayrollDialog({
   const manualEarningsTotal = watchedEarnings.reduce((sum, item) => sum + numberValue(item.amount), 0)
   const salaryAdvancesTotal = salaryAdvanceRows.reduce((sum, item) => sum + numberValue(item.amount), 0)
   const deductionsTotal =
-    salaryAdvancesTotal + watchedDeductions.reduce((sum, item) => sum + numberValue(item.amount), 0)
+    salaryAdvancesTotal + (postingAttendance ? attendanceDeductionTotal : 0) + watchedDeductions.reduce((sum, item) => sum + numberValue(item.amount), 0)
   const contributionsTotal = watchedContributions.reduce((sum, item) => sum + numberValue(item.amount), 0)
-  const grossPreview = manualEarningsTotal + selectedOpenTotal + selectedDailyTargetTotal + selectedOvertimeTotal
+  const grossPreview = manualEarningsTotal + selectedOpenTotal + selectedDailyTargetTotal + selectedOvertimeTotal + (postingAttendance ? attendanceOtTotal : 0)
   const netPreview = Math.max(0, grossPreview - deductionsTotal)
   const employerCostPreview = grossPreview + contributionsTotal
 
@@ -3458,6 +3700,10 @@ function PayrollDialog({
     )
 
   const submit = form.handleSubmit((values) => {
+    if (postingAttendance && (!attendancePayroll.isSuccess || attendanceRows.some((row) => row.outcome === 'pending'))) {
+      toast.error('Review attendance first', 'Resolve pending attendance for this salary month and retry.')
+      return
+    }
     const claims = openClaims.filter((item) => values.claim_ids.includes(item.source_id))
     const ids = (types: string[]) =>
       claims.filter((item) => types.includes(item.source_type)).map((item) => item.source_id)
@@ -4050,6 +4296,24 @@ function PayrollDialog({
             ) : (
               <div className="payroll-line-empty">No salary advances were taken in this salary month.</div>
             )}
+            {showAttendancePayroll && <>
+              {attendancePayroll.isError && <ErrorState error={attendancePayroll.error} onRetry={() => void attendancePayroll.refetch()} />}
+              {attendanceRows.some((row) => row.outcome === 'pending') && <p role="status">Pending attendance decisions for this month.</p>}
+              <div className="payroll-subsection-title">
+                <div><h4>Attendance {postingAttendance ? 'deductions' : 'preview'}</h4>
+                  <span>{money(attendanceDeductionTotal)} deductions · {money(attendanceOtTotal)} approved OT</span></div>
+              </div>
+              {[{ name: 'Late', rows: attendanceLate }, { name: 'No Pay', rows: attendanceNoPay }].map(({ name, rows }) => (
+                <div key={name} className="payroll-claim-list">
+                  <strong>{name} · {money(rows.reduce((sum, row) => sum + numberValue(row.deduction), 0))}</strong>
+                  {rows.map((row) => <div className="payroll-claim" key={row.id}><span aria-hidden>✓</span>
+                    <span>{shortDate(row.work_date)}{name === 'Late' && <small>{row.late_minutes} min late · {row.half_hours / 2} h deductible</small>}</span>
+                    <b>{money(row.deduction)}</b></div>)}
+                </div>
+              ))}
+              {attendanceRows.filter((row) => numberValue(row.overtime_amount) > 0).map((row) =>
+                <div className="payroll-claim" key={row.id}><span aria-hidden>✓</span><span>{shortDate(row.work_date)} · {row.ot_minutes} min approved OT</span><b>{money(row.overtime_amount)}</b></div>)}
+            </>}
             <div className="payroll-subsection-title" style={{ marginTop: 14 }}>
               <div>
                 <h4>Other deductions</h4>

@@ -28,3 +28,8 @@ supabase/.temp/
 
 .vercel
 .env*
+
+# Local reference SDK includes enrollment samples and device logs.
+/sdk/
+/attendance-queue.sqlite*
+supabase/.branches/

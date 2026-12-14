@@ -1,0 +1,73 @@
+import { numberValue, titleCase } from './format'
+import type { AttendanceDay, Employee, ShiftSettings } from '../types/api'
+
+export const attendancePayrollTypes = new Set(['attendance_late', 'attendance_no_pay', 'attendance_overtime'])
+
+export function formatFingerprintUid(uid: number) {
+  return String(uid).padStart(8, '0')
+}
+
+export function fingerprintUidRange(companyCode: string) {
+  if (companyCode === 'CK') return { min: 1, max: 500 }
+  if (companyCode === 'AR') return { min: 501, max: 1000 }
+  return null
+}
+
+export function parseFingerprintUid(value: string, range: { min: number; max: number }) {
+  const input = value.trim()
+  if (!/^[0-9]{1,8}$/.test(input)) return null
+  const uid = Number(input)
+  return uid >= range.min && uid <= range.max ? uid : null
+}
+
+export function getClockMinutes(time: string) {
+  const [hour = 0, minute = 0] = time.slice(0, 5).split(':').map(Number)
+  return hour * 60 + minute
+}
+
+export function calculateAttendance(inTime: string, outTime: string, shift: ShiftSettings, night: boolean) {
+  const start = getClockMinutes(night ? shift.night_start : shift.day_start)
+  let end = getClockMinutes(night ? shift.night_end : shift.day_end)
+  if (!inTime) return { late: 0, blocks: 0, total: 0, day: 0, ot: 0 }
+  let arrival = getClockMinutes(inTime)
+  if (end <= start) {
+    if (arrival <= end) arrival += 1440
+    end += 1440
+  }
+  const late = Math.max(0, arrival - start)
+  const blocks = Math.ceil(late / 30)
+  if (!outTime || outTime === inTime) return { late, blocks, total: 0, day: 0, ot: 0 }
+  let departure = getClockMinutes(outTime) + (arrival >= 1440 ? 1440 : 0)
+  if (departure < arrival) departure += 1440
+  return {
+    late,
+    blocks,
+    total: (departure - arrival) / 60,
+    day: Math.min(8, Math.max(0, Math.min(departure, end) - Math.max(arrival, start)) / 60),
+    ot: night ? 0 : Math.max(0, departure - Math.max(arrival, end)) / 60,
+  }
+}
+
+export function lateAmount(blocks: number, employee: Employee | null) {
+  const basic = numberValue(employee?.monthly_rate)
+  if (!basic) return null
+  return Math.round((blocks * (basic + numberValue(employee?.monthly_incentive)) / 400 + Number.EPSILON) * 100) / 100
+}
+
+export function attendanceLabel(day: AttendanceDay) {
+  if (day.outcome === 'pending') return 'Pending review'
+  if (day.outcome === 'present' && day.late_minutes) return 'Late'
+  return day.outcome === 'no_pay' ? 'No Pay' : titleCase(day.outcome.replaceAll('_', ' '))
+}
+
+const colomboClock = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Colombo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+})
+const colomboDate = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Colombo', year: 'numeric', month: '2-digit', day: '2-digit',
+})
+
+export function localPunchTime(instant: string) {
+  const stamp = new Date(instant)
+  return { date: colomboDate.format(stamp), time: colomboClock.format(stamp) }
+}

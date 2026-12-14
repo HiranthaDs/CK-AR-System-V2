@@ -47,10 +47,12 @@ The browser never receives `SUPABASE_SECRET_KEY` and never writes ERP tables dir
 
 ## Apply the database
 
-This repository uses ordered imperative migrations. Link the intended Supabase project, then run:
+This repository uses ordered migrations. Link the intended Supabase project and review the pending migrations before applying them.
 
 ```bash
-npx supabase db push --remote --yes
+npx supabase@2.122.1 link --project-ref YOUR_PROJECT_REF
+npx supabase@2.122.1 db push --linked --dry-run
+npx supabase@2.122.1 db push --linked
 ```
 
 Run the SQL checks in `supabase/tests/` against a non-production project before cutover. Disable public signup in Supabase Auth. Configure custom SMTP and the checked-in `supabase/templates/recovery.html` template when six-digit recovery PIN delivery is required.
@@ -125,16 +127,16 @@ The checked-in `vercel.json` does all routing:
 - React files are built into `dist/`.
 - Non-API deep links such as `/ck/dashboard`, `/ar/login`, and `/catalog` receive the SPA entry point.
 
-Create or import one Vercel project from this repository. Add these environment variables for Production and Preview:
+Use [deploy.env.example](deploy.env.example) when configuring the Vercel project. Set Production variables from the Supabase project that holds the ERP records. Set Preview variables from the staging project.
 
 | Variable | Exposure | Required |
 | --- | --- | --- |
 | `VITE_SUPABASE_URL` | Browser build | Yes |
 | `VITE_SUPABASE_PUBLISHABLE_KEY` | Browser build | Yes |
 | `VITE_API_URL` | Browser build | Set to `/api/v1` or omit; this is the default |
-| `SUPABASE_URL` | Node Function | Recommended; may match `VITE_SUPABASE_URL` |
-| `SUPABASE_PUBLISHABLE_KEY` | Node Function | Recommended; may match the public Vite key |
-| `SUPABASE_SECRET_KEY` | Node Function only | Yes for catalogue/order RPCs and account creation |
+| `SUPABASE_URL` | Node Function | Optional override. Match `VITE_SUPABASE_URL` when set |
+| `SUPABASE_PUBLISHABLE_KEY` | Node Function | Optional override. Use a key from that same project |
+| `SUPABASE_SECRET_KEY` | Node Function only | Required for catalogue/order RPCs, account creation, and the fingerprint collector |
 | `SUPABASE_SCHEMA` | Node Function | Optional; defaults to `public` |
 | `APP_ENV` | Node Function | Set to `production` |
 
@@ -148,6 +150,8 @@ npx vercel --prod
 For a Vercel deployment, do not configure a separate backend project, external
 API URL, or CORS origin. Frontend and backend intentionally share the same
 Vercel origin.
+
+See [Attendance production cutover](docs/ATTENDANCE_PLAN.md#11-production-cutover) for the database, deployment, and on-site fingerprint collector checks.
 
 ## Deploy to Render
 
