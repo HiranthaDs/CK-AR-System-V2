@@ -407,6 +407,7 @@ add('POST', '/attendance/fingerprint/jobs', { permissions: ['employees.write'] }
 
 const attendanceCollections = [
   ['settings', 'company_attendance_settings', 'effective_date', null, ['employees.read', ...attendanceAccess]],
+  ['history', 'attendance_history', 'work_date', 'work_date', attendanceAccess],
   ['days', 'attendance_register', 'work_date', 'work_date', attendanceAccess],
   ['assignments', 'attendance_assignments', 'starts_at', null, attendanceAccess],
   ['punches', 'attendance_punches', 'punch_at', null, attendanceAccess],
@@ -422,8 +423,11 @@ for (const [name, source, order, date, permissions] of attendanceCollections) {
     }
     if (name === 'days') {
       constraints.push(f('active', 'eq', true))
+    }
+    if (name === 'days' || name === 'history') {
       const kind = ctx.query.get('kind')
-      if (kind === 'late') constraints.push(f('late_minutes', 'gt', 0))
+      if (kind === 'present') constraints.push(f('choice', 'eq', 'present'))
+      if (kind === 'late') constraints.push(name === 'history' ? f('is_late', 'eq', true) : f('late_minutes', 'gt', 0))
       if (kind === 'ot') constraints.push(f('ot_minutes', 'gt', 0))
       if (kind === 'no_pay' || kind === 'pending') constraints.push(f('outcome', 'eq', kind))
     }

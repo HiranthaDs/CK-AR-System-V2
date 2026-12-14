@@ -301,7 +301,9 @@ Use company-specific attendance read, correction, covering and approval permissi
 - Set `FINGERPRINT_PROFILE_SYNC_ENABLED=true` on the collector to enable profile jobs. In each company portal, save the registered terminal under **Attendance → Setup** and enable automatic sync for new employee profiles. The **Employees** table shows the reservation, terminal ID, verification status and any retryable failure.
 - On the site host, uncomment the relevant RS9n settings in the local environment file. Set `ATTENDANCE_IMPORT_ENABLED=true` and `ATTENDANCE_ERP_BASE_URL` to the verified ERP API. Use `npm run attendance:collector` with Node 22. Set `ATTENDANCE_ENV_FILE` if the local settings are in a separate file. Preserve `ATTENDANCE_QUEUE_FILE` when restarting or updating the collector.
 - Compare test punches with the terminal. Select two scans for the same employee in **Fingerprint punches** and open them in Daily Work. Verify the proposed times and select the actual scheduled shift before saving. Review incomplete scans and correct their work date in Daily Work.
-- Compare payroll in **Payroll preview** mode. Approve eligible OT and resolve covering in **Late & No Pay**. In **Payroll enabled** mode, posting claims eligible deductions and OT for that salary month. Existing dated advances follow the standard payroll flow.
+- A shift that ends on the same day needs an OUT scan from that day. A scheduled overnight shift can use a next-morning OUT. If the employee missed OUT, confirm the actual departure time before entering it in Daily Work.
+- Open **Attendance records → All attendance** to see posted Daily Work, including dates recorded before attendance rules were enabled. Use **Present** to find worked days. Older Daily Work entries display their recorded times without creating payroll deductions.
+- Compare payroll in **Payroll preview** mode. Approve eligible OT and resolve covering in **Attendance records**. In **Payroll enabled** mode, posting claims eligible deductions and OT for that salary month. Existing dated advances follow the standard payroll flow.
 
 ## 11. Production cutover
 

@@ -32,7 +32,7 @@ import {
 import { z } from 'zod/v3'
 import { api, getActiveCompanyId } from '../lib/api'
 import { AttendanceWorkspace, useAttendanceSettings, type AttendancePrefill } from '../components/AttendanceWorkspace'
-import { attendancePayrollTypes, calculateAttendance, formatFingerprintUid, lateAmount } from '../lib/attendance'
+import { attendancePayrollTypes, calculateAttendance, formatFingerprintUid, isFingerprintCheckoutWithinShift, lateAmount } from '../lib/attendance'
 import { supabase } from '../lib/supabase'
 import { dateForFiscalYear, monthForFiscalYear } from '../lib/fiscalYear'
 import {
@@ -586,6 +586,7 @@ export function EmployeesPage() {
       queryClient.invalidateQueries({ queryKey: ['employees'] }),
       queryClient.invalidateQueries({ queryKey: ['daily-work'] }),
       queryClient.invalidateQueries({ queryKey: ['attendance-days'] }),
+      queryClient.invalidateQueries({ queryKey: ['attendance-history'] }),
       queryClient.invalidateQueries({ queryKey: ['fingerprint-jobs'] }),
       queryClient.invalidateQueries({ queryKey: ['employee-daily-log'] }),
       queryClient.invalidateQueries({ queryKey: ['overtime'] }),
@@ -2853,8 +2854,16 @@ function DailyWorkDialog({
     ? { ...shift, ...(night ? { night_start: attendanceRecord.shift_start, night_end: attendanceRecord.shift_end }
       : { day_start: attendanceRecord.shift_start, day_end: attendanceRecord.shift_end }) }
     : shift
-  const attendancePreview = calculateAttendance(isAbsent ? '' : inTime, outTime, effectiveShift, night)
-  const worked = isAbsent ? { total: 0, day: 0, ot: 0 } : modern ? attendancePreview : workHourBreakdown(inTime, outTime, shift)
+  const shiftStart = night ? effectiveShift.night_start : effectiveShift.day_start
+  const shiftEnd = night ? effectiveShift.night_end : effectiveShift.day_end
+  const checkingFingerprintShift = !!prefill && (recordEmployeeQuery.isLoading || shiftQuery.isLoading)
+  const checkoutOutsideShift = !!prefill && !isAbsent && !checkingFingerprintShift && (
+    !isFingerprintCheckoutWithinShift(prefill.date, prefill.outDate, prefill.outTime, shiftStart, shiftEnd)
+    || (clockMinutes(shiftEnd) > clockMinutes(shiftStart) && !!inTime && !!outTime && clockMinutes(outTime) < clockMinutes(inTime))
+  )
+  const previewOutTime = checkoutOutsideShift || checkingFingerprintShift ? '' : outTime
+  const attendancePreview = calculateAttendance(isAbsent ? '' : inTime, previewOutTime, effectiveShift, night)
+  const worked = isAbsent ? { total: 0, day: 0, ot: 0 } : modern ? attendancePreview : workHourBreakdown(inTime, previewOutTime, shift)
   const previousHourlyRate = attendanceRecord?.scheduled_shift === (night ? 'night' : 'day') ? attendanceRecord.hourly_rate : undefined
   const lateDeduction = previousHourlyRate != null
     ? Math.round(attendancePreview.blocks * numberValue(previousHourlyRate) * 50) / 100
@@ -2877,7 +2886,7 @@ function DailyWorkDialog({
   const targetPercent = numberValue(form.watch('target_percent'))
   const targetAmount = (dailyTarget * targetPercent) / 100
   const submit = () => {
-    if (existingAttendance.isFetching) return
+    if (existingAttendance.isFetching || checkingFingerprintShift || checkoutOutsideShift) return
     if (modern && record && !form.getValues('attendance_reason')?.trim()) {
       form.setError('attendance_reason', { message: 'Enter a reason for the correction.' })
       return
@@ -2917,7 +2926,7 @@ function DailyWorkDialog({
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button loading={mutation.isPending} disabled={existingAttendance.isFetching} onClick={() => void submit()}>
+          <Button loading={mutation.isPending} disabled={existingAttendance.isFetching || checkingFingerprintShift || checkoutOutsideShift} onClick={() => void submit()}>
             Save Daily Work
           </Button>
         </>
@@ -2927,6 +2936,7 @@ function DailyWorkDialog({
         .daily-target-form{gap:13px}.daily-target-grid{display:grid;grid-template-columns:minmax(280px,1.5fr) repeat(3,minmax(145px,1fr));gap:10px 12px;align-items:end}.daily-attendance-toggle{display:flex;min-height:41px;align-items:center;gap:9px;padding:8px 11px;color:#9f1d2d;background:#fff5f5;border:1px solid #fecdd3;border-radius:9px;font-weight:750}.daily-target-metric{min-height:41px;display:flex;align-items:center;padding:8px 11px;border:1px solid var(--border,#d1d5db);border-radius:9px;background:var(--surface-soft,#f8fafc);font-weight:750}.daily-target-note{grid-column:span 2}.daily-target-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}.daily-target-summary .card{padding:12px}.daily-target-summary span{display:block;font-size:11px;color:var(--text-muted,#64748b)}.daily-target-summary strong{display:block;margin-top:4px;font-size:17px}.daily-shift-caption{grid-column:1/-1;margin:0;color:var(--text-muted,#64748b);font-size:12px}@container (max-width:1100px){.daily-target-grid{grid-template-columns:1.5fr repeat(2,1fr)}.daily-target-summary{grid-template-columns:1fr 1fr}}@container (max-width:620px){.daily-target-grid,.daily-target-summary{grid-template-columns:1fr}.daily-target-note{grid-column:auto}}
       `}</style>
       <form className="form-stack daily-target-form" onSubmit={(event) => { event.preventDefault(); void submit() }}>
+        {checkoutOutsideShift && <p role="alert">The OUT scan falls outside this shift. Select the actual OUT scan or enter verified times in Daily Work.</p>}
         <div className="daily-target-grid">
           <RemoteSelect<Employee>
             label="Employee"

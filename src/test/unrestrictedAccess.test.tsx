@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
+import { AttendanceWorkspace } from '../components/AttendanceWorkspace'
 import { AppShell } from '../layout/AppShell'
 import { api, ApiError, getActiveCompanyId, setActiveCompanyId } from '../lib/api'
 import { EmployeesPage } from '../pages/EmployeesPage'
@@ -108,6 +109,34 @@ describe('permission-scoped workspace access', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('The Supabase ERP schema update is not deployed.')
     expect(screen.queryByRole('button', { name: 'Setup' })).not.toBeInTheDocument()
     expect(list.mock.calls.some(([path]) => path === '/attendance/fingerprint/settings')).toBe(false)
+  })
+
+  it('shows an on-time Daily Work record in All attendance even without a payroll attendance decision', async () => {
+    const user = userEvent.setup()
+    const list = vi.spyOn(api, 'list').mockResolvedValue({
+      items: [{
+        id: 'daily-work-1', employee_name: 'On-time Employee', work_date: '2026-12-14',
+        in_time: '08:25:00', out_time: '17:30:00', is_absent: false, is_late: false, attendance: null,
+      }],
+      page: 1, page_size: 25, total: 1, pages: 1,
+    })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AttendanceWorkspace company="ck" companyCode="CK" year={2026} canWrite supervisor admin groupAdmin
+          settings={undefined} onEdit={vi.fn()} onCreate={vi.fn()} />
+      </QueryClientProvider>,
+    )
+
+    const row = await screen.findByRole('row', { name: /On-time Employee/ })
+    expect(within(row).getByText('Present')).toBeInTheDocument()
+    expect(within(row).getByText('08:25 / 17:30')).toBeInTheDocument()
+    expect(within(row).queryByRole('button', { name: 'Review' })).not.toBeInTheDocument()
+    expect(list).toHaveBeenCalledWith('/attendance/history', expect.objectContaining({ kind: 'all' }), expect.any(AbortSignal))
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Show entries' }), 'present')
+    await waitFor(() => expect(list).toHaveBeenCalledWith('/attendance/history', expect.objectContaining({ kind: 'present' }), expect.any(AbortSignal)))
   })
 
   it('shows pending catalogue orders in the Sales badge and notification bell', async () => {

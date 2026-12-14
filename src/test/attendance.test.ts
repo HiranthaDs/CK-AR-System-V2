@@ -1,10 +1,22 @@
 import { describe, it, expect } from 'vitest'
-import { calculateAttendance, fingerprintUidRange, formatFingerprintUid, lateAmount, parseFingerprintUid } from '../lib/attendance'
+import { calculateAttendance, fingerprintUidRange, formatFingerprintUid, isFingerprintCheckoutWithinShift, lateAmount, parseFingerprintUid } from '../lib/attendance'
 import type { Employee, ShiftSettings } from '../types/api'
 
 const shifts: ShiftSettings = {
   company_id: 'CK', day_start: '08:30', day_end: '17:30', night_start: '17:30', night_end: '08:30',
 }
+
+describe('fingerprint shift checkout', () => {
+  it('keeps the next morning check-in out of the previous day shift', () => {
+    expect(isFingerprintCheckoutWithinShift('2026-12-13', '2026-12-14', '08:25', shifts.day_start, shifts.day_end)).toBe(false)
+    expect(isFingerprintCheckoutWithinShift('2026-12-13', '2026-12-13', '18:15', shifts.day_start, shifts.day_end)).toBe(true)
+  })
+
+  it('accepts a night checkout the next morning before the next night shift', () => {
+    expect(isFingerprintCheckoutWithinShift('2026-12-13', '2026-12-14', '08:30', shifts.night_start, shifts.night_end)).toBe(true)
+    expect(isFingerprintCheckoutWithinShift('2026-12-13', '2026-12-14', '17:30', shifts.night_start, shifts.night_end)).toBe(false)
+  })
+})
 
 describe('fingerprint machine UID', () => {
   it('accepts and displays terminal UIDs with eight digits in each company range', () => {

@@ -25,6 +25,13 @@ export function getClockMinutes(time: string) {
   return hour * 60 + minute
 }
 
+export function isFingerprintCheckoutWithinShift(workDate: string, checkoutDate: string, checkoutTime: string, shiftStart: string, shiftEnd: string) {
+  if (workDate === checkoutDate) return true
+
+  const start = getClockMinutes(shiftStart)
+  return getClockMinutes(shiftEnd) < start && getClockMinutes(checkoutTime) < start
+}
+
 export function calculateAttendance(inTime: string, outTime: string, shift: ShiftSettings, night: boolean) {
   const start = getClockMinutes(night ? shift.night_start : shift.day_start)
   let end = getClockMinutes(night ? shift.night_end : shift.day_end)

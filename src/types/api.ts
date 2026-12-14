@@ -505,6 +505,17 @@ export interface AttendanceDay extends JsonRecord {
   updated_at: string
 }
 
+export interface AttendanceHistoryEntry {
+  id: Id
+  work_date: string
+  employee_name: string
+  in_time: string | null
+  out_time: string | null
+  is_absent: boolean
+  is_late: boolean
+  attendance: AttendanceDay | null
+}
+
 export interface AttendancePunch extends JsonRecord {
   id: Id
   device_id: string

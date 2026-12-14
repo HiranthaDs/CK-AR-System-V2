@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
 import { attendanceLabel, fingerprintUidRange, formatFingerprintUid, localPunchTime, parseFingerprintUid } from '../lib/attendance'
 import { localIsoDate, money, shortDate } from '../lib/format'
-import type { AttendanceDay, AttendancePunch, AttendanceSettings, Employee, FingerprintAssignment, FingerprintSyncSettings, MutationReceipt } from '../types/api'
+import type { AttendanceDay, AttendanceHistoryEntry, AttendancePunch, AttendanceSettings, Employee, FingerprintAssignment, FingerprintSyncSettings, MutationReceipt } from '../types/api'
 import { useToast } from './Toast'
 import { Dialog } from './Dialog'
 import { RemoteSelect } from './RemoteSelect'
@@ -13,6 +13,7 @@ export interface AttendancePrefill {
   employeeId: string
   date: string
   inTime: string
+  outDate: string
   outTime: string
   punchIds: string[]
 }
@@ -44,11 +45,11 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
   const [reviewing, setReviewing] = useState<AttendanceDay | null>(null)
   const [selected, setSelected] = useState<AttendancePunch[]>([])
   const days = useQuery({
-    queryKey: ['attendance-days', company, year, page, filter],
-    queryFn: ({ signal }) => api.list<AttendanceDay>('/attendance/days', {
+    queryKey: ['attendance-history', company, year, page, filter],
+    queryFn: ({ signal }) => api.list<AttendanceHistoryEntry>('/attendance/history', {
       from_date: year + '-01-01', to_date: year + '-12-31', page, page_size: 25, kind: filter,
     }, signal),
-    enabled: section === 'days' && !!settings?.mode && settings.mode !== 'off',
+    enabled: section === 'days',
   })
   const punches = useQuery({
     queryKey: ['attendance-punches', company, page],
@@ -63,8 +64,9 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
   function openPair() {
     if (!canPair || !first.employee_id) return
     const arrival = localPunchTime(first.punch_at)
+    const departure = localPunchTime(last.punch_at)
     onCreate({ employeeId: first.employee_id, date: arrival.date, inTime: arrival.time,
-      outTime: localPunchTime(last.punch_at).time, punchIds: [first.id, last.id] })
+      outDate: departure.date, outTime: departure.time, punchIds: [first.id, last.id] })
   }
   return (
     <Card>
@@ -73,7 +75,7 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
         {['days', 'punches', ...(admin || supervisor ? ['setup'] : [])].map((option) => (
           <Button key={option} size="small" variant={section === option ? 'primary' : 'secondary'}
             onClick={() => { setSection(option); setPage(1) }}>
-            {option === 'days' ? 'Late & No Pay' : option === 'punches' ? 'Fingerprint punches' : 'Setup'}
+            {option === 'days' ? 'Attendance records' : option === 'punches' ? 'Fingerprint punches' : 'Setup'}
           </Button>
         ))}
       </div>
@@ -83,32 +85,36 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
         <>
           <Field label="Show entries">
             <select className="input" value={filter} onChange={(event) => { setFilter(event.target.value); setPage(1) }}>
-              <option value="all">All attendance</option><option value="late">Late</option>
+              <option value="all">All attendance</option><option value="present">Present</option><option value="late">Late</option>
               <option value="no_pay">No Pay</option><option value="pending">Pending review</option><option value="ot">Overtime</option>
             </select>
           </Field>
-          {!settings || settings.mode === 'off' ? <EmptyState title="Attendance is off" message="Enable attendance in Setup to record new decisions." />
-          : days.isLoading ? <LoadingState /> : days.isError ? <ErrorState error={days.error} onRetry={() => void days.refetch()} />
+          {days.isLoading ? <LoadingState /> : days.isError ? <ErrorState error={days.error} onRetry={() => void days.refetch()} />
           : !days.data?.items.length ? <EmptyState title="No attendance entries" message="Daily Work entries for the selected filter will appear here." />
           : <TableWrap><table>
-            <thead><tr><th>Date</th><th>Employee</th><th>Outcome</th><th>Late</th><th>OT</th><th>Deduction</th><th>Actions</th></tr></thead>
-            <tbody>{days.data.items.map((row) => (
-              <tr key={row.id}>
-                <td>{shortDate(row.work_date)}</td><td>{row.employee_name}</td>
-                <td><Badge tone={row.outcome === 'pending' ? 'warning' : row.outcome === 'no_pay' ? 'danger' : 'neutral'}>
-                  {attendanceLabel(row)}</Badge>
-                  {row.leave_remaining != null && row.choice === 'absent' && <small className="table-subtext">{row.leave_remaining} leave days left</small>}
-                  {row.reason && <small className="table-subtext">{row.reason}</small>}
-                </td>
-                <td>{row.late_minutes} min · {row.half_hours / 2} h deductible</td>
-                <td>{row.ot_minutes} min{row.ot_approved ? ' · approved' : ''}</td>
-                <td>{money(row.deduction)}{row.claimed_payroll_id && <small className="table-subtext">Claimed by payroll</small>}</td>
-                <td>{!row.claimed_payroll_id && <>
-                  {canWrite && <Button size="small" variant="secondary" onClick={() => onEdit(row)}>Edit</Button>}
-                  {supervisor && <Button size="small" variant="secondary" onClick={() => setReviewing(row)}>Review</Button>}
-                </>}</td>
-              </tr>
-            ))}</tbody>
+            <thead><tr><th>Date</th><th>Employee</th><th>In / Out</th><th>Outcome</th><th>Late</th><th>OT</th><th>Deduction</th><th>Actions</th></tr></thead>
+            <tbody>{days.data.items.map((row) => {
+              const entry = row.attendance
+              const outcome = entry ? attendanceLabel(entry) : row.is_absent ? 'Absent' : row.is_late ? 'Late' : 'Present'
+              return (
+                <tr key={row.id}>
+                  <td>{shortDate(row.work_date)}</td><td>{row.employee_name}</td>
+                  <td>{row.in_time?.slice(0, 5) ?? '—'} / {row.out_time?.slice(0, 5) ?? '—'}</td>
+                  <td><Badge tone={entry?.outcome === 'pending' ? 'warning' : entry?.outcome === 'no_pay' ? 'danger' : 'neutral'}>
+                    {outcome}</Badge>
+                    {entry?.leave_remaining != null && entry.choice === 'absent' && <small className="table-subtext">{entry.leave_remaining} leave days left</small>}
+                    {entry?.reason && <small className="table-subtext">{entry.reason}</small>}
+                  </td>
+                  <td>{entry ? `${entry.late_minutes} min · ${entry.half_hours / 2} h deductible` : '—'}</td>
+                  <td>{entry ? `${entry.ot_minutes} min${entry.ot_approved ? ' · approved' : ''}` : '—'}</td>
+                  <td>{entry ? money(entry.deduction) : '—'}{entry?.claimed_payroll_id && <small className="table-subtext">Claimed by payroll</small>}</td>
+                  <td>{entry && !entry.claimed_payroll_id && <>
+                    {canWrite && <Button size="small" variant="secondary" onClick={() => onEdit(entry)}>Edit</Button>}
+                    {supervisor && <Button size="small" variant="secondary" onClick={() => setReviewing(entry)}>Review</Button>}
+                  </>}</td>
+                </tr>
+              )
+            })}</tbody>
           </table></TableWrap>}
           {days.data && <Pagination page={page} pages={days.data.pages} total={days.data.total} onChange={setPage} />}
         </>
@@ -156,7 +162,7 @@ export function AttendanceReview({ row, onClose }: { row: AttendanceDay; onClose
       override_deduction: override === 'reset' ? null : override ? Number(override) : undefined,
     }),
     onSuccess: async () => {
-      await Promise.all(['attendance-days', 'employee-daily-log'].map((key) => client.invalidateQueries({ queryKey: [key] })))
+      await Promise.all(['attendance-days', 'attendance-history', 'employee-daily-log'].map((key) => client.invalidateQueries({ queryKey: [key] })))
       onClose()
       toast.success('Attendance decision saved')
     },
