@@ -526,6 +526,18 @@ export interface AttendancePunch extends JsonRecord {
   io_mode: number | null
 }
 
+export interface AttendancePunchPair {
+  id: Id
+  employee_id: Id
+  employee_name: string
+  work_date: string
+  scheduled_shift: 'day' | 'night' | null
+  status: 'ready' | 'incomplete' | 'review' | 'shift_required' | 'recorded'
+  in_at: string | null
+  out_at: string | null
+  pair_ids: [Id, Id] | null
+}
+
 export interface DailyWork extends JsonRecord {
   id: Id
   reference_no: string

@@ -139,6 +139,38 @@ describe('permission-scoped workspace access', () => {
     await waitFor(() => expect(list).toHaveBeenCalledWith('/attendance/history', expect.objectContaining({ kind: 'present' }), expect.any(AbortSignal)))
   })
 
+  it('prefills Daily Work from a suggested pair without manually selecting scans', async () => {
+    const user = userEvent.setup()
+    const onCreate = vi.fn()
+    vi.spyOn(api, 'list').mockImplementation((path) => Promise.resolve({
+      items: path === '/attendance/punch-pairs' ? [
+        { id: 'in', employee_id: 'emp-1', employee_name: 'Night Worker', work_date: '2026-12-13',
+          scheduled_shift: 'night', status: 'ready', in_at: '2026-12-13T17:30:00+05:30',
+          out_at: '2026-12-14T08:30:00+05:30', pair_ids: ['in', 'out'] },
+        { id: 'missing', employee_id: 'emp-2', employee_name: 'Missing Checkout', work_date: '2026-12-13',
+          scheduled_shift: 'day', status: 'incomplete', in_at: null, out_at: null, pair_ids: null },
+      ] : [],
+      page: 1, page_size: 25, total: 2, pages: 1,
+    }))
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AttendanceWorkspace company="ck" companyCode="CK" year={2026} canWrite supervisor admin groupAdmin
+          settings={undefined} onEdit={vi.fn()} onCreate={onCreate} />
+      </QueryClientProvider>,
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Fingerprint punches' }))
+    const missing = await screen.findByRole('row', { name: /Missing Checkout/ })
+    expect(within(missing).getByText('Missing IN or OUT')).toBeInTheDocument()
+    expect(within(missing).queryByRole('button', { name: 'Open Daily Work' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Open Daily Work' }))
+    expect(onCreate).toHaveBeenCalledWith({
+      employeeId: 'emp-1', date: '2026-12-13', inTime: '17:30', outDate: '2026-12-14', outTime: '08:30',
+      punchIds: ['in', 'out'], scheduledShift: 'night',
+    })
+  })
+
   it('shows pending catalogue orders in the Sales badge and notification bell', async () => {
     const user = userEvent.setup()
     vi.spyOn(api, 'get').mockResolvedValue({

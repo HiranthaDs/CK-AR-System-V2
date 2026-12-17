@@ -301,6 +301,11 @@ const dailyTarget = z
   })
   .strict()
   .superRefine((value, ctx) => {
+    if (value.attendance_choice && (
+      value.is_absent !== (value.attendance_choice !== 'present') ||
+      (value.attendance_choice === 'absent') !== (value.absence_notice !== undefined) ||
+      (value.is_absent && (value.punch_ids || value.activity || value.notes || value.scheduled_shift))
+    )) ctx.addIssue({ code: 'custom', message: 'Attendance details do not match the selected status' })
     if (value.is_absent) {
       if (value.in_time || value.out_time)
         ctx.addIssue({

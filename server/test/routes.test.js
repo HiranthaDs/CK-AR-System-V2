@@ -9,7 +9,12 @@ GET /attendance/history
 GET /attendance/days
 GET /attendance/assignments
 GET /attendance/punches
+GET /attendance/punch-pairs
 POST /attendance/import
+POST /attendance/heartbeat
+GET /attendance/monitor
+POST /attendance/monitor
+POST /attendance/punches/:id/resolve
 GET /attendance/fingerprint/settings
 GET /attendance/fingerprint/jobs
 POST /attendance/fingerprint/settings

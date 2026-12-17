@@ -3,9 +3,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
 import { attendanceLabel, fingerprintUidRange, formatFingerprintUid, localPunchTime, parseFingerprintUid } from '../lib/attendance'
 import { localIsoDate, money, shortDate } from '../lib/format'
-import type { AttendanceDay, AttendanceHistoryEntry, AttendancePunch, AttendanceSettings, Employee, FingerprintAssignment, FingerprintSyncSettings, MutationReceipt } from '../types/api'
+import type { AttendanceDay, AttendanceHistoryEntry, AttendancePunch, AttendancePunchPair, AttendanceSettings, Employee, FingerprintAssignment, FingerprintSyncSettings, MutationReceipt } from '../types/api'
 import { useToast } from './Toast'
 import { Dialog } from './Dialog'
+import { FingerprintConnectionStatus } from './FingerprintConnectionStatus'
 import { RemoteSelect } from './RemoteSelect'
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Input, LoadingState, Pagination, SectionTitle, TableWrap } from './UI'
 
@@ -16,6 +17,7 @@ export interface AttendancePrefill {
   outDate: string
   outTime: string
   punchIds: string[]
+  scheduledShift?: 'day' | 'night' | undefined
 }
 
 export function useAttendanceSettings(company: string, enabled = true) {
@@ -71,6 +73,7 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
   return (
     <Card>
       <SectionTitle title="Attendance" actions={canWrite ? <Button onClick={() => onCreate()}>Record Daily Work</Button> : undefined} />
+      {groupAdmin && <FingerprintConnectionStatus company={company} />}
       <div className="row-actions">
         {['days', 'punches', ...(admin || supervisor ? ['setup'] : [])].map((option) => (
           <Button key={option} size="small" variant={section === option ? 'primary' : 'secondary'}
@@ -121,6 +124,8 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
       )}
       {section === 'punches' && (
         <>
+          <FingerprintPunchSuggestions key={company + ':' + year} company={company} year={year} canWrite={canWrite} onOpen={onCreate} />
+          <SectionTitle title="Individual scans" />
           {canWrite && <Button disabled={!canPair} onClick={openPair}>Review selected IN / OUT pair</Button>}
           {punches.isLoading ? <LoadingState /> : punches.isError ? <ErrorState error={punches.error} onRetry={() => void punches.refetch()} />
           : !punches.data?.items.length ? <EmptyState title="No fingerprint punches" message="Scans will appear here when the collector delivers them." />
@@ -144,6 +149,53 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
       {reviewing && <AttendanceReview key={reviewing.id} row={reviewing} onClose={() => setReviewing(null)} />}
     </Card>
   )
+}
+
+const punchPairLabels: Record<AttendancePunchPair['status'], string> = {
+  ready: 'Ready', incomplete: 'Missing IN or OUT', review: 'Review scans', shift_required: 'Select actual shift', recorded: 'Recorded',
+}
+
+function FingerprintPunchSuggestions({ company, year, canWrite, onOpen }: {
+  company: string
+  year: number
+  canWrite: boolean
+  onOpen: (prefill: AttendancePrefill) => void
+}) {
+  const [page, setPage] = useState(1)
+  const pairs = useQuery({
+    queryKey: ['attendance-punch-pairs', company, year, page],
+    queryFn: ({ signal }) => api.list<AttendancePunchPair>('/attendance/punch-pairs', {
+      from_date: `${year}-01-01`, to_date: `${year}-12-31`, page, page_size: 25,
+    }, signal),
+    refetchInterval: 15_000,
+  })
+
+  return <>
+    <SectionTitle title="Suggested IN / OUT" />
+    {pairs.isLoading ? <LoadingState /> : pairs.isError ? <ErrorState error={pairs.error} onRetry={() => void pairs.refetch()} />
+      : !pairs.data?.items.length ? <EmptyState title="No fingerprint shifts" message="Assigned scans appear here when the collector delivers them." />
+      : <TableWrap><table>
+        <thead><tr><th>Shift date</th><th>Employee</th><th>IN</th><th>OUT</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody>{pairs.data.items.map((row) => {
+          const arrival = row.in_at ? localPunchTime(row.in_at) : null
+          const departure = row.out_at ? localPunchTime(row.out_at) : null
+          const punchIds = row.pair_ids
+          return <tr key={row.id}>
+            <td>{shortDate(row.work_date)}</td>
+            <td>{row.employee_name}</td>
+            <td>{arrival?.time ?? '—'}</td>
+            <td>{departure ? `${departure.time}${departure.date !== row.work_date ? ` · ${shortDate(departure.date)}` : ''}` : '—'}</td>
+            <td><Badge tone={row.status === 'ready' ? 'success' : row.status === 'recorded' ? 'neutral' : 'warning'}>{punchPairLabels[row.status]}</Badge></td>
+            <td>{canWrite && row.status === 'ready' && arrival && departure && punchIds &&
+              <Button size="small" variant="secondary" onClick={() => onOpen({
+                employeeId: row.employee_id, date: row.work_date, inTime: arrival.time, outDate: departure.date,
+                outTime: departure.time, punchIds, scheduledShift: row.scheduled_shift ?? undefined,
+              })}>Open Daily Work</Button>}</td>
+          </tr>
+        })}</tbody>
+      </table></TableWrap>}
+    {pairs.data && <Pagination page={page} pages={pairs.data.pages} total={pairs.data.total} onChange={setPage} />}
+  </>
 }
 
 export function AttendanceReview({ row, onClose }: { row: AttendanceDay; onClose: () => void }) {
@@ -227,7 +279,7 @@ function AttendanceSetup({ company, companyCode, year, admin, supervisor, groupA
       api.post<MutationReceipt & { token?: string }, object>('/attendance/' + url, body),
     onSuccess: async (receipt, { url }) => {
       if (url === 'devices') setToken(receipt.token || '')
-      await Promise.all(['attendance-settings', 'attendance-days', 'attendance-assignments', 'fingerprint-settings', 'fingerprint-jobs'].map((key) =>
+      await Promise.all(['attendance-settings', 'attendance-days', 'attendance-punch-pairs', 'attendance-assignments', 'fingerprint-settings', 'fingerprint-jobs'].map((key) =>
         client.invalidateQueries({ queryKey: [key, company] })))
       if (url === 'assignments') {
         setUidDraft(null)

@@ -359,6 +359,35 @@ add('POST', '/attendance/import', { public: true }, async (ctx) => {
   return { body: { receipts } }
 })
 
+const count = z.number().int().nonnegative()
+const instant = z.iso.datetime().nullable()
+const collectorHealth = z.object({
+  enabled: z.boolean(), configured: z.boolean(), lastTraffic: instant, lastPunch: instant,
+  lastAttempt: instant, lastHeartbeat: instant, lastUpload: instant, oldest: instant,
+  lastError: z.string().regex(/^(ERP HTTP \d{3}|Incomplete ERP receipts|Delivery failed|Heartbeat failed|SQLite write failed)$/).nullable(),
+  received: count, synced: count, pending: count, failed: count, duplicate: count, skipped: count,
+  unmapped: count, rejected: count, needs_review: count,
+}).strict()
+add('POST', '/attendance/heartbeat', { public: true }, async (ctx) => {
+  const token = /^Bearer ([a-f0-9]{64})$/i.exec(ctx.headers.authorization || '')?.[1]
+  if (!token) throw new ApiError(401, 'Attendance collector credential required', { code: 'unauthorized' })
+  const data = body(ctx, z.object({ device_id: attendanceDevice, health: collectorHealth }).strict())
+  return { body: await ctx.gateway.serviceRpc('erp_collector_health', {
+    p_device: data.device_id, p_hash: createHash('sha256').update(token).digest('hex'), p_health: data.health,
+  }, { requestId: ctx.requestId, retrySafe: true }) }
+})
+
+for (const method of ['GET','POST']) {
+  add(method, '/attendance/monitor', { permissions: ['system.admin'] }, async (ctx) => {
+    if (!ctx.principal.isSuperAdmin) throw new ApiError(403, 'Group administrator access required', { code: 'permission_denied' })
+    const data = method === 'GET' ? { device_id: null, action: 'read' } :
+      body(ctx, z.object({ device_id: attendanceDevice, action: z.enum(['pause','resume','sync']) }).strict())
+    return { body: await ctx.gateway.serviceRpc('erp_collector_monitor', {
+      p_device: data.device_id, p_actor: ctx.principal.userId, p_action: data.action,
+    }, { requestId: ctx.requestId, retrySafe: method === 'GET' }) }
+  })
+}
+
 const fingerprintLease = { id: z.uuid(), lease_id: z.uuid() }
 const fingerprintCollector = z.discriminatedUnion('action', [
   z.object({ action: z.literal('claim'), device_id: attendanceDevice }).strict(),
@@ -411,6 +440,7 @@ const attendanceCollections = [
   ['days', 'attendance_register', 'work_date', 'work_date', attendanceAccess],
   ['assignments', 'attendance_assignments', 'starts_at', null, attendanceAccess],
   ['punches', 'attendance_punches', 'punch_at', null, attendanceAccess],
+  ['punch-pairs', 'attendance_punch_pairs', 'work_date', 'work_date', attendanceAccess],
 ]
 for (const [name, source, order, date, permissions] of attendanceCollections) {
   add('GET', '/attendance/' + name, { permissions, anyPermission: true }, async (ctx) => {
@@ -421,7 +451,14 @@ for (const [name, source, order, date, permissions] of attendanceCollections) {
       constraints.push(...fingerprintEmployeeFilters(ctx.query))
       if (booleanQuery(ctx.query, 'active', false)) constraints.push(f('ends_at', 'is', 'null'))
     }
+    if (name === 'punches' && booleanQuery(ctx.query,'unmapped',false)) constraints.push(f('employee_id','is','null'))
     if (name === 'days') {
+      const kind = ctx.query.get('kind')
+      if (kind === 'manual') constraints.push(f('override_deduction','not.is','null'))
+      if (kind === 'waived') constraints.push(f('override_deduction','eq',0))
+      if (kind === 'register') constraints.push(f('outcome','in','present,no_pay,pending'),f('register_entry','eq',true))
+      if (ctx.query.get('claimed')) constraints.push(f('claimed_payroll_id',booleanQuery(ctx.query,'claimed',false) ? 'not.is' : 'is','null'))
+      if (ctx.query.get('approved')) constraints.push(f('ot_approved','eq',booleanQuery(ctx.query,'approved',false)))
       constraints.push(f('active', 'eq', true))
     }
     if (name === 'days' || name === 'history') {
@@ -444,6 +481,9 @@ for (const [name, source, order, date, permissions] of attendanceCollections) {
 }
 
 const attendanceActions = [
+  ['punches/:id/resolve','resolve','attendance.supervise',z.object({
+    employee_id: z.uuid(), reason: z.string().trim().min(1).max(500),
+  }).strict()],
   ['settings', 'configure', 'system.admin', z.object({
     mode: z.enum(['off', 'attendance', 'preview', 'payroll']),
     effective_date: z.iso.date(),

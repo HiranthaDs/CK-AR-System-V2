@@ -78,3 +78,28 @@ export function localPunchTime(instant: string) {
   const stamp = new Date(instant)
   return { date: colomboDate.format(stamp), time: colomboClock.format(stamp) }
 }
+
+export interface FingerprintDeviceReport {
+  device: string
+  reported: string | null
+  health: { lastTraffic: string | null } | null
+}
+
+const collectorTimeout = 60_000
+const terminalTimeout = 90_000
+
+export function fingerprintConnection(report: FingerprintDeviceReport, checkedAt: number) {
+  const heartbeat = Date.parse(report.reported ?? '')
+  if (!Number.isFinite(heartbeat) || checkedAt - heartbeat > collectorTimeout) {
+    return { label: 'Collector offline', tone: 'warning' } as const
+  }
+
+  const traffic = Date.parse(report.health?.lastTraffic ?? '')
+  if (!Number.isFinite(traffic)) {
+    return { label: 'Waiting for machine', tone: 'warning' } as const
+  }
+  if (checkedAt - traffic > terminalTimeout) {
+    return { label: 'Machine not responding', tone: 'danger' } as const
+  }
+  return { label: 'Machine connected', tone: 'success' } as const
+}

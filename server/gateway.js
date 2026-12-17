@@ -56,6 +56,7 @@ export const READABLE_SOURCES = new Set([
   'attendance_register',
   'attendance_assignments',
   'attendance_punches',
+  'attendance_punch_pairs',
   'fingerprint_sync_settings',
   'fingerprint_sync_jobs',
 ])
@@ -114,6 +115,7 @@ const TIEBREAKERS = {
   attendance_register: 'id',
   attendance_assignments: 'id',
   attendance_punches: 'id',
+  attendance_punch_pairs: 'id',
   fingerprint_sync_settings: 'company_id',
   fingerprint_sync_jobs: 'id',
 }
