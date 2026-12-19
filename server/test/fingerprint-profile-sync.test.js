@@ -13,6 +13,30 @@ function roster(ids) {
 }
 
 describe('RS9n profile sync', () => {
+  it('leaves the lease recoverable when ERP becomes unavailable during a job', async () => {
+    const calls = []
+    const sync = createRs9nProfileSync({ deviceId, apiUrl: 'http://localhost', token: 'test',
+      fetcher: async (_url, { body }) => {
+        const { action } = JSON.parse(body)
+        calls.push(action)
+        if (action === 'claim') return replyJson({ id: 'job', lease_id: 'lease', name: 'Staff' })
+        throw new Error('network unavailable')
+      },
+    })
+    try {
+      sync.take(deviceId)
+      const job = sync.drain()
+      await setTimeout(0)
+      const command = sync.take(deviceId)
+      expect(command.code).toBe('GET_USER_ID_LIST')
+      sync.receive({ dev_id: deviceId, trans_id: command.transaction, cmd_return_code: 'ok' }, roster([]))
+      await job
+      expect(calls).toEqual(['claim', 'prepare'])
+    } finally {
+      sync.close()
+    }
+  })
+
   it('leaves a timed-out terminal command for lease recovery after reconnect', async () => {
     const calls = []
     const sync = createRs9nProfileSync({ deviceId, apiUrl: 'http://localhost', token: 'test', commandTimeout: 10,

@@ -6,6 +6,7 @@ const maxMetadata = 64 * 1024
 const maxResponse = 1024 * 1024
 
 class TerminalTimeoutError extends Error {}
+class TransientApiError extends Error {}
 
 export function encodeDeviceJson(data) {
   const json = Buffer.from(JSON.stringify(data) + '\0', 'utf8')
@@ -66,12 +67,19 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
   let lastPoll = 0
 
   async function call(action, payload = {}) {
-    const response = await fetcher(apiUrl + '/attendance/fingerprint/collector', {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-      body: JSON.stringify({ ...payload, device_id: deviceId, action }),
-    })
+    let response
+    try {
+      response = await fetcher(apiUrl + '/attendance/fingerprint/collector', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify({ ...payload, device_id: deviceId, action }),
+      })
+    } catch {
+      throw new TransientApiError('Fingerprint sync API unavailable')
+    }
     if (!response.ok) {
+      if (response.status === 429 || response.status >= 500)
+        throw new TransientApiError('Fingerprint sync HTTP ' + response.status)
       const error = await response.json().catch(() => null)
       throw new Error(error?.detail || 'Fingerprint sync HTTP ' + response.status)
     }
@@ -155,7 +163,7 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
     } catch (error) {
       // Leave a timed-out lease to expire. The database will reclaim it after
       // reconnect, preserving any reserved ID and the readback-before-retry rule.
-      if (lease && !closed && !(error instanceof TerminalTimeoutError)) {
+      if (lease && !closed && !(error instanceof TerminalTimeoutError) && !(error instanceof TransientApiError)) {
         await call('fail', { ...lease, detail: error.message.slice(0, 300) }).catch(() => {})
       }
       if (!closed) console.error('Fingerprint employee sync:', error.message)
