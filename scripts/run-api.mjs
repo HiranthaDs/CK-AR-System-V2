@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import { loadEnvFile } from 'node:process'
 import { resolve } from 'node:path'
 import { createStaticHandler } from '../server/static.js'
+import { attachListenError, resolveListenPort } from '../server/listen.js'
 
 for (const file of ['.env.local', '.env', 'backend/.env']) {
   try {
@@ -12,7 +13,13 @@ for (const file of ['.env.local', '.env', 'backend/.env']) {
 }
 
 const { default: handler } = await import('../server/app.js')
-const port = Number.parseInt(process.env.APP_PORT || process.env.PORT || '8000', 10)
+let port
+try {
+  port = resolveListenPort(process.env.APP_PORT || process.env.PORT || '8000', 8000)
+} catch (error) {
+  console.error(error.message)
+  process.exit(1)
+}
 const host = process.env.APP_HOST || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1')
 const staticHandler = process.env.STATIC_DIR
   ? createStaticHandler(resolve(process.env.STATIC_DIR))
@@ -37,6 +44,7 @@ const server = createServer((request, response) => {
   })
 })
 
+attachListenError(server, { host, port, service: 'CK SYS ERP' })
 server.listen(port, host, () => {
   const mode = staticHandler ? 'application' : 'Node API'
   console.log(`CK SYS ${mode} listening on http://${host}:${port}`)

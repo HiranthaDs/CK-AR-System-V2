@@ -434,6 +434,219 @@ add('POST', '/attendance/fingerprint/jobs', { permissions: ['employees.write'] }
   return { status: 202, body: await execute(ctx, 'fingerprint.queue', payload) }
 })
 
+add('POST', '/attendance/fingerprint/bulk-sync', { permissions: ['employees.write'] }, async (ctx) => {
+  const data = body(ctx, z.object({ failed_only: z.boolean().default(false) }).strict())
+  const common = { token: ctx.principal.token, requestId: ctx.requestId, companyId: ctx.principal.companyId }
+  const employees = await ctx.gateway.selectAll('employees', {
+    ...common, order: 'name.asc', maxRows: 5000,
+    select: 'id,name,status', filters: [f('status', 'eq', 'active')],
+  })
+  const baseKey = idempotency(ctx)
+  const queued = []
+  for (const employee of employees) {
+    if (data.failed_only) {
+      const jobs = await ctx.gateway.selectAll('fingerprint_sync_jobs', {
+        ...common, order: 'updated_at.desc', maxRows: 1,
+        select: 'id,status,employee_id',
+        filters: [f('employee_id', 'eq', employee.id)],
+      })
+      if (jobs[0]?.status !== 'failed') continue
+    }
+    const jobIdempotencyKey = createHash('sha256').update(`${baseKey}:${employee.id}`).digest('hex')
+    const receipt = await ctx.gateway.execute('fingerprint.queue', { employee_id: employee.id },
+      jobIdempotencyKey, common)
+    queued.push({ employee_id: employee.id, receipt })
+  }
+  return { status: 202, body: { queued } }
+})
+
+add('GET', '/attendance/device-management', {
+  permissions: ['employees.read', 'employees.write', 'attendance.supervise', 'payroll.read'],
+  anyPermission: true,
+}, async (ctx) => {
+  const common = {
+    token: ctx.principal.token,
+    requestId: ctx.requestId,
+    companyId: ctx.principal.companyId,
+  }
+  const [settings, employees, assignments, jobs, punches] = await Promise.all([
+    ctx.gateway.selectPage('fingerprint_sync_settings', {
+      ...common, page: 1, pageSize: 1, select: 'company_id,device_id,auto_sync',
+      order: 'company_id.asc', filters: [],
+    }),
+    ctx.gateway.selectAll('employees', {
+      ...common, order: 'name.asc', maxRows: 5000,
+      select: 'id,name,employee_no,status',
+      filters: [f('status', 'eq', 'active')],
+    }),
+    ctx.gateway.selectAll('attendance_assignments', {
+      ...common, order: 'starts_at.desc', maxRows: 5000,
+      select: 'id,employee_id,device_id,device_user_id,starts_at,ends_at',
+      filters: [f('ends_at', 'is', 'null')],
+    }),
+    ctx.gateway.selectAll('fingerprint_sync_jobs', {
+      ...common, order: 'updated_at.desc', maxRows: 5000,
+      select: 'id,company_id,employee_id,device_id,profile_name,device_user_id,status,detail,updated_at',
+      filters: [],
+    }),
+    ctx.gateway.selectAll('attendance_punches', {
+      ...common, order: 'punch_at.desc', maxRows: 100,
+      select: 'id,device_id,device_user_id,employee_id,punch_at,io_mode,verify_mode,retained',
+      filters: [f('retained', 'eq', true)],
+    }),
+  ])
+  const setting = settings.items[0] ?? null
+  const activeAssignments = assignments.filter(row => row.ends_at == null)
+  const assignedEmployeeIds = new Set(activeAssignments.map(row => row.employee_id))
+  const uidRanges = {
+    CK: [1, 500], AR: [501, 1000],
+  }
+  const companyCode = ctx.principal.company?.code
+  const conflicts = activeAssignments.filter(row => {
+    const range = uidRanges[companyCode]
+    return !range || row.device_user_id < range[0] || row.device_user_id > range[1]
+  })
+  let monitor = null
+  if (ctx.principal.isSuperAdmin) {
+    try {
+      monitor = await ctx.gateway.serviceRpc('erp_collector_monitor', {
+        p_device: null, p_actor: ctx.principal.userId, p_action: 'read',
+      }, { requestId: ctx.requestId, retrySafe: true })
+    } catch {
+      monitor = null
+    }
+  }
+  const report = Array.isArray(monitor) ? monitor.find(row => row.device === setting?.device_id) ?? null : null
+  const health = report?.health ?? null
+  const unmapped = punches.filter(row => row.employee_id == null).length
+  return { body: {
+    device: setting?.device_id ?? null,
+    company: {
+      id: ctx.principal.companyId,
+      code: ctx.principal.company?.code ?? null,
+      name: ctx.principal.company?.name ?? null,
+    },
+    connection: report ? {
+      status: report.reported ? 'reported' : 'unavailable',
+      reportedAt: report.reported,
+      collectorPaused: report.paused,
+      lastTraffic: health?.lastTraffic ?? null,
+      lastPunch: health?.lastPunch ?? null,
+      lastAttempt: health?.lastAttempt ?? null,
+      lastHeartbeat: health?.lastHeartbeat ?? null,
+      lastUpload: health?.lastUpload ?? null,
+      pending: health?.pending ?? null,
+      failed: health?.failed ?? null,
+      unmapped: health?.unmapped ?? unmapped,
+      needsReview: health?.needs_review ?? null,
+      duplicate: health?.duplicate ?? null,
+      lastError: health?.lastError ?? null,
+    } : {
+      status: 'unavailable',
+      reportedAt: null, collectorPaused: null, lastTraffic: null, lastPunch: null,
+      lastAttempt: null, lastHeartbeat: null, lastUpload: null, pending: null,
+      failed: null, unmapped, needsReview: null, duplicate: null, lastError: null,
+    },
+    employeeSync: {
+      erpCount: employees.length,
+      employees: employees.map(row => ({ id: row.id, name: row.name, employee_no: row.employee_no ?? null })),
+      deviceUserCount: null,
+      matchedCount: activeAssignments.filter(row => {
+        if (!assignedEmployeeIds.has(row.employee_id)) return false
+        const range = uidRanges[companyCode]
+        return range && row.device_user_id >= range[0] && row.device_user_id <= range[1]
+      }).length,
+      missingDeviceUsers: employees.filter(row => !assignedEmployeeIds.has(row.id)).map(row => row.id),
+      unmatchedDeviceUsers: null,
+      conflictingMappings: conflicts.map(row => ({ employee_id: row.employee_id, device_user_id: row.device_user_id })),
+      jobs: jobs.map(row => ({
+        id: row.id, employee_id: row.employee_id, device_user_id: row.device_user_id,
+        status: row.status, detail: row.detail, updated_at: row.updated_at,
+      })),
+    },
+    attendance: {
+      recent: punches.slice(0, 25),
+      unmapped,
+      invalidTimestamp: null,
+      identityConflicts: conflicts.length,
+      duplicate: health?.duplicate ?? 0,
+      lastSuccessfulImport: health?.lastUpload ?? null,
+    },
+  } }
+})
+
+add('POST', '/attendance/reconciliation/preview', {
+  permissions: ['attendance.supervise'],
+}, async (ctx) => {
+  const data = body(ctx, z.object({
+    from_date: z.iso.date(), to_date: z.iso.date(),
+  }).strict())
+  if (data.from_date > data.to_date)
+    throw new ApiError(422, 'The reconciliation date range is invalid', { code: 'invalid_date_range' })
+  const common = { token: ctx.principal.token, requestId: ctx.requestId, companyId: ctx.principal.companyId }
+  const [punches, assignments] = await Promise.all([
+    ctx.gateway.selectAll('attendance_punches', {
+      ...common, order: 'punch_at.asc', maxRows: 5000,
+      select: 'id,device_id,device_user_id,employee_id,punch_at,retained',
+      filters: [
+        f('punch_at', 'gte', data.from_date + 'T00:00:00+05:30'),
+        f('punch_at', 'lt', data.to_date + 'T23:59:59.999+05:30'),
+        f('retained', 'eq', true),
+      ],
+    }),
+    ctx.gateway.selectAll('attendance_assignments', {
+      ...common, order: 'starts_at.asc', maxRows: 5000,
+      select: 'id,employee_id,device_id,device_user_id,starts_at,ends_at',
+      filters: [],
+    }),
+  ])
+  const existing = punches.length
+  let invalid = 0
+  let unmapped = 0
+  let conflicting = 0
+  let eligible = 0
+  const companyCode = ctx.principal.company?.code
+  for (const punch of punches) {
+    const stamp = Date.parse(punch.punch_at)
+    if (!Number.isFinite(stamp) || stamp > Date.now() + 600000) { invalid++; continue }
+    if (punch.employee_id == null) { unmapped++; continue }
+    const mapping = assignments.find(row => row.employee_id === punch.employee_id
+      && row.device_id === punch.device_id && row.device_user_id === punch.device_user_id
+      && row.ends_at == null)
+    if (!mapping) { conflicting++; continue }
+    const low = companyCode === 'CK' ? 1 : 501
+    const high = companyCode === 'CK' ? 500 : 1000
+    if (punch.device_user_id < low || punch.device_user_id > high) { conflicting++; continue }
+    eligible++
+  }
+  return { body: {
+    deviceIdentity: null,
+    fromDate: data.from_date,
+    toDate: data.to_date,
+    historicalSource: 'disabled',
+    totalRecords: existing,
+    existingRecords: existing,
+    missingRecords: 0,
+    eligibleRecords: eligible,
+    pendingRecords: 0,
+    invalidRecords: invalid,
+    unmappedRecords: unmapped,
+    conflictingRecords: conflicting,
+    finalizedPayrollWarnings: 0,
+  } }
+})
+
+add('POST', '/attendance/reconciliation/replay', {
+  permissions: ['attendance.supervise'],
+}, async (ctx) => {
+  body(ctx, z.object({
+    event_ids: z.array(z.uuid()).min(1).max(100),
+  }).strict())
+  throw new ApiError(409, 'Replay is disabled until the Phase 02 migration, terminal clock and employee mappings are verified.', {
+    code: 'recovery_verification_required',
+  })
+})
+
 const attendanceCollections = [
   ['settings', 'company_attendance_settings', 'effective_date', null, ['employees.read', ...attendanceAccess]],
   ['history', 'attendance_history', 'work_date', 'work_date', attendanceAccess],

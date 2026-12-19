@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import { setTimeout } from 'node:timers/promises'
-import { createRs9nProfileSync, encodeDeviceJson, readDeviceUsers } from '../../scripts/rs9n-profile-sync.mjs'
+import { compareFingerprintEmployees, createRs9nProfileSync, encodeDeviceJson, readDeviceProfile, readDeviceUsers, readHistoricalAttendance, RS9N_SAFE_COMMANDS } from '../../scripts/rs9n-profile-sync.mjs'
 
 const deviceId = 'RS9N-PROFILE-TEST'
 const replyJson = (data) => ({ ok: true, json: async () => data })
@@ -13,6 +13,73 @@ function roster(ids) {
 }
 
 describe('RS9n profile sync', () => {
+  it('compares device inventory with ERP mappings without guessing conflicts', () => {
+    expect(compareFingerprintEmployees({
+      deviceUsers: [1, 502],
+      employees: [
+        { id: 'emp-1', device_user_id: 1 },
+        { id: 'emp-502', device_user_id: 502 },
+        { id: 'emp-missing', device_user_id: 503 },
+      ],
+      assignments: [
+        { employee_id: 'emp-502', device_user_id: 502 },
+        { employee_id: 'emp-other', device_user_id: 501 },
+      ],
+    })).toEqual({
+      missingInDevice: ['emp-missing'],
+      unmatchedDeviceUsers: [1],
+      conflictingMappings: [{ employee_id: 'emp-1', device_user_id: 1 }],
+    })
+  })
+
+  it('parses complete user profiles but never returns enrollment payload bytes', () => {
+    const tail = Buffer.from([3, 0, 0, 0, 10, 20, 30])
+    const profile = Buffer.concat([encodeDeviceJson({
+      user_id: '00000502', user_name: 'Staff', user_privilege: 'User',
+      enroll_data_array: [{ backup_number: 0, enroll_data: 'BIN_1' }],
+    }), tail])
+    expect(readDeviceProfile(profile, true)).toMatchObject({
+      user_id: '00000502', user_name: 'Staff', user_privilege: 'User',
+    })
+    expect(readDeviceProfile(profile, true)).not.toHaveProperty('enroll_data')
+  })
+
+  it('parses date-ranged historical punch JSON and rejects malformed records', () => {
+    const valid = JSON.stringify({
+      dev_id: deviceId, user_id: '00000502', io_time: '20261219191229', io_mode: 1, verify_mode: 2,
+    })
+    const malformed = JSON.stringify({ dev_id: deviceId, user_id: '502' })
+    expect(readHistoricalAttendance(Buffer.concat([
+      Buffer.from(valid), Buffer.from([0xff]), Buffer.from(malformed),
+    ]), deviceId, '20261219000000', '20261219235959')).toHaveLength(1)
+  })
+
+  it('allows only the safe RS9n command set and correlates command responses', async () => {
+    expect(RS9N_SAFE_COMMANDS).toEqual([
+      'GET_USER_ID_LIST', 'GET_USER_INFO', 'SET_USER_INFO', 'GET_LOG_DATA',
+    ])
+    const sync = createRs9nProfileSync({ deviceId, apiUrl: 'http://localhost', token: 'test',
+      fetcher: async () => replyJson({}), commandTimeout: 20, historicalRecoveryEnabled: true,
+    })
+    sync.take(deviceId)
+    const recovery = sync.retrieveHistoricalAttendance('20261219000000', '20261219235959')
+    await setTimeout(0)
+    const command = sync.take(deviceId)
+    expect(command.code).toBe('GET_LOG_DATA')
+    sync.receive({
+      dev_id: deviceId, trans_id: command.transaction, cmd_code: 'GET_USER_INFO', cmd_return_code: 'ok',
+    }, Buffer.from(JSON.stringify({ user_id: '502', io_time: '20261219191229' })))
+    await expect(recovery).rejects.toThrow('No terminal response for GET_LOG_DATA')
+  })
+
+  it('keeps historical recovery disabled until firmware compatibility is verified', async () => {
+    const sync = createRs9nProfileSync({ deviceId, apiUrl: 'http://localhost', token: 'test',
+      fetcher: async () => replyJson({}), historicalRecoveryEnabled: false,
+    })
+    await expect(sync.retrieveHistoricalAttendance('20261219000000', '20261219235959'))
+      .rejects.toThrow('Historical recovery is disabled')
+    sync.close()
+  })
   it('leaves the lease recoverable when ERP becomes unavailable during a job', async () => {
     const calls = []
     const sync = createRs9nProfileSync({ deviceId, apiUrl: 'http://localhost', token: 'test',

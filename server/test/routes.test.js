@@ -19,6 +19,10 @@ GET /attendance/fingerprint/settings
 GET /attendance/fingerprint/jobs
 POST /attendance/fingerprint/settings
 POST /attendance/fingerprint/jobs
+POST /attendance/fingerprint/bulk-sync
+GET /attendance/device-management
+POST /attendance/reconciliation/preview
+POST /attendance/reconciliation/replay
 POST /attendance/fingerprint/collector
 POST /attendance/settings
 POST /attendance/days/:id/review

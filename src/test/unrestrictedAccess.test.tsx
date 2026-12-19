@@ -16,6 +16,20 @@ vi.mock('../auth/AuthProvider', () => ({
   }),
 }))
 
+Object.defineProperty(window, 'matchMedia', {
+  writable: true,
+  value: vi.fn().mockImplementation((query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  })),
+})
+
 afterEach(() => {
   cleanup()
   setActiveCompanyId(null)
@@ -147,6 +161,79 @@ describe('permission-scoped workspace access', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('The Supabase ERP schema update is not deployed.')
     expect(screen.queryByRole('button', { name: 'Setup' })).not.toBeInTheDocument()
     expect(list.mock.calls.some(([path]) => path === '/attendance/fingerprint/settings')).toBe(false)
+  })
+
+  it('shows equivalent CK device management and keeps historical recovery disabled', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, 'get').mockImplementation((path) => Promise.resolve(path === '/attendance/device-management' ? {
+      device: 'TEST-RS9N',
+      company: { id: '00000000-0000-4000-8000-000000000001', code: 'CK', name: 'CK Plastics' },
+      connection: {
+        status: 'reported', reportedAt: '2026-12-20T01:00:00.000Z', collectorPaused: false,
+        lastTraffic: '2026-12-20T01:00:00.000Z', lastPunch: '2026-12-20T00:55:00.000Z',
+        lastAttempt: null, lastHeartbeat: '2026-12-20T01:00:00.000Z', lastUpload: null,
+        pending: 2, failed: 1, unmapped: 1, needsReview: 1, duplicate: 0, lastError: null,
+      },
+      employeeSync: {
+        erpCount: 3, deviceUserCount: null, matchedCount: 2, missingDeviceUsers: ['emp-3'],
+        unmatchedDeviceUsers: null, conflictingMappings: [],
+        employees: [{ id: 'emp-1', name: 'CK Employee', employee_no: 'CKP 001' }],
+        jobs: [{ id: 'job-1', employee_id: 'emp-1', device_user_id: 89, status: 'verified', detail: null, updated_at: '2026-12-20T01:00:00.000Z' }],
+      },
+      attendance: {
+        recent: [], unmapped: 1, invalidTimestamp: 0, identityConflicts: 0, duplicate: 0,
+        lastSuccessfulImport: null,
+      },
+    } : []))
+    vi.spyOn(api, 'list').mockResolvedValue({ items: [], page: 1, page_size: 25, total: 0, pages: 1 })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <AttendanceWorkspace company="00000000-0000-4000-8000-000000000001" companyCode="CK" year={2026}
+            canWrite supervisor admin groupAdmin settings={undefined} onEdit={vi.fn()} onCreate={vi.fn()} />
+        </ToastProvider>
+      </QueryClientProvider>,
+    )
+    await user.click(await screen.findByRole('button', { name: 'Device management' }))
+    expect(await screen.findByText('TEST-RS9N')).toBeInTheDocument()
+    expect(screen.getByText(/ERP employees 3/)).toBeInTheDocument()
+    expect(screen.getByText(/Pending 2/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Replay previously rejected records' })).toBeDisabled()
+    expect(screen.getByText(/Historical GET_LOG_DATA recovery is disabled/)).toBeInTheDocument()
+  })
+
+  it('isolates attendance query results and cache keys when switching CK and AR', async () => {
+    const ckId = '00000000-0000-4000-8000-000000000001'
+    const arId = '00000000-0000-4000-8000-000000000002'
+    vi.spyOn(api, 'list').mockImplementation((path) => Promise.resolve({
+      items: path === '/attendance/history' ? [{
+        id: getActiveCompanyId() === arId ? 'ar-day' : 'ck-day',
+        employee_name: getActiveCompanyId() === arId ? 'AR Employee' : 'CK Employee',
+        work_date: '2026-12-14', in_time: '08:30:00', out_time: '17:30:00',
+        is_absent: false, is_late: false, attendance: null,
+      }] : [],
+      page: 1, page_size: 25, total: 1, pages: 1,
+    }))
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    setActiveCompanyId(ckId)
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <AttendanceWorkspace company={ckId} companyCode="CK" year={2026} canWrite supervisor admin groupAdmin
+          settings={undefined} onEdit={vi.fn()} onCreate={vi.fn()} />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByRole('row', { name: /CK Employee/ })).toBeInTheDocument()
+
+    setActiveCompanyId(arId)
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <AttendanceWorkspace company={arId} companyCode="AR" year={2026} canWrite supervisor admin groupAdmin
+          settings={undefined} onEdit={vi.fn()} onCreate={vi.fn()} />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByRole('row', { name: /AR Employee/ })).toBeInTheDocument()
+    expect(screen.queryByRole('row', { name: /CK Employee/ })).not.toBeInTheDocument()
   })
 
   it('shows an on-time Daily Work record in All attendance even without a payroll attendance decision', async () => {

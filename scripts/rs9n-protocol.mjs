@@ -40,8 +40,12 @@ export function parsePunch(input, deviceId) {
     throw new Error('Invalid user or terminal identity')
   const rawTime = String(record.io_time ?? '')
   const packed = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(rawTime)
-  const readable = packed ? packed.slice(1, 4).join('-') + 'T' + packed.slice(4).join(':') : rawTime.replace(' ', 'T')
-  const timestamp = /(?:Z|[+-]\d\d:\d\d)$/.test(readable) ? readable : readable + localOffset
+  const wallClock = packed
+    ? packed.slice(1, 4).join('-') + 'T' + packed.slice(4).join(':')
+    : rawTime
+      .replace(/^(\d{4})[-/](\d{2})[-/](\d{2})[T ](\d{2}):(\d{2}):(\d{2}).*$/, '$1-$2-$3T$4:$5:$6')
+      .replace(/\s+/, 'T')
+  const timestamp = wallClock.replace(/(?:Z|[+-]\d\d:\d\d)$/, '') + localOffset
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(timestamp))
     throw new Error('Invalid terminal timestamp')
   const localDateCheck = new Date(timestamp.slice(0, 19) + 'Z')

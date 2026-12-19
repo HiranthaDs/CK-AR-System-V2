@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
 import { attendanceLabel, fingerprintUidRange, formatFingerprintUid, localPunchTime, parseFingerprintUid } from '../lib/attendance'
 import { localIsoDate, money, shortDate } from '../lib/format'
-import type { AttendanceDay, AttendanceHistoryEntry, AttendancePunch, AttendancePunchPair, AttendanceSettings, Employee, FingerprintAssignment, FingerprintSyncSettings, MutationReceipt } from '../types/api'
+import type { AttendanceDay, AttendanceHistoryEntry, AttendancePunch, AttendancePunchPair, AttendanceReconciliationPreview, AttendanceSettings, Employee, FingerprintAssignment, FingerprintDeviceManagement, FingerprintSyncSettings, MutationReceipt } from '../types/api'
 import { useToast } from './Toast'
 import { Dialog } from './Dialog'
 import { FingerprintConnectionStatus } from './FingerprintConnectionStatus'
@@ -57,6 +57,7 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
     queryKey: ['attendance-punches', company, page],
     queryFn: ({ signal }) => api.list<AttendancePunch>('/attendance/punches', { page, page_size: 25 }, signal),
     enabled: section === 'punches',
+    refetchInterval: 15_000,
   })
   const pair = [...selected].sort((a, b) => Date.parse(a.punch_at) - Date.parse(b.punch_at))
   const [first, last] = pair
@@ -75,13 +76,15 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
       <SectionTitle title="Attendance" actions={canWrite ? <Button onClick={() => onCreate()}>Record Daily Work</Button> : undefined} />
       {groupAdmin && <FingerprintConnectionStatus company={company} />}
       <div className="row-actions">
-        {['days', 'punches', ...(admin || supervisor ? ['setup'] : [])].map((option) => (
+        {['days', 'punches', ...(admin || supervisor ? ['device-management', 'setup'] : [])].map((option) => (
           <Button key={option} size="small" variant={section === option ? 'primary' : 'secondary'}
             onClick={() => { setSection(option); setPage(1) }}>
-            {option === 'days' ? 'Attendance records' : option === 'punches' ? 'Fingerprint punches' : 'Setup'}
+            {option === 'days' ? 'Attendance records' : option === 'punches' ? 'Fingerprint punches'
+              : option === 'device-management' ? 'Device management' : 'Setup'}
           </Button>
         ))}
       </div>
+      {section === 'device-management' && <FingerprintDeviceManagement company={company} admin={admin} supervisor={supervisor} />}
       {section === 'setup' && <AttendanceSetup company={company} companyCode={companyCode} year={year} admin={admin} supervisor={supervisor}
         groupAdmin={groupAdmin} settings={settings} />}
       {section === 'days' && (
@@ -148,6 +151,199 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
       )}
       {reviewing && <AttendanceReview key={reviewing.id} row={reviewing} onClose={() => setReviewing(null)} />}
     </Card>
+  )
+}
+
+function FingerprintDeviceManagement({ company, admin, supervisor }: {
+  company: string
+  admin: boolean
+  supervisor: boolean
+}) {
+  const toast = useToast()
+  const client = useQueryClient()
+  const [confirmBulk, setConfirmBulk] = useState(false)
+  const [confirmRetry, setConfirmRetry] = useState(false)
+  const [fromDate, setFromDate] = useState(() => localIsoDate().slice(0, 7) + '-01')
+  const [toDate, setToDate] = useState(() => localIsoDate())
+  const [preview, setPreview] = useState<AttendanceReconciliationPreview | null>(null)
+  const dashboard = useQuery({
+    queryKey: ['fingerprint-device-management', company],
+    queryFn: ({ signal }) => api.get<FingerprintDeviceManagement>('/attendance/device-management', undefined, signal),
+    refetchInterval: 15_000,
+  })
+  const previewMutation = useMutation({
+    mutationFn: () => api.post<AttendanceReconciliationPreview, { from_date: string; to_date: string }>(
+      '/attendance/reconciliation/preview',
+      { from_date: fromDate, to_date: toDate },
+    ),
+    onSuccess: (result) => setPreview(result),
+    onError: (error) => toast.error('Reconciliation preview failed', error instanceof Error ? error.message : 'Try again.'),
+  })
+  const individualSync = useMutation({
+    mutationFn: ({ employeeId }: { employeeId: string }) =>
+      api.post<MutationReceipt, { employee_id: string }>('/attendance/fingerprint/jobs', { employee_id: employeeId }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['fingerprint-device-management', company] })
+      toast.success('Employee synchronization queued')
+    },
+    onError: (error) => toast.error('Employee synchronization could not be queued', error instanceof Error ? error.message : 'Try again.'),
+  })
+  const bulkSync = useMutation({
+    mutationFn: (failedOnly: boolean) =>
+      api.post<{ queued: unknown[] }, { failed_only: boolean }>(
+        '/attendance/fingerprint/bulk-sync',
+        { failed_only: failedOnly },
+        'fingerprint-bulk-' + company,
+      ),
+    onSuccess: async () => {
+      setConfirmBulk(false)
+      await client.invalidateQueries({ queryKey: ['fingerprint-device-management', company] })
+      toast.success('Employee synchronization jobs queued')
+    },
+    onError: (error) => toast.error('Bulk synchronization could not start', error instanceof Error ? error.message : 'Try again.'),
+  })
+  const retryDelivery = useMutation({
+    mutationFn: () => api.post<unknown, { device_id: string; action: 'sync' }>('/attendance/monitor', {
+      device_id: dashboard.data?.device ?? '',
+      action: 'sync',
+    }),
+    onSuccess: async () => {
+      setConfirmRetry(false)
+      await client.invalidateQueries({ queryKey: ['fingerprint-device-management', company] })
+      toast.success('Attendance delivery retry requested')
+    },
+    onError: (error) => toast.error('Attendance retry could not start', error instanceof Error ? error.message : 'Try again.'),
+  })
+  if (dashboard.isLoading) return <LoadingState label="Loading fingerprint device management..." />
+  if (dashboard.isError) return <ErrorState error={dashboard.error} onRetry={() => void dashboard.refetch()} />
+  const data = dashboard.data
+  if (!data) return <EmptyState title="Device management unavailable" message="Device information could not be loaded." />
+  const connectionTone = data.connection.status === 'reported'
+    ? (data.connection.lastError ? 'warning' : data.connection.collectorPaused ? 'warning' : 'success')
+    : 'neutral'
+  const employeeNames = new Map(data.employeeSync.employees.map(employee => [employee.id, employee.name]))
+  const failedJobs = data.employeeSync.jobs.filter(job => job.status === 'failed')
+
+  return (
+    <div className="form-stack">
+      <SectionTitle title="Fingerprint device" />
+      <div className="row-actions" role="status" aria-label="Fingerprint device status">
+        <Badge tone={connectionTone}>
+          {data.connection.status === 'reported'
+            ? (data.connection.lastError ? 'Collector reported an error' : data.connection.collectorPaused ? 'Collector paused' : 'Collector reporting')
+            : 'Connection status unavailable'}
+        </Badge>
+        {data.device && <Badge tone="neutral">Device {data.device}</Badge>}
+      </div>
+      <TableWrap><table>
+        <tbody>
+          <tr><th>Device identity</th><td>{data.device ?? 'Unverified'}</td></tr>
+          <tr><th>Physical connectivity</th><td>{data.connection.status === 'reported' ? 'Shared device reported recently' : 'Unverified / unavailable'}</td></tr>
+          <tr><th>Last collector heartbeat</th><td>{data.connection.lastHeartbeat ? new Date(data.connection.lastHeartbeat).toLocaleString() : 'Unverified'}</td></tr>
+          <tr><th>Last traffic</th><td>{data.connection.lastTraffic ? new Date(data.connection.lastTraffic).toLocaleString() : 'Unverified'}</td></tr>
+          <tr><th>Last received punch</th><td>{data.connection.lastPunch ? new Date(data.connection.lastPunch).toLocaleString() : 'Unverified'}</td></tr>
+          <tr><th>Last successful import</th><td>{data.attendance.lastSuccessfulImport ? new Date(data.attendance.lastSuccessfulImport).toLocaleString() : 'Unverified'}</td></tr>
+          <tr><th>Pending / failed attendance</th><td>{data.connection.pending ?? 'Unverified'} / {data.connection.failed ?? 'Unverified'}</td></tr>
+          <tr><th>Unmapped / identity conflicts</th><td>{data.attendance.unmapped} / {data.attendance.identityConflicts}</td></tr>
+          <tr><th>Collector error</th><td>{data.connection.lastError ?? 'None reported'}</td></tr>
+        </tbody>
+      </table></TableWrap>
+
+      <SectionTitle title="Employee synchronization" />
+      <div className="row-actions">
+        <Badge tone="neutral">ERP employees {data.employeeSync.erpCount}</Badge>
+        <Badge tone="neutral">Device users {data.employeeSync.deviceUserCount ?? 'Unverified'}</Badge>
+        <Badge tone="success">Matched mappings {data.employeeSync.matchedCount}</Badge>
+        <Badge tone="warning">Missing in device {data.employeeSync.missingDeviceUsers.length}</Badge>
+        <Badge tone="danger">Conflicts {data.employeeSync.conflictingMappings.length}</Badge>
+      </div>
+      {admin && <div className="row-actions">
+        <Button disabled={!data.device || bulkSync.isPending} onClick={() => setConfirmBulk(true)}>Sync eligible employees</Button>
+        <Button variant="secondary" disabled={!failedJobs.length || bulkSync.isPending} onClick={() => bulkSync.mutate(true)}>
+          Retry failed synchronization
+        </Button>
+      </div>}
+      {!data.employeeSync.employees.length
+        ? <EmptyState title="No active employees" message="Active ERP employees for this company will appear here." />
+        : <TableWrap><table>
+          <thead><tr><th>Employee</th><th>UID</th><th>Sync status</th><th>Action</th></tr></thead>
+          <tbody>{data.employeeSync.employees.map(employee => {
+            const job = data.employeeSync.jobs.find(row => row.employee_id === employee.id)
+            return <tr key={employee.id}>
+              <td>{employee.name}{employee.employee_no ? <small className="table-subtext">{employee.employee_no}</small> : null}</td>
+              <td className="mono">{job?.device_user_id == null ? 'Unverified' : formatFingerprintUid(job.device_user_id)}</td>
+              <td><Badge tone={job?.status === 'verified' ? 'success' : job?.status === 'failed' ? 'danger' : job ? 'warning' : 'neutral'}>
+                {job?.status ?? 'Not queued'}
+              </Badge>{job?.detail && <small className="table-subtext">{job.detail}</small>}</td>
+              <td>{admin && <Button size="small" variant="secondary" disabled={!data.device || individualSync.isPending}
+                onClick={() => individualSync.mutate({ employeeId: employee.id })}>Synchronize</Button>}</td>
+            </tr>
+          })}</tbody>
+        </table></TableWrap>}
+
+      <SectionTitle title="Attendance synchronization" />
+      <div className="row-actions">
+        <Badge tone="warning">Pending {data.connection.pending ?? 'Unverified'}</Badge>
+        <Badge tone="danger">Failed {data.connection.failed ?? 'Unverified'}</Badge>
+        <Badge tone="warning">Unmapped {data.attendance.unmapped}</Badge>
+        <Badge tone="danger">Identity conflicts {data.attendance.identityConflicts}</Badge>
+        <Badge tone="neutral">Duplicate deliveries {data.attendance.duplicate}</Badge>
+      </div>
+      {admin && <div className="row-actions">
+        <Button variant="secondary" disabled={!data.device || retryDelivery.isPending} onClick={() => setConfirmRetry(true)}>
+          Resume attendance delivery
+        </Button>
+      </div>}
+      {!data.attendance.recent.length
+        ? <EmptyState title="No recent fingerprint scans" message="Retained scans for this company will appear here." />
+        : <TableWrap><table>
+          <thead><tr><th>Device UID</th><th>Employee</th><th>Device time</th><th>Import status</th></tr></thead>
+          <tbody>{data.attendance.recent.map(punch => {
+            const local = localPunchTime(punch.punch_at)
+            return <tr key={punch.id}>
+              <td className="mono">{formatFingerprintUid(punch.device_user_id)}</td>
+              <td>{punch.employee?.name ?? employeeNames.get(punch.employee_id ?? '') ?? (punch.employee_id ? 'Assigned' : 'Unmapped')}</td>
+              <td>{local.date} {local.time}</td>
+              <td><Badge tone={punch.employee_id ? 'success' : 'warning'}>{punch.employee_id ? 'Mapped' : 'Unmapped'}</Badge></td>
+            </tr>
+          })}</tbody>
+        </table></TableWrap>}
+
+      {supervisor && <SectionTitle title="Reconciliation preview" />}
+      {supervisor && <div className="form-stack">
+        <div className="form-grid">
+          <Field label="From date"><Input type="date" value={fromDate} onChange={event => setFromDate(event.target.value)} /></Field>
+          <Field label="To date"><Input type="date" value={toDate} onChange={event => setToDate(event.target.value)} /></Field>
+          <Button variant="secondary" loading={previewMutation.isPending} onClick={() => previewMutation.mutate()}>
+            Preview reconciliation
+          </Button>
+        </div>
+        <Badge tone="warning">Historical GET_LOG_DATA recovery is disabled until physical firmware verification.</Badge>
+        {preview && <TableWrap><table>
+          <tbody>
+            <tr><th>Existing records</th><td>{preview.existingRecords}</td></tr>
+            <tr><th>Missing records</th><td>{preview.missingRecords} (historical source unavailable)</td></tr>
+            <tr><th>Eligible / pending</th><td>{preview.eligibleRecords} / {preview.pendingRecords}</td></tr>
+            <tr><th>Invalid / unmapped</th><td>{preview.invalidRecords} / {preview.unmappedRecords}</td></tr>
+            <tr><th>Conflicting / finalized payroll</th><td>{preview.conflictingRecords} / {preview.finalizedPayrollWarnings}</td></tr>
+          </tbody>
+        </table></TableWrap>}
+        <Button variant="secondary" disabled title="Replay is disabled until migration and device mapping verification">
+          Replay previously rejected records
+        </Button>
+      </div>}
+
+      <Dialog open={confirmBulk} title="Synchronize eligible employees?" description="This queues ERP profile synchronization for eligible active employees. It does not delete or replace enrolled fingerprint data."
+        onClose={() => setConfirmBulk(false)} footer={<><Button variant="secondary" onClick={() => setConfirmBulk(false)}>Cancel</Button>
+          <Button loading={bulkSync.isPending} onClick={() => bulkSync.mutate(false)}>Queue synchronization</Button></>}>
+        <p>Only active employees in the selected company will be queued for the configured terminal.</p>
+      </Dialog>
+      <Dialog open={confirmRetry} title="Resume attendance delivery?" description="This resumes the existing collector synchronization cycle. It does not replay previously rejected records or change the device."
+        onClose={() => setConfirmRetry(false)} footer={<><Button variant="secondary" onClick={() => setConfirmRetry(false)}>Cancel</Button>
+          <Button loading={retryDelivery.isPending} onClick={() => retryDelivery.mutate()}>Resume delivery</Button></>}>
+        <p>Transient pending deliveries may retry. Permanent timestamp, unmapped and identity-conflict records remain for review.</p>
+      </Dialog>
+    </div>
   )
 }
 

@@ -1,10 +1,12 @@
 import { createServer } from 'node:http'
+import { randomInt, randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { loadEnvFile } from 'node:process'
 import { pathToFileURL } from 'node:url'
 import { clearInterval, setInterval } from 'node:timers'
 import { createRs9nProfileSync } from './rs9n-profile-sync.mjs'
 import { handleDeviceRequest } from './rs9n-protocol.mjs'
+import { attachListenError, resolveListenPort } from '../server/listen.js'
 export { parsePunch } from './rs9n-protocol.mjs'
 
 function hostAddress(request) {
@@ -18,13 +20,22 @@ export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enab
     create index if not exists pending_age on pending(queued,id);
     create table if not exists delivery (id text primary key,status text not null,reason text,at integer not null);
     create table if not exists history (id text,status text,reason text,at integer);
-    create table if not exists control (device text primary key,paused integer default 0,command text);`)
+    create table if not exists control (device text primary key,paused integer default 0,command text);
+    create table if not exists worker_claim (id text primary key,owner text not null,claimed_at integer not null);
+    create table if not exists recovery_audit (id text primary key,event_id text not null,action text not null,actor text not null,result text not null,at integer not null);`)
   const owner = queue.prepare('select device from control').get()
   if (owner && owner.device !== deviceId) throw new Error('Queue belongs to another device')
   queue.prepare('insert or ignore into control(device) values (?)').run(deviceId)
   const enqueue = queue.prepare('insert or ignore into pending select ?,?,? where not exists(select 1 from delivery where id=?)')
-  const pending = queue.prepare(`select p.* from pending p left join delivery d on d.id=p.id
-    where d.status is null or d.status in ('failed','pending') order by coalesce(d.at,0),p.queued,p.id limit 100`)
+  const workerId = randomUUID()
+  const pending = queue.prepare(`select p.* from pending p
+    left join delivery d on d.id=p.id
+    left join worker_claim c on c.id=p.id
+    where c.id is null and (d.status is null or d.status in ('failed','pending'))
+    order by coalesce(d.at,0),p.queued,p.id limit 100`)
+  const claim = queue.prepare('insert or ignore into worker_claim(id,owner,claimed_at) values (?,?,?)')
+  const release = queue.prepare('delete from worker_claim where id=?')
+  const releaseOwner = queue.prepare('delete from worker_claim where owner=?')
   const remove = queue.prepare('delete from pending where id=?')
   const record = queue.prepare('insert or replace into delivery values (?,?,?,?)')
   const audit = queue.prepare('insert into history values (?,?,?,?)')
@@ -38,11 +49,16 @@ export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enab
   let lastHeartbeat = null
   let lastError = null
   let storageError = false
+  const expireClaims = () => {
+    transaction(() => queue.prepare('delete from worker_claim where claimed_at<?').run(Date.now() - 120000))
+  }
   const provisioning = profileSync ? createRs9nProfileSync({ deviceId, apiUrl: baseUrl, token, fetcher }) : null
   const control = () => queue.prepare('select * from control').get()
   function health() {
     const counts = Object.fromEntries(queue.prepare('select status,count(*) n from delivery group by status').all().map(r => [r.status,r.n]))
-    const { total, oldest } = queue.prepare('select count(*) total,min(queued) oldest from pending').get()
+    const { total, oldest } = queue.prepare(`select count(*) total,min(p.queued) oldest
+      from pending p left join delivery d on d.id=p.id
+      where d.status is null or d.status in ('failed','pending')`).get()
     const saved = queue.prepare("select max(at) at from delivery where status='saved'").get().at
     const synced = (counts.saved || 0) + (counts.duplicate || 0) + (counts.unmapped || 0)
     return { enabled: !!enabled && !control().paused, configured: !!enabled, lastTraffic, lastPunch, lastAttempt, lastHeartbeat,
@@ -82,8 +98,13 @@ export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enab
         } catch { lastError = 'Heartbeat failed' }
       }
       if (!enabled || control().paused || Date.now() < nextAttempt) return
+      expireClaims()
       batch = pending.all()
       if (!batch.length) return
+      transaction(() => {
+        for (const row of batch) claim.run(row.id, workerId, Date.now())
+      })
+      batch = batch.filter(row => queue.prepare('select 1 from worker_claim where id=? and owner=?').get(row.id, workerId))
       lastAttempt = new Date().toISOString()
       const { receipts } = await post('/attendance/import', { events: batch.map(({ json }) => JSON.parse(json)) })
       if (!Array.isArray(receipts)) throw new Error()
@@ -100,6 +121,7 @@ export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enab
           record.run(id,status,reason,Date.now())
           if (confirmed) remove.run(id)
           if (held || confirmed) audit.run(id,status,reason,Date.now())
+          release.run(id)
           if (!confirmed && !held) incomplete = true
         }
       })
@@ -111,10 +133,14 @@ export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enab
       lastError = /^(ERP HTTP \d{3}|Incomplete ERP receipts)$/.test(error.message) ? error.message : 'Delivery failed'
       try {
         if (batch.length) transaction(() => {
-          for (const { id } of batch) record.run(id,'failed',lastError,Date.now())
+          for (const { id } of batch) {
+            record.run(id,'failed',lastError,Date.now())
+            release.run(id)
+          }
         })
       } catch { storageError = true }
-      nextAttempt = Date.now() + delay
+      const jitter = randomInt(Math.floor(delay * 0.75), Math.floor(delay * 1.25) + 1)
+      nextAttempt = Date.now() + jitter
       delay = Math.min(delay * 2, 60000)
     } finally {
       busy = false
@@ -158,6 +184,7 @@ export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enab
     clearInterval(timer)
     provisioning?.close()
     closed = true
+    try { releaseOwner.run(workerId) } catch (error) { void error }
     if (!busy) queue.close()
   })
   return { server, drain, health }
@@ -172,7 +199,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const deviceId = env.RS9N_DEVICE_ID
   const deviceIp = env.RS9N_DEVICE_IP
   const host = env.RS9N_COLLECTOR_HOST || '127.0.0.1'
-  const port = Number(env.RS9N_COLLECTOR_PORT || 8080)
+  const port = resolveListenPort(env.RS9N_COLLECTOR_PORT || 8080, 8080)
   const enabled = env.ATTENDANCE_IMPORT_ENABLED === 'true'
   const profileSync = env.FINGERPRINT_PROFILE_SYNC_ENABLED === 'true'
   const baseUrl = env.ATTENDANCE_ERP_BASE_URL?.replace(/\/$/, '')
@@ -183,6 +210,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if ((enabled || profileSync || (baseUrl && token)) && (!baseUrl || !/^[a-f0-9]{64}$/.test(token ?? '') || !/^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(baseUrl)))
     throw new Error('ERP delivery requires a collector token and HTTPS or a loopback API URL')
   const { server } = createCollector({ file: env.ATTENDANCE_QUEUE_FILE || './attendance-queue.sqlite', deviceId, deviceIp, baseUrl, token, enabled, monitor: !!baseUrl && !!token, profileSync })
+  attachListenError(server, { host, port, service: 'Attendance collector' })
   server.listen(port, host, () => console.log('Attendance collector listening on ' + host + ':' + port))
   process.on('SIGTERM', () => server.close())
   process.on('SIGINT', () => server.close())

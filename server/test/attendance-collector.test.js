@@ -2,6 +2,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { once } from 'node:events'
 import { gzipSync } from 'node:zlib'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createCollector, parsePunch } from '../../scripts/attendance-collector.mjs'
 
 const terminal = 'TEST-RS9N'
@@ -26,6 +29,17 @@ describe('RS9n attendance collector', () => {
     expect(() => parsePunch(packet.subarray(0, 12), terminal)).toThrow('Incomplete framed punch metadata')
   })
 
+  it('treats terminal wall-clock timestamps with Z or offsets as Asia/Colombo', () => {
+    const withZ = Buffer.from(JSON.stringify({
+      dev_id: terminal, user_id: '00000502', io_time: '2026-12-19T19:12:29Z', io_mode: 1, verify_mode: 2,
+    }))
+    const withOffset = Buffer.from(JSON.stringify({
+      dev_id: terminal, user_id: '00000502', io_time: '2026-12-19 19:12:29+05:30', io_mode: 1, verify_mode: 2,
+    }))
+    expect(parsePunch(withZ, terminal)).toMatchObject({ punch_at: '2026-12-19T13:42:29.000Z' })
+    expect(parsePunch(withOffset, terminal)).toMatchObject({ punch_at: '2026-12-19T13:42:29.000Z' })
+  })
+
   it('acknowledges retries with a stable queue entry and excludes enrollment callbacks', async () => {
     const fetcher = vi.fn()
     const { server } = createCollector({ file: ':memory:', deviceId: terminal, deviceIp: '127.0.0.1', enabled: false, fetcher })
@@ -47,6 +61,80 @@ describe('RS9n attendance collector', () => {
     } finally {
       server.close()
       await once(server, 'close')
+    }
+  })
+
+  it('persists a failed delivery across restart and confirms a duplicate without losing it', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'attendance-queue-'))
+    const file = join(dir, 'queue.sqlite')
+    const failing = vi.fn(async () => ({ ok: false, status: 503 }))
+    let first = createCollector({ file, deviceId: terminal, deviceIp: '127.0.0.1', enabled: true,
+      baseUrl: 'http://127.0.0.1:8000/api/v1', token: 'a'.repeat(64), fetcher: failing })
+    first.server.listen(0, '127.0.0.1')
+    await once(first.server, 'listening')
+    const origin = 'http://127.0.0.1:' + first.server.address().port
+    try {
+      const response = await fetch(origin, { method: 'POST',
+        headers: { dev_id: terminal, request_code: 'realtime_glog' }, body: punch })
+      expect(response.status).toBe(200)
+      await first.drain()
+      expect(first.health()).toMatchObject({ pending: 1, failed: 1 })
+    } finally {
+      first.server.close()
+      await once(first.server, 'close')
+    }
+
+    const recovering = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ receipts: [{ event_id: parsePunch(punch, terminal).event_id, status: 'saved' }] }),
+    }))
+    let second
+    try {
+      second = createCollector({ file, deviceId: terminal, deviceIp: '127.0.0.1', enabled: true,
+        baseUrl: 'http://127.0.0.1:8000/api/v1', token: 'a'.repeat(64), fetcher: recovering })
+      second.server.listen(0, '127.0.0.1')
+      await once(second.server, 'listening')
+      await second.drain()
+      expect(second.health()).toMatchObject({ pending: 0, synced: 1 })
+      await second.drain()
+      expect(recovering).toHaveBeenCalledTimes(1)
+    } finally {
+      if (second?.server.listening) {
+        second.server.close()
+        await once(second.server, 'close')
+      }
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('allows concurrent collector workers to claim a delivery only once', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'attendance-workers-'))
+    const file = join(dir, 'queue.sqlite')
+    const fetcher = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ receipts: [{ event_id: parsePunch(punch, terminal).event_id, status: 'saved' }] }),
+    }))
+    const first = createCollector({ file, deviceId: terminal, deviceIp: '127.0.0.1', enabled: true,
+      baseUrl: 'http://127.0.0.1:8000/api/v1', token: 'a'.repeat(64), fetcher })
+    const second = createCollector({ file, deviceId: terminal, deviceIp: '127.0.0.1', enabled: true,
+      baseUrl: 'http://127.0.0.1:8000/api/v1', token: 'a'.repeat(64), fetcher })
+    for (const collector of [first, second]) {
+      collector.server.listen(0, '127.0.0.1')
+      await once(collector.server, 'listening')
+    }
+    const origin = 'http://127.0.0.1:' + first.server.address().port
+    try {
+      await fetch(origin, { method: 'POST',
+        headers: { dev_id: terminal, request_code: 'realtime_glog' }, body: punch })
+      await Promise.all([first.drain(), second.drain()])
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      expect(first.health()).toMatchObject({ pending: 0, synced: 1 })
+    } finally {
+      for (const collector of [first, second]) {
+        collector.server.close()
+        await once(collector.server, 'close')
+      }
+      await rm(dir, { recursive: true, force: true })
     }
   })
 })

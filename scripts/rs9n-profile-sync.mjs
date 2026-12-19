@@ -1,12 +1,21 @@
 import { randomInt } from 'node:crypto'
 import { setTimeout, clearTimeout } from 'node:timers'
 import { gunzipSync, constants } from 'node:zlib'
+import { parsePunch } from './rs9n-protocol.mjs'
 
 const maxMetadata = 64 * 1024
 const maxResponse = 1024 * 1024
 
 class TerminalTimeoutError extends Error {}
 class TransientApiError extends Error {}
+
+export const RS9N_SAFE_COMMANDS = Object.freeze([
+  'GET_USER_ID_LIST',
+  'GET_USER_INFO',
+  'SET_USER_INFO',
+  'GET_LOG_DATA',
+])
+const safeCommands = new Set(RS9N_SAFE_COMMANDS)
 
 export function encodeDeviceJson(data) {
   const json = Buffer.from(JSON.stringify(data) + '\0', 'utf8')
@@ -50,7 +59,74 @@ export function readDeviceUsers(buffer) {
   return [...users]
 }
 
-function readDeviceProfile(buffer, complete = false) {
+export function compareFingerprintEmployees({ deviceUsers = [], employees = [], assignments = [] }) {
+  const occupied = new Set(deviceUsers.map(Number).filter(Number.isInteger))
+  const mappings = new Map(assignments.map((row) => [Number(row.device_user_id), row]))
+  const missingInDevice = []
+  const unmatchedDeviceUsers = []
+  const conflictingMappings = []
+
+  for (const employee of employees) {
+    const mapping = mappings.get(Number(employee.device_user_id))
+    if (!occupied.has(Number(employee.device_user_id))) {
+      missingInDevice.push(employee.id)
+    } else if (!mapping || mapping.employee_id !== employee.id) {
+      conflictingMappings.push({ employee_id: employee.id, device_user_id: employee.device_user_id })
+    }
+  }
+  for (const uid of occupied) {
+    const mapping = mappings.get(uid)
+    if (!mapping) unmatchedDeviceUsers.push(uid)
+  }
+  return { missingInDevice, unmatchedDeviceUsers, conflictingMappings }
+}
+
+export function readHistoricalAttendance(buffer, deviceId, beginTime = '', endTime = '') {
+  const decoded = buffer.length >= 2 && buffer[0] === 31 && buffer[1] === 139
+    ? gunzipSync(buffer, { finishFlush: constants.Z_SYNC_FLUSH, maxOutputLength: maxResponse })
+    : buffer
+  const events = new Map()
+  let offset = 0
+  while (offset < decoded.length) {
+    const start = decoded.indexOf(123, offset)
+    if (start < 0) break
+    let depth = 0
+    let quoted = false
+    let escape = false
+    let end = -1
+    for (let index = start; index < decoded.length; index++) {
+      const byte = decoded[index]
+      if (quoted) {
+        if (escape) escape = false
+        else if (byte === 92) escape = true
+        else if (byte === 34) quoted = false
+      } else if (byte === 34) quoted = true
+      else if (byte === 123) depth++
+      else if (byte === 125 && --depth === 0) { end = index + 1; break }
+    }
+    if (end < 0) break
+    const json = decoded.subarray(start, end)
+    try {
+      const record = JSON.parse(json.toString('utf8'))
+      if (record?.user_id != null && record?.io_time != null) {
+        const event = parsePunch(json, deviceId)
+        if (event) {
+          const punch = Date.parse(event.punch_at)
+          const from = beginTime ? new Date(`${beginTime.slice(0,4)}-${beginTime.slice(4,6)}-${beginTime.slice(6,8)}T${beginTime.slice(8,10)}:${beginTime.slice(10,12)}:${beginTime.slice(12,14)}+05:30`) : null
+          const to = endTime ? new Date(`${endTime.slice(0,4)}-${endTime.slice(4,6)}-${endTime.slice(6,8)}T${endTime.slice(8,10)}:${endTime.slice(10,12)}:${endTime.slice(12,14)}+05:30`) : null
+          if ((!from || punch >= from.valueOf()) && (!to || punch <= to.valueOf()))
+            events.set(event.event_id, event)
+        }
+      }
+    } catch {
+      // Ignore unframed text blocks and malformed binary-adjacent records.
+    }
+    offset = end
+  }
+  return [...events.values()]
+}
+
+export function readDeviceProfile(buffer, complete = false) {
   const decoded = buffer.length >= 2 && buffer[0] === 31 && buffer[1] === 139
     ? gunzipSync(buffer, { finishFlush: constants.Z_SYNC_FLUSH, maxOutputLength: maxResponse })
     : buffer
@@ -74,7 +150,7 @@ function readDeviceProfile(buffer, complete = false) {
   return { user_id, user_name, user_privilege, metadata: metadata.value, tail: decoded.subarray(metadata.end) }
 }
 
-export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch, commandTimeout = 20000 }) {
+export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch, commandTimeout = 20000, historicalRecoveryEnabled = false }) {
   let command = null
   let busy = false
   let closed = false
@@ -102,6 +178,10 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
 
   function send(code, body, parse) {
     return new Promise((resolve, reject) => {
+      if (!safeCommands.has(code)) {
+        reject(new Error('Unsupported fingerprint command'))
+        return
+      }
       if (closed || command) {
         reject(new Error('Fingerprint collector is unavailable'))
         return
@@ -133,6 +213,7 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
   function receive(headers, bytes) {
     if (!command?.transaction || command.transaction !== headers.trans_id ||
         headers.dev_id !== deviceId) return
+    if (headers.cmd_code && headers.cmd_code !== command.code) return
     try {
       if (String(headers.cmd_return_code).trim().toLowerCase() !== 'ok')
         throw new Error('The terminal refused ' + command.code)
@@ -205,5 +286,19 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
     if (command) finish(new Error('Fingerprint collector stopped'))
   }
 
-  return { take, receive, drain, close }
+  async function retrieveHistoricalAttendance(beginTime, endTime, { verifiedComplete = false } = {}) {
+    if (!historicalRecoveryEnabled)
+      throw new Error('Historical recovery is disabled until firmware compatibility is verified')
+    if (!/^\d{14}$/.test(beginTime) || !/^\d{14}$/.test(endTime) || endTime < beginTime)
+      throw new Error('Invalid historical attendance range')
+    return send(
+      'GET_LOG_DATA',
+      encodeDeviceJson({ begin_time: beginTime, end_time: endTime }),
+      bytes => verifiedComplete
+        ? readHistoricalAttendance(bytes, deviceId, beginTime, endTime)
+        : null,
+    )
+  }
+
+  return { take, receive, drain, retrieveHistoricalAttendance, close }
 }

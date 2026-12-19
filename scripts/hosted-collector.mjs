@@ -1,4 +1,4 @@
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 import { clearInterval, setInterval } from 'node:timers'
 import { SupabaseGateway } from '../server/gateway.js'
 import { getConfig } from '../server/config.js'
@@ -32,15 +32,25 @@ export function createHostedCollector({ env = process.env, port, gateway = new S
   let busy = false
   let reportAt = 0
   let closed = false
+  let nextDrainAttempt = 0
+  let deliveryDelay = 2000
 
   async function drain() {
-    if (busy || closed) return
+    if (busy || closed || Date.now() < nextDrainAttempt) return
     busy = true
     try {
       if (enabled) {
         lastAttempt = new Date().toISOString()
-        try { await queue('drain'); lastError = null }
-        catch { lastError = 'Delivery failed' }
+        try {
+          await queue('drain')
+          lastError = null
+          deliveryDelay = 2000
+        } catch {
+          lastError = 'Delivery failed'
+          const jitter = randomInt(Math.floor(deliveryDelay * 0.75), Math.floor(deliveryDelay * 1.25) + 1)
+          nextDrainAttempt = Date.now() + jitter
+          deliveryDelay = Math.min(deliveryDelay * 2, 60000)
+        }
       }
       if (Date.now() >= reportAt) {
         const { paused, ...stats } = await queue('status')

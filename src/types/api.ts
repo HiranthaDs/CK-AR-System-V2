@@ -526,6 +526,68 @@ export interface AttendancePunch extends JsonRecord {
   io_mode: number | null
 }
 
+export interface FingerprintDeviceManagement {
+  device: string | null
+  company: { id: Id; code: string | null; name: string | null }
+  connection: {
+    status: 'reported' | 'unavailable'
+    reportedAt: string | null
+    collectorPaused: boolean | null
+    lastTraffic: string | null
+    lastPunch: string | null
+    lastAttempt: string | null
+    lastHeartbeat: string | null
+    lastUpload: string | null
+    pending: number | null
+    failed: number | null
+    unmapped: number | null
+    needsReview: number | null
+    duplicate: number | null
+    lastError: string | null
+  }
+  employeeSync: {
+    erpCount: number
+    employees: Array<{ id: Id; name: string; employee_no: string | null }>
+    deviceUserCount: number | null
+    matchedCount: number
+    missingDeviceUsers: Id[]
+    unmatchedDeviceUsers: number[] | null
+    conflictingMappings: Array<{ employee_id: Id; device_user_id: number }>
+    jobs: Array<{
+      id: Id
+      employee_id: Id
+      device_user_id: number | null
+      status: FingerprintSyncJob['status']
+      detail: string | null
+      updated_at: string
+    }>
+  }
+  attendance: {
+    recent: AttendancePunch[]
+    unmapped: number
+    invalidTimestamp: number | null
+    identityConflicts: number
+    duplicate: number
+    lastSuccessfulImport: string | null
+  }
+}
+
+export interface AttendanceReconciliationPreview {
+  deviceIdentity: string | null
+  fromDate: string
+  toDate: string
+  historicalSource: 'disabled' | 'verified'
+  totalRecords: number
+  existingRecords: number
+  missingRecords: number
+  eligibleRecords: number
+  pendingRecords: number
+  invalidRecords: number
+  unmappedRecords: number
+  conflictingRecords: number
+  finalizedPayrollWarnings: number
+}
+
 export interface AttendancePunchPair {
   id: Id
   employee_id: Id
