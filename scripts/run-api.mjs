@@ -18,9 +18,14 @@ const staticHandler = process.env.STATIC_DIR
   ? createStaticHandler(resolve(process.env.STATIC_DIR))
   : null
 
+const collector = process.env.HOSTED_COLLECTOR_ENABLED === 'true'
+  ? (await import('./hosted-collector.mjs')).createHostedCollector({ port }) : null
+
 const server = createServer((request, response) => {
   const pathname = new URL(request.url || '/', 'http://localhost').pathname
-  const requestHandler = pathname.startsWith('/api/') ? handler : staticHandler
+  const requestHandler = pathname.startsWith('/fingerprint/') && collector
+    ? (req, res) => collector.handle(req, res, pathname)
+    : pathname.startsWith('/api/') ? handler : staticHandler
   const result = requestHandler
     ? requestHandler(request, response)
     : handler(request, response)
@@ -38,5 +43,8 @@ server.listen(port, host, () => {
 })
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.on(signal, () => server.close(() => process.exit(0)))
+  process.on(signal, () => {
+    collector?.close()
+    server.close(() => process.exit(0))
+  })
 }

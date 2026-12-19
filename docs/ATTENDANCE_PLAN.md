@@ -363,7 +363,7 @@ Register the shared RS9n once in the production ERP. Both companies use the same
 
 1. Put the RS9n and the laptop on the same office LAN. In Windows, run `ipconfig` to find the laptop's IPv4 address for the connected office network. Read the terminal's IPv4 address and device identifier from its settings. Ask the network administrator to reserve both addresses in DHCP, or use the static addresses they assign. The example below uses laptop `192.168.10.20` and terminal `192.168.10.30`.
 2. In the RS9n **Web Server** or **Push Server** settings, enter `http://192.168.10.20:8080` using the customer's laptop IP. If host and port are separate fields, enter `192.168.10.20` and `8080`. Set the machine clock to Sri Lanka time. On the private Windows network, allow inbound TCP `8080` from the terminal's IP. Keep the port inside the office LAN. [Windows Firewall rules](https://learn.microsoft.com/en-us/powershell/module/netsecurity/new-netfirewallrule)
-3. Install Node.js 22.13 or later in the Node 22 release line. Put [attendance-collector.mjs](../scripts/attendance-collector.mjs) and [rs9n-profile-sync.mjs](../scripts/rs9n-profile-sync.mjs) together in a folder the operator can write to. Create `.env.collector.local` beside those files and fill in the site's values.
+3. Install Node.js 22.13 or later in the Node 22 release line. Put [attendance-collector.mjs](../scripts/attendance-collector.mjs), [rs9n-protocol.mjs](../scripts/rs9n-protocol.mjs), and [rs9n-profile-sync.mjs](../scripts/rs9n-profile-sync.mjs) together in a folder the operator can write to. Create `.env.collector.local` beside those files and fill in the site's values.
 
    ```ini
    RS9N_DEVICE_ID=REPLACE_WITH_TERMINAL_ID

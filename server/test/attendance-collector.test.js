@@ -50,3 +50,43 @@ describe('RS9n attendance collector', () => {
     }
   })
 })
+
+describe('Hosted PostgreSQL collector', () => {
+  it('requires the private push URL and acknowledges only a durable queue write', async () => {
+    const { createServer } = await import('node:http')
+    const { createHostedCollector } = await import('../../scripts/hosted-collector.mjs')
+    const secret = 'b'.repeat(64)
+    const serviceRpc = vi.fn(async (name, args) => {
+      if (args.p_action === 'status') return { paused: false, received: 1, pending: 1 }
+      return {}
+    })
+    const collector = createHostedCollector({ env: {
+      RS9N_DEVICE_ID: terminal, RS9N_PUSH_SECRET: secret, ATTENDANCE_IMPORT_TOKEN: 'a'.repeat(64),
+    }, gateway: { serviceRpc }, port: 8000 })
+    const server = createServer((req, res) => void collector.handle(req, res, req.url))
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const origin = 'http://127.0.0.1:' + server.address().port
+    const send = (path) => fetch(origin + path, { method: 'POST', headers: { dev_id: terminal, request_code: 'realtime_glog' }, body: punch })
+    try {
+      expect((await send('/fingerprint/wrong')).status).toBe(403)
+      expect(serviceRpc).not.toHaveBeenCalled()
+      const accepted = await send('/fingerprint/' + secret)
+      expect(accepted.headers.get('response_code')).toBe('OK')
+      expect(serviceRpc).toHaveBeenCalledWith('erp_hosted_collector_queue', expect.objectContaining({
+        p_device: terminal, p_action: 'enqueue', p_event: parsePunch(punch, terminal),
+      }), expect.any(Object))
+      serviceRpc.mockImplementation(async (name, args) => {
+        if (args.p_action === 'enqueue') throw new Error('Database unavailable')
+        return {}
+      })
+      const failed = await send('/fingerprint/' + secret)
+      expect(failed.status).toBe(503)
+      expect(failed.headers.get('response_code')).toBe('ERROR')
+    } finally {
+      collector.close()
+      server.close()
+      await once(server, 'close')
+    }
+  })
+})

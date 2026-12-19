@@ -64,6 +64,44 @@ describe('permission-scoped workspace access', () => {
     expect(screen.getByText('operations')).toBeInTheDocument()
     await waitFor(() => expect(getActiveCompanyId()).toBe('00000000-0000-4000-8000-000000000001'))
     expect(api.get).toHaveBeenCalledWith('/me', undefined, expect.any(AbortSignal))
+    expect(screen.queryByRole('status', { name: 'Fingerprint machine connection' })).not.toBeInTheDocument()
+    expect(api.get).not.toHaveBeenCalledWith('/attendance/monitor', undefined, expect.any(AbortSignal))
+  })
+
+  it('shows live fingerprint machine status in the topbar for a group administrator', async () => {
+    let report = { device: 'terminal', reported: new Date().toISOString(), health: { lastTraffic: new Date().toISOString() } }
+    const get = vi.spyOn(api, 'get').mockImplementation((path) => Promise.resolve(path === '/attendance/monitor' ? [report] : {
+      user_id: 'authenticated-user',
+      active_company_id: '00000000-0000-4000-8000-000000000001',
+      active_company_code: 'CK',
+      active_company_name: 'CK Plastics',
+      is_super_admin: true,
+      role_codes: [],
+      permission_codes: ['system.admin'],
+    }))
+    vi.spyOn(api, 'list').mockResolvedValue({ items: [], total: 0, page: 1, page_size: 5, pages: 0 })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/ck/dashboard']}>
+          <ToastProvider>
+            <Routes><Route path="/:companyCode" element={<AppShell />}><Route path="dashboard" element={<div>Dashboard content</div>} /></Route></Routes>
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    const indicator = await screen.findByRole('status', { name: 'Fingerprint machine connection' })
+    await waitFor(() => expect(indicator).toHaveTextContent('Fingerprint connected'))
+    expect(indicator.closest('.topbar')).toBeInTheDocument()
+    expect(within(indicator).getByText('Fingerprint connected')).toHaveClass('badge--success')
+    expect(get).toHaveBeenCalledWith('/attendance/monitor', undefined, expect.any(AbortSignal))
+
+    report = { ...report, health: { lastTraffic: new Date(Date.now() - 100_000).toISOString() } }
+    await queryClient.invalidateQueries({ queryKey: ['attendance-monitor'] })
+    await waitFor(() => expect(within(indicator).getByText('Fingerprint offline')).toHaveClass('badge--danger'))
+    expect(indicator).toHaveAttribute('title', 'terminal · Machine not responding')
   })
 
   it('keeps staff workflows available before the attendance migration is applied', async () => {

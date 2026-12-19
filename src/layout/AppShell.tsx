@@ -26,6 +26,7 @@ import { useAuth } from '../auth/AuthProvider'
 import { useToast } from '../components/Toast'
 import { Badge, Button, ErrorState, LoadingState } from '../components/UI'
 import { BrandLogo } from '../components/BrandLogo'
+import { FingerprintConnectionStatus } from '../components/FingerprintConnectionStatus'
 import { currentFiscalYear, fiscalYearOptions } from '../lib/fiscalYear'
 import { money, shortDate } from '../lib/format'
 
@@ -189,6 +190,7 @@ export function AppShell() {
             <div>
               <strong>{visibleNavItems.find((item) => location.pathname.startsWith(`${basePath}${item.to}`))?.label ?? 'CK SYS'}</strong>
               <span>{me.active_company_name}</span>
+              {me.is_super_admin && <FingerprintConnectionStatus company={me.active_company_id} compact online={online} />}
             </div>
             <span className={`status-dot ${online ? 'status-dot--online' : ''}`} aria-hidden="true" />
           </div>

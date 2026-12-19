@@ -188,3 +188,18 @@ Then sign in and test both CK and AR company selection, one read screen, one rev
 - Keep the old system read-only until stock, receivables, payables, payroll, and ledger totals reconcile.
 
 More detail is available in [Architecture](docs/ARCHITECTURE.md), [Security](docs/SECURITY.md), [System workflow](docs/SYSTEM_WORKFLOW.md), and [Cutover](docs/CUTOVER.md).
+
+### Hosted fingerprint collector with Render Docker
+
+The Docker web service can receive RS9n pushes on the same HTTPS origin as the ERP. The collector uses the existing Supabase PostgreSQL database for its durable punch queue. Apply the hosted collector queue migration before enabling the service. Configure these server-only environment variables in Render:
+
+- `HOSTED_COLLECTOR_ENABLED=true`
+- `RS9N_DEVICE_ID` — the registered terminal identifier.
+- `ATTENDANCE_IMPORT_TOKEN` — the existing registered device token for this Supabase project.
+- `RS9N_PUSH_SECRET` — a separate random 64-character lowercase hex string (`openssl rand -hex 32`). Keep the resulting device URL private.
+- `ATTENDANCE_IMPORT_ENABLED=true` enables forwarding from the queue to attendance records. Set it to `false` if testing receipt only.
+- `FINGERPRINT_PROFILE_SYNC_ENABLED=true` only after matching the enrolled roster to ERP employees.
+
+Set the machine's Web Server URL to `https://YOUR-RENDER-SERVICE.onrender.com/fingerprint/YOUR_PUSH_SECRET`. The terminal must support HTTPS and a URL path. Verify a poll and a test punch against the navbar connection indicator and attendance records. Stop the previous LAN collector after confirming its pending queue has been reconciled. Its SQLite file remains available for recovery.
+
+Render Free instances can sleep after 15 minutes without inbound traffic. A cold start can take about a minute. The PostgreSQL queue survives restarts, but delivery requires the device to retry requests that fail during cold starts. See [Render Free service limits](https://render.com/docs/free).

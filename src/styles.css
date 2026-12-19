@@ -436,6 +436,21 @@ code,
   font-size: 0.68rem;
 }
 
+.fingerprint-nav-status {
+  justify-self: start;
+  margin-top: 3px;
+}
+
+.fingerprint-nav-status .badge {
+  justify-content: flex-start;
+  gap: 5px;
+  white-space: normal;
+}
+
+.fingerprint-nav-status svg {
+  flex-shrink: 0;
+}
+
 .status-dot {
   width: 7px;
   height: 7px;
@@ -4609,6 +4624,7 @@ tbody tr:hover {
 @media (max-width: 680px) {
   .topbar {
     min-height: 59px;
+    gap: 10px;
     padding: 8px 13px;
   }
   .topbar__actions .badge,

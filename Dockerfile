@@ -29,7 +29,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY server ./server
-COPY scripts/run-api.mjs scripts/attendance-collector.mjs scripts/rs9n-profile-sync.mjs ./scripts/
+COPY scripts/run-api.mjs scripts/hosted-collector.mjs scripts/attendance-collector.mjs scripts/rs9n-profile-sync.mjs scripts/rs9n-protocol.mjs ./scripts/
 COPY --from=build /app/dist ./dist
 
 USER node

@@ -21,3 +21,15 @@ services:
         sync: false
       - key: SUPABASE_SECRET_KEY
         sync: false
+      - key: HOSTED_COLLECTOR_ENABLED
+        value: "true"
+      - key: RS9N_DEVICE_ID
+        sync: false
+      - key: RS9N_PUSH_SECRET
+        sync: false
+      - key: ATTENDANCE_IMPORT_TOKEN
+        sync: false
+      - key: ATTENDANCE_IMPORT_ENABLED
+        value: "true"
+      - key: FINGERPRINT_PROFILE_SYNC_ENABLED
+        value: "false"
