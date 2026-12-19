@@ -202,10 +202,10 @@ The Docker web service can receive RS9n pushes on the same HTTPS origin as the E
 - `HOSTED_COLLECTOR_ENABLED=true`
 - `RS9N_DEVICE_ID` — the registered terminal identifier.
 - `ATTENDANCE_IMPORT_TOKEN` — the existing registered device token for this Supabase project.
-- `RS9N_PUSH_SECRET` — a separate random 64-character lowercase hex string (`openssl rand -hex 32`). Keep the resulting device URL private.
+- `RS9N_PUSH_SECRET` — a separate random 12-digit secret (`node -e "console.log(require('node:crypto').randomInt(100000000000, 1000000000000))"`). Existing 22-character URL-safe and 64-character lowercase hex secrets also work. Keep the resulting device URL private. After 30 invalid push requests in a minute, the collector temporarily rejects requests with HTTP 429.
 - `ATTENDANCE_IMPORT_ENABLED=true` enables forwarding from the queue to attendance records. Set it to `false` if testing receipt only.
 - `FINGERPRINT_PROFILE_SYNC_ENABLED=true` only after matching the enrolled roster to ERP employees.
 
-Set the machine's Web Server URL to `https://YOUR-RENDER-SERVICE.onrender.com/fingerprint/YOUR_PUSH_SECRET`. The terminal must support HTTPS and a URL path. Verify a poll and a test punch against the navbar connection indicator and attendance records. Stop the previous LAN collector after confirming its pending queue has been reconciled. Its SQLite file remains available for recovery.
+Set the machine's Web Server URL to `https://YOUR-RENDER-SERVICE.onrender.com/f/YOUR_PUSH_SECRET`. The terminal must support HTTPS and a URL path. Verify a poll and a test punch against the navbar connection indicator and attendance records. Stop the previous LAN collector after confirming its pending queue has been reconciled. Its SQLite file remains available for recovery.
 
 Render Free instances can sleep after 15 minutes without inbound traffic. A cold start can take about a minute. The PostgreSQL queue survives restarts, but delivery requires the device to retry requests that fail during cold starts. See [Render Free service limits](https://render.com/docs/free).

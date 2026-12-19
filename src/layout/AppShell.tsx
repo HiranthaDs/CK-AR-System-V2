@@ -85,6 +85,7 @@ export function AppShell() {
   const online = useOnline()
   const fetching = useIsFetching()
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [year, setYear] = useState(currentFiscalYear)
   const basePath = portal ? `/${portal.routeCode}` : ''
 
@@ -144,8 +145,8 @@ export function AppShell() {
   const pendingOrders = pendingOrderPage?.items ?? []
 
   return (
-    <div className="app-shell">
-      <aside className={`sidebar ${drawerOpen ? 'sidebar--open' : ''}`} aria-label="Primary navigation">
+    <div className={`app-shell${sidebarCollapsed ? ' app-shell--sidebar-collapsed' : ''}`}>
+      <aside id="primary-navigation" className={`sidebar ${drawerOpen ? 'sidebar--open' : ''}`} aria-label="Primary navigation">
         <div className="sidebar__brand">
           <BrandLogo className="sidebar__logo" />
           <div><strong>{me.active_company_name}</strong><span>{me.active_company_code} / CK SYS V3</span></div>
@@ -185,7 +186,19 @@ export function AppShell() {
       <div className="app-main">
         <div className="print-brand" aria-hidden="true"><BrandLogo /></div>
         <header className="topbar">
-          <button className="icon-button menu-button" onClick={() => setDrawerOpen(true)} aria-label="Open navigation"><Menu /></button>
+          <button
+            className="icon-button menu-button"
+            onClick={() => {
+              if (window.matchMedia('(max-width: 900px)').matches) {
+                setDrawerOpen(true)
+              } else {
+                setSidebarCollapsed((collapsed) => !collapsed)
+              }
+            }}
+            aria-label={window.matchMedia('(max-width: 900px)').matches ? 'Open navigation' : sidebarCollapsed ? 'Show navigation' : 'Hide navigation'}
+            aria-controls="primary-navigation"
+            aria-expanded={window.matchMedia('(max-width: 900px)').matches ? drawerOpen : !sidebarCollapsed}
+          ><Menu /></button>
           <div className="topbar__identity">
             <div>
               <strong>{visibleNavItems.find((item) => location.pathname.startsWith(`${basePath}${item.to}`))?.label ?? 'CK SYS'}</strong>

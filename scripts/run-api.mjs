@@ -23,7 +23,7 @@ const collector = process.env.HOSTED_COLLECTOR_ENABLED === 'true'
 
 const server = createServer((request, response) => {
   const pathname = new URL(request.url || '/', 'http://localhost').pathname
-  const requestHandler = pathname.startsWith('/fingerprint/') && collector
+  const requestHandler = (pathname.startsWith('/fingerprint/') || pathname.startsWith('/f/')) && collector
     ? (req, res) => collector.handle(req, res, pathname)
     : pathname.startsWith('/api/') ? handler : staticHandler
   const result = requestHandler

@@ -388,15 +388,28 @@ code,
 }
 
 .sidebar__close,
-.menu-button,
 .mobile-scrim,
 .bottom-nav {
   display: none;
 }
 
+.menu-button {
+  display: inline-grid;
+}
+
 .app-main {
   min-height: 100vh;
   margin-left: 258px;
+}
+
+@media (min-width: 901px) {
+  .app-shell--sidebar-collapsed .sidebar {
+    display: none;
+  }
+
+  .app-shell--sidebar-collapsed .app-main {
+    margin-left: 0;
+  }
 }
 
 .topbar {
@@ -1844,6 +1857,18 @@ code,
   overflow: clip;
   border: 1px solid var(--line);
   border-radius: 10px;
+}
+
+@media (min-width: 681px) {
+  .staff-workspace .table-wrap {
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .staff-workspace .table-wrap table {
+    min-width: 1160px;
+    table-layout: auto;
+  }
 }
 
 table {

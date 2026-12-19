@@ -10,12 +10,14 @@ export function createHostedCollector({ env = process.env, port, gateway = new S
   const token = env.ATTENDANCE_IMPORT_TOKEN
   const pushSecret = env.RS9N_PUSH_SECRET
   if (!/^[A-Za-z0-9._-]{1,80}$/.test(deviceId ?? '') || !/^[a-f0-9]{64}$/.test(token ?? '') ||
-      !/^[a-f0-9]{64}$/.test(pushSecret ?? '') || pushSecret === token) {
+      !/^(?:[0-9]{12}|[A-Za-z0-9_-]{22}|[a-f0-9]{64})$/.test(pushSecret ?? '') || pushSecret === token) {
     throw new Error('Configure RS9N_DEVICE_ID, ATTENDANCE_IMPORT_TOKEN and a separate RS9N_PUSH_SECRET')
   }
   const enabled = env.ATTENDANCE_IMPORT_ENABLED === 'true'
   const hash = createHash('sha256').update(token).digest('hex')
-  const expectedPath = Buffer.from('/fingerprint/' + pushSecret)
+  const expectedPaths = ['/f/', '/fingerprint/'].map((prefix) => Buffer.from(prefix + pushSecret))
+  let failedAttempts = 0
+  let attemptWindowEnds = 0
   const rpc = (name, args) => gateway.serviceRpc(name, args, { requestId: randomUUID(), retrySafe: true })
   const queue = (action, event = null) => rpc('erp_hosted_collector_queue', {
     p_device: deviceId, p_hash: hash, p_action: action, p_event: event,
@@ -59,8 +61,18 @@ export function createHostedCollector({ env = process.env, port, gateway = new S
   timer.unref()
   return {
     async handle(request, response, pathname) {
+      const now = Date.now()
+      if (now >= attemptWindowEnds) {
+        failedAttempts = 0
+        attemptWindowEnds = now + 60000
+      }
+      if (failedAttempts >= 30) {
+        response.writeHead(429, { 'Retry-After': String(Math.ceil((attemptWindowEnds - now) / 1000)) }).end()
+        return
+      }
       const path = Buffer.from(pathname)
-      if (path.length !== expectedPath.length || !timingSafeEqual(path, expectedPath)) {
+      if (!expectedPaths.some((expected) => path.length === expected.length && timingSafeEqual(path, expected))) {
+        failedAttempts++
         response.writeHead(403).end()
         return
       }

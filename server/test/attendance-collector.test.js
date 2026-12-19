@@ -52,10 +52,9 @@ describe('RS9n attendance collector', () => {
 })
 
 describe('Hosted PostgreSQL collector', () => {
-  it('requires the private push URL and acknowledges only a durable queue write', async () => {
+  it.each(['b'.repeat(64), 'AbCdEf0123456789_Z-xYQ', '123456789012'])('requires the private push URL (%s) and acknowledges only a durable queue write', async (secret) => {
     const { createServer } = await import('node:http')
     const { createHostedCollector } = await import('../../scripts/hosted-collector.mjs')
-    const secret = 'b'.repeat(64)
     const serviceRpc = vi.fn(async (name, args) => {
       if (args.p_action === 'status') return { paused: false, received: 1, pending: 1 }
       return {}
@@ -71,7 +70,7 @@ describe('Hosted PostgreSQL collector', () => {
     try {
       expect((await send('/fingerprint/wrong')).status).toBe(403)
       expect(serviceRpc).not.toHaveBeenCalled()
-      const accepted = await send('/fingerprint/' + secret)
+      const accepted = await send('/f/' + secret)
       expect(accepted.headers.get('response_code')).toBe('OK')
       expect(serviceRpc).toHaveBeenCalledWith('erp_hosted_collector_queue', expect.objectContaining({
         p_device: terminal, p_action: 'enqueue', p_event: parsePunch(punch, terminal),
@@ -83,6 +82,10 @@ describe('Hosted PostgreSQL collector', () => {
       const failed = await send('/fingerprint/' + secret)
       expect(failed.status).toBe(503)
       expect(failed.headers.get('response_code')).toBe('ERROR')
+      for (let attempt = 0; attempt < 29; attempt++) {
+        expect((await send('/f/wrong')).status).toBe(403)
+      }
+      expect((await send('/f/' + secret)).status).toBe(429)
     } finally {
       collector.close()
       server.close()

@@ -846,7 +846,7 @@ export function EmployeesPage() {
   ]
 
   return (
-    <div className="page-stack">
+    <div className="page-stack staff-workspace">
       <PageHeader
         eyebrow="People operations"
         title="Staff & payroll"
