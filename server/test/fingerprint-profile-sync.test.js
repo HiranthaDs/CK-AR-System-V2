@@ -62,6 +62,50 @@ describe('RS9n profile sync', () => {
     expect(() => readDeviceUsers(roster([501, 501]))).toThrow('repeated user IDs')
   })
 
+  it('renames a linked profile without replacing its enrollment blocks', async () => {
+    const calls = []
+    const sync = createRs9nProfileSync({ deviceId, apiUrl: 'http://localhost', token: 'test',
+      fetcher: async (_url, { body }) => {
+        const request = JSON.parse(body)
+        calls.push(request.action)
+        if (request.action === 'claim') return replyJson({ id: 'job', lease_id: 'lease', name: 'New name' })
+        if (request.action === 'prepare') return replyJson({ device_user_id: 502, create: false, already_linked: true })
+        return replyJson({ ok: true })
+      },
+    })
+    const tail = Buffer.from([3, 0, 0, 0, 10, 20, 30])
+    const profile = name => Buffer.concat([encodeDeviceJson({ user_id: '00000502', user_name: name,
+      user_privilege: 'User', enroll_data_array: [{ backup_number: 0, enroll_data: 'BIN_1' }] }), tail])
+    async function poll(code) {
+      for (let attempt = 0; attempt < 30; attempt++) {
+        const cmd = sync.take(deviceId)
+        if (cmd) { expect(cmd.code).toBe(code); return cmd }
+        await setTimeout(5)
+      }
+      throw new Error('Expected terminal command ' + code)
+    }
+    function reply(cmd, bytes) {
+      sync.receive({ dev_id: deviceId, trans_id: cmd.transaction, cmd_return_code: 'ok' }, bytes)
+    }
+    try {
+      sync.take(deviceId)
+      const job = sync.drain()
+      reply(await poll('GET_USER_ID_LIST'), roster([502]))
+      reply(await poll('GET_USER_INFO'), profile('Old name'))
+      const read = await poll('GET_USER_INFO')
+      const old = profile('Old name')
+      reply(read, old.subarray(0, old.length - 2))
+      expect(sync.take(deviceId)).toBeNull()
+      reply(read, old.subarray(old.length - 2))
+      const write = await poll('SET_USER_INFO')
+      expect(write.body).toEqual(profile('New name'))
+      reply(write, Buffer.alloc(0))
+      reply(await poll('GET_USER_INFO'), profile('New name'))
+      await job
+      expect(calls).toEqual(['claim', 'prepare', 'verify'])
+    } finally { sync.close() }
+  })
+
   it('creates a standard user and verifies readback before completing the lease', async () => {
     const calls = []
     const sync = createRs9nProfileSync({ deviceId, apiUrl: 'http://localhost', token: 'test',

@@ -50,14 +50,28 @@ export function readDeviceUsers(buffer) {
   return [...users]
 }
 
-function readDeviceProfile(buffer) {
+function readDeviceProfile(buffer, complete = false) {
   const decoded = buffer.length >= 2 && buffer[0] === 31 && buffer[1] === 139
     ? gunzipSync(buffer, { finishFlush: constants.Z_SYNC_FLUSH, maxOutputLength: maxResponse })
     : buffer
   const metadata = readMetadata(decoded)
   if (!metadata) return null
   const { user_id, user_name, user_privilege } = metadata.value
-  return { user_id, user_name, user_privilege }
+  if (!complete) return { user_id, user_name, user_privilege }
+  // SDK profiles contain BIN_N references to length-prefixed enrollment blocks.
+  // Preserve the entire original binary tail when changing a linked user's name.
+  const refs = JSON.stringify(metadata.value).match(/"BIN_\d+"/g) ?? []
+  const count = Math.max(0, ...refs.map(ref => Number(ref.slice(5, -1))))
+  let end = metadata.end
+  for (let n = 0; n < count; n++) {
+    if (decoded.length < end + 4) return null
+    const length = decoded.readUInt32LE(end)
+    end += 4 + length
+    if (end > maxResponse) throw new Error('Invalid enrollment block length')
+    if (decoded.length < end) return null
+  }
+  if (decoded.length !== end) throw new Error('Unexpected enrollment data; profile update requires review')
+  return { user_id, user_name, user_privilege, metadata: metadata.value, tail: decoded.subarray(metadata.end) }
 }
 
 export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch, commandTimeout = 20000 }) {
@@ -147,7 +161,21 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
       const occupied = await send('GET_USER_ID_LIST', Buffer.alloc(0), readDeviceUsers)
       const reservation = await call('prepare', { ...lease, occupied })
       const id = String(reservation.device_user_id).padStart(8, '0')
-      if (!reservation.already_linked) {
+      if (reservation.already_linked) {
+        const profile = await send('GET_USER_INFO', encodeDeviceJson({ user_id: id }), readDeviceProfile)
+        if (String(profile.user_id).padStart(8, '0') !== id)
+          throw new Error('Linked terminal user ID differs from assignment')
+        if (profile.user_name !== job.name) {
+          const full = await send('GET_USER_INFO', encodeDeviceJson({ user_id: id }), bytes => readDeviceProfile(bytes, true))
+          if (String(full.user_id).padStart(8, '0') !== id || full.user_name !== profile.user_name)
+            throw new Error('Terminal profile changed during readback')
+          await send('SET_USER_INFO', Buffer.concat([encodeDeviceJson({ ...full.metadata, user_name: job.name }), full.tail]), null).catch(() => {})
+          const verified = await send('GET_USER_INFO', encodeDeviceJson({ user_id: id }), bytes => readDeviceProfile(bytes, true))
+          if (String(verified.user_id).padStart(8, '0') !== id || verified.user_name !== job.name ||
+              verified.user_privilege !== full.user_privilege || !verified.tail.equals(full.tail))
+            throw new Error('Updated terminal profile could not be verified')
+        }
+      } else {
         if (reservation.create) {
           // A lost write response is resolved by readback before the ID can be retried.
           await send('SET_USER_INFO', encodeDeviceJson({
