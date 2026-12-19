@@ -892,6 +892,10 @@ export function EmployeesPage() {
           }}
           onDelete={setDeleteEmployee}
           fingerprintJobs={fingerprintJobs.data?.items ?? []}
+          fingerprintConfigured={!!fingerprintDevice}
+          fingerprintLoading={fingerprintJobs.isPending && !!fingerprintDevice}
+          fingerprintError={fingerprintJobs.isError}
+          fingerprintSubmitting={syncFingerprint.isPending ? syncFingerprint.variables?.id : undefined}
           fingerprintAssignments={fingerprintAssignments.data?.items}
           onFingerprintSync={canWriteWork && fingerprintSettings.data ? (employee) => syncFingerprint.mutate(employee) : undefined}
         />
@@ -1221,6 +1225,10 @@ function EmployeeList({
   onDelete,
   onFingerprintSync,
   fingerprintJobs,
+  fingerprintConfigured,
+  fingerprintLoading,
+  fingerprintError,
+  fingerprintSubmitting,
   fingerprintAssignments,
 }: {
   query: ReturnType<typeof useQuery<Page<Employee>>>
@@ -1236,6 +1244,10 @@ function EmployeeList({
   onEdit: (employee: Employee) => void
   onDelete: (employee: Employee) => void
   onFingerprintSync?: ((employee: Employee) => void) | undefined
+  fingerprintConfigured: boolean
+  fingerprintLoading: boolean
+  fingerprintError: boolean
+  fingerprintSubmitting?: string | undefined
   fingerprintJobs: FingerprintSyncJob[]
   fingerprintAssignments?: FingerprintAssignment[] | undefined
 }) {
@@ -1272,6 +1284,7 @@ function EmployeeList({
                   <th className="numeric">Monthly Incentive</th>
                   <th>Joined</th>
                   <th>Status</th>
+                  <th>Machine sync</th>
                   <th />
                 </tr>
               </thead>
@@ -1282,7 +1295,9 @@ function EmployeeList({
                   const uid = assignment?.device_user_id ?? (
                     fingerprintAssignments && sync?.status === 'verified' ? null : sync?.device_user_id
                   )
-                  const pending = sync && ['queued', 'checking', 'creating'].includes(sync.status)
+                  const inProgress = sync && ['checking', 'creating'].includes(sync.status)
+                  const synced = sync?.status === 'verified' && uid != null
+                  const syncLabel = !fingerprintConfigured ? 'Not configured' : fingerprintError ? 'Status unavailable' : fingerprintLoading ? 'Checking…' : synced ? 'Synced' : sync?.status === 'failed' ? 'Sync failed' : inProgress ? 'Syncing…' : sync?.status === 'queued' ? 'Queued' : assignment ? 'Linked · unverified' : 'Not synced'
                   return (
                   <tr key={row.id}>
                     <td data-label="Employee">
@@ -1302,19 +1317,19 @@ function EmployeeList({
                     <td data-label="Joined">{shortDate(row.joined_date)}</td>
                     <td data-label="Status">
                       <Badge tone={statusTone(row.status)}>{titleCase(row.status)}</Badge>
-                      {(sync || assignment) && <span className="table-subtext" title={sync?.detail ?? undefined}>
-                        {uid != null ? 'Machine UID ' + formatFingerprintUid(uid) + ' · ' : ''}
-                        {assignment && sync?.device_user_id !== uid ? 'Linked' :
-                          sync?.status === 'verified' ? (uid == null ? 'UID unlinked' : 'Profile on machine') :
-                          sync ? 'Sync ' + sync.status : 'Linked'}
-                      </span>}
+                    </td>
+                    <td data-label="Machine sync">
+                      <Badge tone={synced ? 'success' : sync?.status === 'failed' ? 'danger' : 'neutral'}>{syncLabel}</Badge>
+                      {uid != null && <span className="table-subtext">UID {formatFingerprintUid(uid)}</span>}
+                      {sync?.status === 'failed' && sync.detail && <span className="table-subtext" title={sync.detail}>{sync.detail}</span>}
+                      {onFingerprintSync && !synced && row.status === 'active' && !fingerprintLoading && !fingerprintError && (
+                        <Button size="small" variant="ghost" disabled={!!inProgress || fingerprintSubmitting === row.id} onClick={() => onFingerprintSync(row)}>
+                          {fingerprintSubmitting === row.id ? 'Requesting…' : inProgress ? 'Syncing…' : sync?.status === 'failed' ? 'Retry sync' : 'Sync now'}
+                        </Button>
+                      )}
                     </td>
                     <td data-label="Actions">
                       <ActionMenu>
-                        {onFingerprintSync && !pending && sync?.status !== 'verified' && row.status === 'active' &&
-                          <Button size="small" variant="ghost" onClick={() => onFingerprintSync(row)}>
-                            {sync?.status === 'failed' ? 'Retry machine sync' : 'Sync to machine'}
-                          </Button>}
                         <Button size="small" variant="ghost" icon={CalendarCheck} onClick={() => onLog(row)}>
                           Daily log
                         </Button>
