@@ -13,7 +13,7 @@ services:
         value: /api/v1
       - key: VITE_SUPABASE_URL
         sync: false
-      - key: VITE_SUPABASE_PUBLISHABLE_KEY
+      - key: SUPABASE_BROWSER_PUBLISHABLE
         sync: false
       - key: SUPABASE_URL
         sync: false

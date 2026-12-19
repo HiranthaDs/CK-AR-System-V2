@@ -2,19 +2,21 @@ FROM node:22-alpine AS build
 
 WORKDIR /app
 
-ARG VITE_SUPABASE_URL
-ARG VITE_SUPABASE_PUBLISHABLE_KEY
-ARG VITE_API_URL=/api/v1
-
-ENV VITE_SUPABASE_URL=$VITE_SUPABASE_URL \
-    VITE_SUPABASE_PUBLISHABLE_KEY=$VITE_SUPABASE_PUBLISHABLE_KEY \
-    VITE_API_URL=$VITE_API_URL
-
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY index.html Logo.png tsconfig*.json vite.config.ts eslint.config.js ./
 COPY src ./src
-RUN npm run build
+
+ARG VITE_SUPABASE_URL
+# This value is public and is bundled into browser assets by Vite.
+ARG SUPABASE_BROWSER_PUBLISHABLE
+ARG VITE_API_URL=/api/v1
+
+RUN case "$SUPABASE_BROWSER_PUBLISHABLE" in \
+      sb_publishable_?*) ;; \
+      *) echo "SUPABASE_BROWSER_PUBLISHABLE must contain a Supabase publishable value" >&2; exit 1 ;; \
+    esac && \
+    VITE_SUPABASE_PUBLISHABLE_KEY="$SUPABASE_BROWSER_PUBLISHABLE" npm run build
 
 FROM node:22-alpine AS runtime
 

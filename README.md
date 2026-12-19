@@ -159,10 +159,16 @@ See [Attendance production cutover](docs/ATTENDANCE_PLAN.md#11-production-cutove
 
 The checked-in `render.yaml` and `Dockerfile` deploy the same React frontend and
 Node API as one Render Docker web service. Create or sync the Blueprint, provide
-the same `VITE_*` and server-only Supabase environment values listed above, and
+`VITE_SUPABASE_URL`, `SUPABASE_BROWSER_PUBLISHABLE` (the same publishable key used
+by `VITE_SUPABASE_PUBLISHABLE_KEY` in local and Vercel builds), and the server-side
+Supabase environment values listed above, and
 keep `VITE_API_URL=/api/v1`. The container binds to Render's `PORT`, serves the
 SPA fallback for direct browser routes, and exposes `/api/v1/health/live` for
 deployment health checks.
+
+For a manual Docker build, pass the public values through the build arguments
+`VITE_SUPABASE_URL` and `SUPABASE_BROWSER_PUBLISHABLE`. Supply server credentials
+only when running the container.
 
 ## Post-deployment verification
 
