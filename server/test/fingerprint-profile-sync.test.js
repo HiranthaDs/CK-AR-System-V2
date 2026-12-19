@@ -13,6 +13,24 @@ function roster(ids) {
 }
 
 describe('RS9n profile sync', () => {
+  it('leaves a timed-out terminal command for lease recovery after reconnect', async () => {
+    const calls = []
+    const sync = createRs9nProfileSync({ deviceId, apiUrl: 'http://localhost', token: 'test', commandTimeout: 10,
+      fetcher: async (_url, { body }) => {
+        const request = JSON.parse(body)
+        calls.push(request.action)
+        return replyJson(request.action === 'claim' ? { id: 'job', lease_id: 'lease', name: 'Staff' } : {})
+      },
+    })
+    try {
+      sync.take(deviceId)
+      await sync.drain()
+      expect(calls).toEqual(['claim'])
+    } finally {
+      sync.close()
+    }
+  })
+
   it('requires the complete segmented inventory and rejects duplicate IDs', () => {
     const payload = roster([1, 42, 501])
     expect(readDeviceUsers(payload.subarray(0, payload.length - 1))).toBeNull()

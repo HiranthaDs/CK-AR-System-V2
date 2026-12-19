@@ -5,6 +5,8 @@ import { gunzipSync, constants } from 'node:zlib'
 const maxMetadata = 64 * 1024
 const maxResponse = 1024 * 1024
 
+class TerminalTimeoutError extends Error {}
+
 export function encodeDeviceJson(data) {
   const json = Buffer.from(JSON.stringify(data) + '\0', 'utf8')
   const size = Buffer.alloc(4)
@@ -84,7 +86,7 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
       }
       const timer = setTimeout(() => {
         command = null
-        reject(new Error('No terminal response for ' + code))
+        reject(new TerminalTimeoutError('No terminal response for ' + code))
       }, commandTimeout)
       command = { code, body, parse, timer, resolve, reject, chunks: [], size: 0, transaction: null }
     })
@@ -151,7 +153,9 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
       }
       await call('verify', { ...lease, device_user_id: reservation.device_user_id })
     } catch (error) {
-      if (lease && !closed) {
+      // Leave a timed-out lease to expire. The database will reclaim it after
+      // reconnect, preserving any reserved ID and the readback-before-retry rule.
+      if (lease && !closed && !(error instanceof TerminalTimeoutError)) {
         await call('fail', { ...lease, detail: error.message.slice(0, 300) }).catch(() => {})
       }
       if (!closed) console.error('Fingerprint employee sync:', error.message)
