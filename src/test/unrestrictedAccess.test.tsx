@@ -284,8 +284,9 @@ describe('permission-scoped workspace access', () => {
         in_time: '08:25:00', out_time: '17:30:00', is_absent: false, is_late: false, attendance: null,
       }, {
         id: 'punch-1', employee_name: 'Checked-in Employee', work_date: '2026-12-14',
-        in_time: null, out_time: null, is_absent: false, is_late: false, attendance: null,
-        fingerprint_status: 'incomplete', first_scan_at: '2026-12-14T08:25:00+05:30', last_scan_at: null,
+        in_time: '08:25:00', out_time: null, is_absent: false, is_late: false, attendance: null,
+        fingerprint_status: 'waiting_out', first_scan_at: '2026-12-14T08:25:00+05:30', last_scan_at: null,
+        scan_sequence: [{ id: 'scan-1', at: '2026-12-14T08:25:00+05:30', direction: 'in' }],
       }],
       page: 1, page_size: 25, total: 2, pages: 1,
     })
@@ -304,7 +305,8 @@ describe('permission-scoped workspace access', () => {
     expect(within(row).queryByRole('button', { name: 'Review' })).not.toBeInTheDocument()
     const checkedIn = screen.getByRole('row', { name: /Checked-in Employee/ })
     expect(within(checkedIn).getByText('Present · Pending review')).toBeInTheDocument()
-    expect(within(checkedIn).getByText('Scan: 08:25')).toBeInTheDocument()
+    expect(within(checkedIn).getByText('08:25 / —')).toBeInTheDocument()
+    expect(within(checkedIn).getByText('Waiting for OUT')).toBeInTheDocument()
     expect(list).toHaveBeenCalledWith('/attendance/history', expect.objectContaining({ kind: 'all' }), expect.any(AbortSignal))
 
     await user.selectOptions(screen.getByRole('combobox', { name: 'Show entries' }), 'present')
@@ -320,9 +322,18 @@ describe('permission-scoped workspace access', () => {
           scheduled_shift: 'night', status: 'ready', in_at: '2026-12-13T17:30:00+05:30',
           out_at: '2026-12-14T08:30:00+05:30', pair_ids: ['in', 'out'] },
         { id: 'missing', employee_id: 'emp-2', employee_name: 'Missing Checkout', work_date: '2026-12-13',
-          scheduled_shift: 'day', status: 'incomplete', in_at: null, out_at: null, pair_ids: null },
+          scheduled_shift: 'day', status: 'missing_out', in_at: '2026-12-13T08:30:00+05:30', out_at: null, pair_ids: null },
+        { id: 'break', employee_id: 'emp-3', employee_name: 'Break Worker', work_date: '2026-12-13',
+          scheduled_shift: 'day', status: 'break_review', in_at: '2026-12-13T08:30:00+05:30',
+          out_at: '2026-12-13T17:30:00+05:30', pair_ids: null, break_minutes: 30, worked_minutes: 510,
+          scan_sequence: [
+            { id: 'b1', at: '2026-12-13T08:30:00+05:30', direction: 'in' },
+            { id: 'b2', at: '2026-12-13T12:00:00+05:30', direction: 'break_out' },
+            { id: 'b3', at: '2026-12-13T12:30:00+05:30', direction: 'break_in' },
+            { id: 'b4', at: '2026-12-13T17:30:00+05:30', direction: 'out' },
+          ] },
       ] : [],
-      page: 1, page_size: 25, total: 2, pages: 1,
+      page: 1, page_size: 25, total: 3, pages: 1,
     }))
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
@@ -334,8 +345,16 @@ describe('permission-scoped workspace access', () => {
 
     await user.click(screen.getByRole('button', { name: 'Fingerprint punches' }))
     const missing = await screen.findByRole('row', { name: /Missing Checkout/ })
-    expect(within(missing).getByText('Missing IN or OUT')).toBeInTheDocument()
+    expect(within(missing).getByText('Missing OUT')).toBeInTheDocument()
+    expect(within(missing).getByText('08:30')).toBeInTheDocument()
     expect(within(missing).queryByRole('button', { name: 'Open Daily Work' })).not.toBeInTheDocument()
+    const breakWorker = screen.getByRole('row', { name: /Break Worker/ })
+    expect(within(breakWorker).getByText('Review breaks')).toBeInTheDocument()
+    expect(within(breakWorker).getByText('Break OUT 12:00')).toBeInTheDocument()
+    expect(within(breakWorker).getByText('Break IN 12:30')).toBeInTheDocument()
+    expect(within(breakWorker).getByText('Breaks: 30 min')).toBeInTheDocument()
+    expect(within(breakWorker).getByText('Paired work: 510 min')).toBeInTheDocument()
+    expect(within(breakWorker).queryByRole('button', { name: 'Open Daily Work' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Open Daily Work' }))
     expect(onCreate).toHaveBeenCalledWith({
       employeeId: 'emp-1', date: '2026-12-13', inTime: '17:30', outDate: '2026-12-14', outTime: '08:30',

@@ -517,6 +517,9 @@ export interface AttendanceHistoryEntry {
   fingerprint_status?: AttendancePunchPair['status'] | null
   first_scan_at?: string | null
   last_scan_at?: string | null
+  scan_sequence?: AttendanceFingerprintScan[] | null
+  break_minutes?: number | null
+  worked_minutes?: number | null
 }
 
 export interface AttendancePunch extends JsonRecord {
@@ -604,18 +607,27 @@ export interface AttendanceReconciliationPreview {
   finalizedPayrollWarnings: number
 }
 
+export interface AttendanceFingerprintScan {
+  id: Id
+  at: string
+  direction: 'in' | 'out' | 'break_out' | 'break_in' | 'unclassified'
+}
+
 export interface AttendancePunchPair {
   id: Id
   employee_id: Id
   employee_name: string
   work_date: string
   scheduled_shift: 'day' | 'night' | null
-  status: 'ready' | 'incomplete' | 'review' | 'shift_required' | 'recorded'
+  status: 'ready' | 'incomplete' | 'waiting_out' | 'missing_out' | 'missing_in' | 'break_review' | 'review' | 'shift_required' | 'recorded'
   in_at: string | null
   out_at: string | null
   pair_ids: [Id, Id] | null
   first_scan_at?: string | null
   last_scan_at?: string | null
+  scan_sequence?: AttendanceFingerprintScan[] | null
+  break_minutes?: number | null
+  worked_minutes?: number | null
 }
 
 export interface DailyWork extends JsonRecord {
