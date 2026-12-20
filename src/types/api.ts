@@ -514,6 +514,9 @@ export interface AttendanceHistoryEntry {
   is_absent: boolean
   is_late: boolean
   attendance: AttendanceDay | null
+  fingerprint_status?: AttendancePunchPair['status'] | null
+  first_scan_at?: string | null
+  last_scan_at?: string | null
 }
 
 export interface AttendancePunch extends JsonRecord {
@@ -611,6 +614,8 @@ export interface AttendancePunchPair {
   in_at: string | null
   out_at: string | null
   pair_ids: [Id, Id] | null
+  first_scan_at?: string | null
+  last_scan_at?: string | null
 }
 
 export interface DailyWork extends JsonRecord {

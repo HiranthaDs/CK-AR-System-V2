@@ -282,8 +282,12 @@ describe('permission-scoped workspace access', () => {
       items: [{
         id: 'daily-work-1', employee_name: 'On-time Employee', work_date: '2026-12-14',
         in_time: '08:25:00', out_time: '17:30:00', is_absent: false, is_late: false, attendance: null,
+      }, {
+        id: 'punch-1', employee_name: 'Checked-in Employee', work_date: '2026-12-14',
+        in_time: null, out_time: null, is_absent: false, is_late: false, attendance: null,
+        fingerprint_status: 'incomplete', first_scan_at: '2026-12-14T08:25:00+05:30', last_scan_at: null,
       }],
-      page: 1, page_size: 25, total: 1, pages: 1,
+      page: 1, page_size: 25, total: 2, pages: 1,
     })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
@@ -298,6 +302,9 @@ describe('permission-scoped workspace access', () => {
     expect(within(row).getByText('Present')).toBeInTheDocument()
     expect(within(row).getByText('08:25 / 17:30')).toBeInTheDocument()
     expect(within(row).queryByRole('button', { name: 'Review' })).not.toBeInTheDocument()
+    const checkedIn = screen.getByRole('row', { name: /Checked-in Employee/ })
+    expect(within(checkedIn).getByText('Present · Pending review')).toBeInTheDocument()
+    expect(within(checkedIn).getByText('Scan: 08:25')).toBeInTheDocument()
     expect(list).toHaveBeenCalledWith('/attendance/history', expect.objectContaining({ kind: 'all' }), expect.any(AbortSignal))
 
     await user.selectOptions(screen.getByRole('combobox', { name: 'Show entries' }), 'present')

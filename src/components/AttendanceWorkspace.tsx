@@ -52,6 +52,7 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
       from_date: year + '-01-01', to_date: year + '-12-31', page, page_size: 25, kind: filter,
     }, signal),
     enabled: section === 'days',
+    refetchInterval: 15_000,
   })
   const punches = useQuery({
     queryKey: ['attendance-punches', company, page],
@@ -101,13 +102,18 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
             <thead><tr><th>Date</th><th>Employee</th><th>In / Out</th><th>Outcome</th><th>Late</th><th>OT</th><th>Deduction</th><th>Actions</th></tr></thead>
             <tbody>{days.data.items.map((row) => {
               const entry = row.attendance
-              const outcome = entry ? attendanceLabel(entry) : row.is_absent ? 'Absent' : row.is_late ? 'Late' : 'Present'
+              const fingerprintPending = !!row.fingerprint_status
+              const outcome = entry ? attendanceLabel(entry) : fingerprintPending ? 'Present · Pending review' : row.is_absent ? 'Absent' : row.is_late ? 'Late' : 'Present'
               return (
                 <tr key={row.id}>
                   <td>{shortDate(row.work_date)}</td><td>{row.employee_name}</td>
                   <td>{row.in_time?.slice(0, 5) ?? '—'} / {row.out_time?.slice(0, 5) ?? '—'}</td>
-                  <td><Badge tone={entry?.outcome === 'pending' ? 'warning' : entry?.outcome === 'no_pay' ? 'danger' : 'neutral'}>
+                  <td><Badge tone={fingerprintPending || entry?.outcome === 'pending' ? 'warning' : entry?.outcome === 'no_pay' ? 'danger' : 'neutral'}>
                     {outcome}</Badge>
+                    {row.fingerprint_status && <small className="table-subtext">{punchPairLabels[row.fingerprint_status]}</small>}
+                    {fingerprintPending && !row.in_time && row.first_scan_at && <small className="table-subtext">
+                      Scan: {localPunchTime(row.first_scan_at).time}{row.last_scan_at ? ` / ${localPunchTime(row.last_scan_at).time}` : ''}
+                    </small>}
                     {entry?.leave_remaining != null && entry.choice === 'absent' && <small className="table-subtext">{entry.leave_remaining} leave days left</small>}
                     {entry?.reason && <small className="table-subtext">{entry.reason}</small>}
                   </td>
@@ -431,7 +437,11 @@ function FingerprintPunchSuggestions({ company, year, canWrite, onOpen }: {
             <td>{row.employee_name}</td>
             <td>{arrival?.time ?? '—'}</td>
             <td>{departure ? `${departure.time}${departure.date !== row.work_date ? ` · ${shortDate(departure.date)}` : ''}` : '—'}</td>
-            <td><Badge tone={row.status === 'ready' ? 'success' : row.status === 'recorded' ? 'neutral' : 'warning'}>{punchPairLabels[row.status]}</Badge></td>
+            <td><Badge tone={row.status === 'ready' ? 'success' : row.status === 'recorded' ? 'neutral' : 'warning'}>{punchPairLabels[row.status]}</Badge>
+              {!arrival && row.first_scan_at && <small className="table-subtext">
+                Scan: {localPunchTime(row.first_scan_at).time}{row.last_scan_at ? ` / ${localPunchTime(row.last_scan_at).time}` : ''}
+              </small>}
+            </td>
             <td>{canWrite && row.status === 'ready' && arrival && departure && punchIds &&
               <Button size="small" variant="secondary" onClick={() => onOpen({
                 employeeId: row.employee_id, date: row.work_date, inTime: arrival.time, outDate: departure.date,
