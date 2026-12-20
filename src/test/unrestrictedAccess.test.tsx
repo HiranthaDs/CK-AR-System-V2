@@ -154,8 +154,9 @@ describe('permission-scoped workspace access', () => {
       </QueryClientProvider>,
     )
 
-    expect(await screen.findByText('Employee master')).toBeInTheDocument()
-    await user.click(screen.getByRole('tab', { name: 'Daily Work' }))
+    expect(await screen.findByRole('heading', { name: /^Employees/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Work & OT' }))
+    expect(screen.getByRole('tab', { name: 'Daily Work' })).toHaveAttribute('aria-selected', 'true')
     await waitFor(() => expect(list.mock.calls.some(([path]) => path === '/daily-work')).toBe(true))
     await user.click(screen.getByRole('tab', { name: 'Attendance' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('The Supabase ERP schema update is not deployed.')

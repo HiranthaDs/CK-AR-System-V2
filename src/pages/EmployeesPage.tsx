@@ -94,6 +94,7 @@ import {
   Pagination,
   SearchBox,
   SectionTitle,
+  StatCard,
   TableWrap,
   Tabs,
   Textarea,
@@ -109,6 +110,40 @@ type StaffTab =
   | 'payroll'
   | 'report'
   | 'shift-settings'
+interface StaffPage<T> extends Page<T> {
+  allRows: T[]
+}
+
+async function fetchStaffRows<T>(
+  path: string,
+  filters: Parameters<typeof api.list<T>>[1],
+  signal: AbortSignal,
+) {
+  const rows: T[] = []
+  for (let page = 1; ; page += 1) {
+    const result = await api.list<T>(path, { ...filters, page, page_size: 100 }, signal)
+    rows.push(...result.items)
+    if (page >= Math.max(1, result.pages || 1)) return rows
+  }
+}
+
+function staffPage<T>(rows: T[], allRows: T[], page: number): StaffPage<T> {
+  const pages = Math.ceil(rows.length / pageSize)
+  const safePage = Math.min(page, Math.max(1, pages))
+  return {
+    items: rows.slice((safePage - 1) * pageSize, safePage * pageSize),
+    allRows,
+    page: safePage,
+    page_size: pageSize,
+    total: rows.length,
+    pages,
+  }
+}
+
+function payrollStatus(row: Payroll) {
+  return row.status === 'reversed' ? 'reversed' : row.payment_status ?? 'payable'
+}
+
 const pageSize = 30
 const paymentMethods = ['cash', 'bank_transfer', 'cheque', 'salary_payable', 'other'] as const
 const payrollSettlementMethods = ['cash', 'bank_transfer', 'cheque', 'other'] as const
@@ -396,6 +431,12 @@ export function EmployeesPage() {
   const [tab, setTab] = useState<StaffTab>('employees')
   const [page, setPage] = useState(1)
   const [search, setSearch] = useState('')
+  const [employeeStatus, setEmployeeStatus] = useState('')
+  const [employeeShift, setEmployeeShift] = useState('')
+  const [employeePayModel, setEmployeePayModel] = useState('')
+  const [payrollMonthSelection, setPayrollMonthSelection] = useState(() => localIsoMonth())
+  const [paymentStatus, setPaymentStatus] = useState('')
+  const [payrollPayModel, setPayrollPayModel] = useState('')
   const [employeeOpen, setEmployeeOpen] = useState(false)
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null)
   const [deleteEmployee, setDeleteEmployee] = useState<Employee | null>(null)
@@ -431,10 +472,28 @@ export function EmployeesPage() {
 
   const period = { from_date: `${year}-01-01`, to_date: `${year}-12-31` }
   const employeesQuery = useQuery({
-    queryKey: ['employees', page, search],
-    queryFn: ({ signal }) =>
-      api.list<Employee>('/employees', { page, page_size: pageSize, q: search, descending: false }, signal),
+    queryKey: ['employees', me.active_company_id, 'directory'],
+    queryFn: ({ signal }) => fetchStaffRows<Employee>('/employees', { descending: false }, signal),
+    select: (allRows) => {
+      const term = search.trim().toLowerCase()
+      const rows = allRows.filter((row) =>
+        (!employeeStatus || row.status === employeeStatus) &&
+        (!employeeShift || row.shift === employeeShift) &&
+        (!employeePayModel || row.pay_model === employeePayModel) &&
+        [row.name, row.employee_no, row.nic].some((value) => value?.toLowerCase().includes(term)),
+      )
+      return staffPage(rows, allRows, page)
+    },
     enabled: tab === 'employees',
+  })
+  const today = localIsoDate()
+  const presentToday = useQuery({
+    queryKey: ['attendance-days', me.active_company_id, today, 'staff-summary'],
+    queryFn: ({ signal }) => fetchStaffRows<AttendanceDay>('/attendance/days', {
+      from_date: today, to_date: today,
+    }, signal),
+    enabled: tab === 'employees' && attendanceAccess && attendanceSettings.isSuccess,
+    select: (rows) => new Set(rows.filter((row) => row.outcome === 'present').map((row) => row.employee_id)).size,
   })
   const fingerprintSettings = useQuery({
     queryKey: ['fingerprint-settings', me.active_company_id],
@@ -500,13 +559,26 @@ export function EmployeesPage() {
       api.list<OpenEarning>('/open-earnings', { ...period, page, page_size: pageSize, q: search }, signal),
     enabled: tab === 'earnings',
   })
+  const payrollMonth = payrollMonthSelection ? monthForFiscalYear(year, payrollMonthSelection) : ''
   const payrollQuery = useQuery({
-    queryKey: ['payroll', year, page, search],
-    queryFn: ({ signal }) => api.list<Payroll>('/payroll', { ...period, page, page_size: pageSize, q: search }, signal),
-    enabled: tab === 'payroll',
+    queryKey: ['payroll', me.active_company_id, year, 'workspace'],
+    queryFn: ({ signal }) => fetchStaffRows<Payroll>('/payroll', period, signal),
+    select: (allRows) => {
+      const selectedMonth = tab === 'employees' ? monthForFiscalYear(year, localIsoMonth()) : payrollMonth
+      const monthRows = allRows.filter((row) => !selectedMonth || row.salary_month === selectedMonth)
+      const term = search.trim().toLowerCase()
+      const rows = monthRows.filter((row) =>
+        (!paymentStatus || payrollStatus(row) === paymentStatus) &&
+        (!payrollPayModel || row.employee?.pay_model === payrollPayModel) &&
+        [row.reference_no, payrollEmployeeDisplay(row), row.employee?.employee_no, row.employee_no]
+          .some((value) => value?.toLowerCase().includes(term)),
+      )
+      return staffPage(rows, monthRows, page)
+    },
+    enabled: tab === 'payroll' || (tab === 'employees' && (admin || me.permission_codes.includes('payroll.read'))),
   })
   const reportQuery = useQuery({
-    queryKey: ['report', 'payroll', reportMonth, page, search],
+    queryKey: ['report', 'payroll', me.active_company_id, reportMonth, 'workspace'],
     queryFn: async ({ signal }) => {
       // Keep the on-screen report aligned with the exported report: only current, posted
       // payroll for the exact selected salary month is allowed into this view.
@@ -517,7 +589,6 @@ export function EmployeesPage() {
           {
             salary_month: reportMonth,
             status: 'posted',
-            q: search,
             page: apiPage,
             page_size: 100,
             descending: false,
@@ -529,20 +600,12 @@ export function EmployeesPage() {
         if (apiPage >= Math.max(1, result.pages || 1)) break
       }
 
-      const exactRows = allRows.filter((row) => row.salary_month === reportMonth && row.status !== 'reversed')
-
-      const total = exactRows.length
-      const pages = total ? Math.ceil(total / pageSize) : 0
-      const safePage = pages ? Math.min(page, pages) : 1
-      const start = (safePage - 1) * pageSize
-
-      return {
-        items: exactRows.slice(start, start + pageSize),
-        page: safePage,
-        page_size: pageSize,
-        pages,
-        total,
-      } satisfies Page<Payroll>
+      return allRows.filter((row) => row.salary_month === reportMonth && row.status !== 'reversed')
+    },
+    select: (exactRows) => {
+      const term = search.trim().toLowerCase()
+      const filtered = exactRows.filter((row) => row.reference_no.toLowerCase().includes(term))
+      return staffPage(filtered, exactRows, page)
     },
     enabled: tab === 'report' && Boolean(reportMonth),
   })
@@ -825,45 +888,50 @@ export function EmployeesPage() {
     }
   }
 
+  const workTabs = [
+    { value: 'daily-work' as const, label: 'Daily Work', icon: CalendarCheck },
+    { value: 'overtime' as const, label: 'OT hours', icon: Clock3 },
+    { value: 'earnings' as const, label: 'Open earnings', icon: BriefcaseBusiness },
+  ]
+  const workActive = workTabs.some((item) => item.value === tab)
   const tabItems = [
     { value: 'employees' as const, label: 'Employees', icon: Users },
     ...(attendanceAccess ? [{ value: 'attendance' as const, label: 'Attendance', icon: CalendarCheck }] : []),
-    { value: 'daily-work' as const, label: 'Daily Work', icon: CalendarCheck },
-    { value: 'overtime' as const, label: 'OT hours', icon: Clock3 },
-    { value: 'advances' as const, label: 'Salary advances', icon: WalletCards },
-    {
-      value: 'earnings' as const,
-      label: 'Open earnings',
-      icon: BriefcaseBusiness,
-    },
+    { value: 'daily-work' as const, label: 'Work & OT', icon: Clock3 },
+    { value: 'advances' as const, label: 'Advances', icon: WalletCards },
     { value: 'payroll' as const, label: 'Payroll', icon: ReceiptText },
-    { value: 'report' as const, label: 'Payroll report', icon: FileBarChart },
-    {
-      value: 'shift-settings' as const,
-      label: 'Shift & OT Settings',
-      icon: Settings2,
-    },
+    { value: 'report' as const, label: 'Reports', icon: FileBarChart },
+    { value: 'shift-settings' as const, label: 'Settings', icon: Settings2 },
   ]
+
+  const directory = employeesQuery.data?.allRows
+  const monthlyPayroll = payrollQuery.data?.allRows.filter((row) => row.status !== 'reversed')
+  const canReadPayroll = admin || me.permission_codes.includes('payroll.read')
+  const summaryMonth = monthLabel(monthForFiscalYear(year, localIsoMonth()))
 
   return (
     <div className="page-stack staff-workspace">
       <PageHeader
-        eyebrow="People operations"
         title="Staff & payroll"
-        description="Maintain employee terms, record daily work and OT hours, claim earnings once, and settle payroll."
-        actions={
-          <Button
-            icon={Plus}
-            onClick={() => {
-              setEditingEmployee(null)
-              setEmployeeOpen(true)
-            }}
-          >
-            New employee
-          </Button>
-        }
+        description="Manage employees, attendance, earnings and salary payments."
       />
-      <Tabs value={tab} onChange={changeTab} ariaLabel="Staff and payroll sections" items={tabItems} />
+      <Tabs<StaffTab> value={workActive ? 'daily-work' : tab} onChange={changeTab} ariaLabel="Staff and payroll sections" items={tabItems} />
+      {workActive && (
+        <div className="staff-subtabs">
+          <Tabs<StaffTab> value={tab} onChange={changeTab} ariaLabel="Work and overtime sections" items={workTabs} />
+        </div>
+      )}
+      {tab === 'employees' && (
+        <div className="staff-summary">
+          <StatCard label="Total staff" value={directory?.length ?? '—'} icon={Users}
+            hint={directory ? `${directory.filter((row) => row.status === 'active').length} active · ${directory.filter((row) => row.status === 'inactive').length} inactive` : undefined} />
+          {attendanceAccess && <StatCard label="Present today" value={presentToday.data ?? '—'} icon={CalendarCheck} tone="green" />}
+          {canReadPayroll && <>
+            <StatCard label="Net payroll" value={monthlyPayroll ? money(monthlyPayroll.reduce((sum, row) => sum + numberValue(row.net_pay), 0)) : '—'} hint={summaryMonth} icon={WalletCards} tone="purple" />
+            <StatCard label="Outstanding payroll" value={monthlyPayroll ? money(monthlyPayroll.reduce((sum, row) => sum + numberValue(row.balance_due), 0)) : '—'} hint={summaryMonth} icon={Clock3} tone="amber" />
+          </>}
+        </div>
+      )}
 
       {tab === 'employees' ? (
         <EmployeeList
@@ -875,6 +943,12 @@ export function EmployeesPage() {
             setSearch(value)
             setPage(1)
           }}
+          status={employeeStatus}
+          shift={employeeShift}
+          payModel={employeePayModel}
+          onStatusChange={(value) => { setEmployeeStatus(value); setPage(1) }}
+          onShiftChange={(value) => { setEmployeeShift(value); setPage(1) }}
+          onPayModelChange={(value) => { setEmployeePayModel(value); setPage(1) }}
           onAdd={() => {
             setEditingEmployee(null)
             setEmployeeOpen(true)
@@ -985,9 +1059,14 @@ export function EmployeesPage() {
             setPage(1)
           }}
           report={tab === 'report'}
-          reportMonth={reportMonth}
+          reportMonth={tab === 'report' ? reportMonth : payrollMonth}
+          paymentStatus={paymentStatus}
+          payModel={payrollPayModel}
+          onPaymentStatusChange={(value) => { setPaymentStatus(value); setPage(1) }}
+          onPayModelChange={(value) => { setPayrollPayModel(value); setPage(1) }}
           onReportMonthChange={(value) => {
-            setReportMonthSelection(value)
+            if (tab === 'report') setReportMonthSelection(value)
+            else setPayrollMonthSelection(value)
             setPage(1)
           }}
           exporting={exportingPayroll}
@@ -1210,12 +1289,25 @@ export function EmployeesPage() {
   )
 }
 
+function StaffTableLoading() {
+  return (
+    <div className="staff-table-loading" role="status" aria-label="Loading records">
+      {Array.from({ length: 5 }, (_, index) => (
+        <div key={index} className="staff-table-loading__row" aria-hidden="true">
+          <span /><span /><span /><span />
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function EmployeeList({
   query,
   page,
   setPage,
   search,
   setSearch,
+  status, shift, payModel, onStatusChange, onShiftChange, onPayModelChange,
   onAdd,
   onLog,
   onProfile,
@@ -1231,11 +1323,17 @@ function EmployeeList({
   fingerprintSubmitting,
   fingerprintAssignments,
 }: {
-  query: ReturnType<typeof useQuery<Page<Employee>>>
+  query: ReturnType<typeof useQuery<StaffPage<Employee>>>
   page: number
   setPage: (page: number) => void
   search: string
   setSearch: (value: string) => void
+  status: string
+  shift: string
+  payModel: string
+  onStatusChange: (value: string) => void
+  onShiftChange: (value: string) => void
+  onPayModelChange: (value: string) => void
   onAdd: () => void
   onLog: (employee: Employee) => void
   onProfile: (employee: Employee) => void
@@ -1253,10 +1351,10 @@ function EmployeeList({
 }) {
   const rows = query.data?.items ?? []
   return (
-    <Card>
+    <Card className="staff-employee-list">
       <SectionTitle
-        title="Employee master"
-        description="Open a profile or monthly activity log, record an advance, and update terms from one employee record."
+        title={`Employees${query.data ? ` (${query.data.total})` : ''}`}
+        description="Employee profiles, compensation and fingerprint enrollment."
         actions={
           <Button icon={Plus} onClick={onAdd}>
             New employee
@@ -1264,10 +1362,23 @@ function EmployeeList({
         }
       />
       <div className="toolbar">
-        <SearchBox value={search} onChange={setSearch} placeholder="Search employee name" />
+        <SearchBox value={search} onChange={setSearch} placeholder="Name, employee no. or NIC" />
+        <select className="input select" aria-label="Employee status" value={status} onChange={(event) => onStatusChange(event.target.value)}>
+          <option value="">All statuses</option>
+          <option value="active">Active</option>
+          <option value="inactive">Inactive</option>
+        </select>
+        <select className="input select" aria-label="Shift" value={shift} onChange={(event) => onShiftChange(event.target.value)}>
+          <option value="">All shifts</option>
+          {[...new Set((query.data?.allRows ?? []).map((row) => row.shift).filter(Boolean))].sort().map((value) => <option key={value} value={value!}>{value}</option>)}
+        </select>
+        <select className="input select" aria-label="Pay model" value={payModel} onChange={(event) => onPayModelChange(event.target.value)}>
+          <option value="">All pay models</option>
+          {['monthly', 'daily', 'hybrid', 'piecework'].map((value) => <option key={value} value={value}>{titleCase(value)}</option>)}
+        </select>
       </div>
       {query.isLoading ? (
-        <LoadingState />
+        <StaffTableLoading />
       ) : query.isError ? (
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       ) : rows.length ? (
@@ -1278,14 +1389,10 @@ function EmployeeList({
                 <tr>
                   <th>Employee</th>
                   <th>Role / shift</th>
-                  <th>Pay model</th>
-                  <th className="numeric">Monthly</th>
-                  <th className="numeric">Daily</th>
-                  <th className="numeric">Monthly Incentive</th>
-                  <th>Joined</th>
+                  <th>Salary & pay model</th>
                   <th>Status</th>
                   <th>Machine sync</th>
-                  <th />
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -1301,32 +1408,39 @@ function EmployeeList({
                   return (
                   <tr key={row.id}>
                     <td data-label="Employee">
-                      <strong>{row.name}</strong>
-                      <span className="table-subtext mono">
-                        {row.employee_no || 'Not assigned'} · {row.nic || 'No NIC'}
-                      </span>
+                      <button type="button" className="staff-person" onClick={() => onProfile(row)}>
+                        <span className="staff-avatar" aria-hidden="true">{row.name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase()}</span>
+                        <span><strong>{row.name}</strong><small>{row.employee_no || 'Not assigned'}</small></span>
+                      </button>
                     </td>
                     <td data-label="Role / shift">
-                      {row.job_role || '—'}
-                      <span className="table-subtext">{row.shift || 'No shift'}</span>
+                      <div>
+                        {row.job_role || '—'}
+                        <span className="table-subtext">{row.shift || 'No shift'}</span>
+                      </div>
                     </td>
-                    <td data-label="Pay model">{titleCase(row.pay_model)}</td>
-                    <td className="numeric" data-label="Monthly rate">{money(row.monthly_rate)}</td>
-                    <td className="numeric" data-label="Daily rate">{money(row.daily_rate)}</td>
-                    <td className="numeric" data-label="Monthly incentive">{money(row.monthly_incentive)}</td>
-                    <td data-label="Joined">{shortDate(row.joined_date)}</td>
+                    <td data-label="Salary & pay model">
+                      <div>
+                        <strong>{titleCase(row.pay_model || 'Unspecified')}</strong>
+                        {numberValue(row.monthly_rate) > 0 && <span className="table-subtext">{money(row.monthly_rate)} / month</span>}
+                        {numberValue(row.daily_rate) > 0 && <span className="table-subtext">{money(row.daily_rate)} / day</span>}
+                        {numberValue(row.monthly_incentive) > 0 && <span className="table-subtext">Incentive {money(row.monthly_incentive)}</span>}
+                      </div>
+                    </td>
                     <td data-label="Status">
                       <Badge tone={statusTone(row.status)}>{titleCase(row.status)}</Badge>
                     </td>
                     <td data-label="Machine sync">
-                      <Badge tone={synced ? 'success' : sync?.status === 'failed' ? 'danger' : 'neutral'}>{syncLabel}</Badge>
-                      {uid != null && <span className="table-subtext">UID {formatFingerprintUid(uid)}</span>}
-                      {sync?.status === 'failed' && sync.detail && <span className="table-subtext" title={sync.detail}>{sync.detail}</span>}
-                      {onFingerprintSync && !synced && row.status === 'active' && !fingerprintLoading && !fingerprintError && (
-                        <Button size="small" variant="ghost" disabled={!!inProgress || fingerprintSubmitting === row.id} onClick={() => onFingerprintSync(row)}>
-                          {fingerprintSubmitting === row.id ? 'Requesting…' : inProgress ? 'Syncing…' : sync?.status === 'failed' ? 'Retry sync' : 'Sync now'}
-                        </Button>
-                      )}
+                      <div>
+                        <Badge tone={synced ? 'success' : sync?.status === 'failed' ? 'danger' : 'neutral'}>{syncLabel}</Badge>
+                        {uid != null && <span className="table-subtext">UID {formatFingerprintUid(uid)}</span>}
+                        {sync?.status === 'failed' && sync.detail && <span className="table-subtext" title={sync.detail}>{sync.detail}</span>}
+                        {onFingerprintSync && !synced && row.status === 'active' && !fingerprintLoading && !fingerprintError && (
+                          <Button size="small" variant="ghost" disabled={!!inProgress || fingerprintSubmitting === row.id} onClick={() => onFingerprintSync(row)}>
+                            {fingerprintSubmitting === row.id ? 'Requesting…' : inProgress ? 'Syncing…' : sync?.status === 'failed' ? 'Retry sync' : 'Sync now'}
+                          </Button>
+                        )}
+                      </div>
                     </td>
                     <td data-label="Actions">
                       <ActionMenu>
@@ -1377,12 +1491,11 @@ function EmployeeList({
         </>
       ) : (
         <EmptyState
-          message="No employees match the search."
-          action={
-            <Button icon={Plus} onClick={onAdd}>
-              Add first employee
-            </Button>
-          }
+          title={search || status || shift || payModel ? 'No matching employees' : 'No employees yet'}
+          message={search || status || shift || payModel ? 'Try a different search or clear the filters.' : 'Add an employee to start managing your workforce.'}
+          action={search || status || shift || payModel ? (
+            <Button variant="secondary" onClick={() => { setSearch(''); onStatusChange(''); onShiftChange(''); onPayModelChange('') }}>Clear filters</Button>
+          ) : undefined}
         />
       )}
     </Card>
@@ -1692,7 +1805,7 @@ function DailyWorkList({
             </table>
           </TableWrap>
           <Pagination
-            page={query.data?.page ?? page}
+            page={page}
             pages={query.data?.pages ?? 0}
             total={query.data?.total ?? 0}
             onChange={setPage}
@@ -1828,7 +1941,7 @@ function OvertimeList({
             </table>
           </TableWrap>
           <Pagination
-            page={query.data?.page ?? page}
+            page={page}
             pages={query.data?.pages ?? 0}
             total={query.data?.total ?? 0}
             onChange={setPage}
@@ -1910,7 +2023,7 @@ function EarningsList({
             </table>
           </TableWrap>
           <Pagination
-            page={query.data?.page ?? page}
+            page={page}
             pages={query.data?.pages ?? 0}
             total={query.data?.total ?? 0}
             onChange={setPage}
@@ -1941,12 +2054,16 @@ function payrollLineAmount(payroll: Payroll, types: string[]) {
 }
 
 interface PayrollListProps {
-  query: ReturnType<typeof useQuery<Page<Payroll>>>
+  query: ReturnType<typeof useQuery<StaffPage<Payroll>>>
   page: number
   setPage: (page: number) => void
   search: string
   setSearch: (value: string) => void
   report: boolean
+  paymentStatus: string
+  payModel: string
+  onPaymentStatusChange: (value: string) => void
+  onPayModelChange: (value: string) => void
   reportMonth: string
   onReportMonthChange: (value: string) => void
   exporting: boolean
@@ -1965,6 +2082,7 @@ function PayrollList({
   search,
   setSearch,
   report,
+  paymentStatus, payModel, onPaymentStatusChange, onPayModelChange,
   reportMonth,
   onReportMonthChange,
   exporting,
@@ -1976,180 +2094,207 @@ function PayrollList({
   onReverse,
 }: PayrollListProps) {
   const rows = query.data?.items ?? []
+  const summaryRows = query.data?.allRows.filter((row) => row.status !== 'reversed')
+  const total = (key: 'gross_pay' | 'deductions_total' | 'net_pay' | 'paid_amount' | 'balance_due') =>
+    summaryRows ? money(summaryRows.reduce((sum, row) => sum + numberValue(row[key]), 0)) : '—'
   return (
-    <Card className={report ? 'print-area' : undefined}>
-      <SectionTitle
-        title={report ? 'Monthly payroll report' : 'Posted payroll'}
-        description={
-          report
-            ? 'Open an employee profile from the name, or export the complete selected month for EPF / ETF preparation.'
-            : 'Server-calculated gross, deductions, contributions, net pay, and settlement status.'
-        }
-        actions={
-          report ? (
-            <div className="row-actions no-print">
-              <Button variant="secondary" icon={Download} loading={exporting} onClick={onExport}>
-                Download EPF / ETF Excel
-              </Button>
-              <Button variant="secondary" onClick={() => window.print()}>
-                Print / save PDF
-              </Button>
-            </div>
-          ) : (
-            <Button icon={Plus} onClick={onAdd}>
-              New payroll
-            </Button>
-          )
-        }
-      />
-      <div className="toolbar no-print">
-        <SearchBox value={search} onChange={setSearch} placeholder="Search payroll reference" />
-        {report ? (
-          <label className="payroll-month-filter">
-            <span>Salary month</span>
-            <Input type="month" value={reportMonth} onChange={(event) => onReportMonthChange(event.target.value)} />
-          </label>
-        ) : null}
+    <div className="staff-payroll-content">
+      <div className="staff-summary-heading no-print">Payroll summary <span>{reportMonth ? monthLabel(reportMonth) : 'All months in fiscal year'}</span></div>
+      <div className="staff-summary staff-summary--payroll no-print">
+        <StatCard label="Gross salary" value={total('gross_pay')} icon={Banknote} />
+        <StatCard label="Deductions" value={total('deductions_total')} icon={ReceiptText} tone="slate" />
+        <StatCard label="Net payroll" value={total('net_pay')} icon={WalletCards} tone="purple" />
+        <StatCard label="Paid" value={total('paid_amount')} icon={CalendarCheck} tone="green" />
+        <StatCard label="Balance due" value={total('balance_due')} icon={Clock3} tone="amber" />
       </div>
-      {query.isLoading ? (
-        <LoadingState />
-      ) : query.isError ? (
-        <ErrorState error={query.error} onRetry={() => void query.refetch()} />
-      ) : rows.length ? (
-        <>
-          <TableWrap>
-            <table>
-              <thead>
-                <tr>
-                  <th>Date / reference</th>
-                  <th>Employee</th>
-                  <th>Salary month</th>
-                  <th className="numeric">Gross</th>
-                  {report ? <th className="numeric">Employee EPF</th> : <th className="numeric">Deductions</th>}
-                  {report ? <th className="numeric">Employer EPF / ETF</th> : null}
-                  <th className="numeric">Net</th>
-                  <th className="numeric">Paid / due</th>
-                  <th>Status</th>
-                  {!report ? (
-                    <th className="no-print">
-                      <span className="sr-only">Actions</span>
-                    </th>
-                  ) : null}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => {
-                  const employeeEpf = payrollLineAmount(row, ['employee_epf', 'epf_employee'])
-                  const employerEpf = payrollLineAmount(row, ['employer_epf', 'epf_employer'])
-                  const employerEtf = payrollLineAmount(row, ['employer_etf', 'etf_employer'])
-                  return (
-                    <tr key={row.id}>
-                      <td data-label="Payroll / date">
-                        <strong className="mono">{row.reference_no}</strong>
-                        <span className="table-subtext">{shortDate(row.payroll_date)}</span>
-                      </td>
-                      <td data-label="Employee">
-                        {report ? (
-                          <button type="button" className="table-profile-link" onClick={() => onProfile(row)}>
-                            <UserRound size={15} aria-hidden="true" />
-                            <span>
-                              <strong>{payrollEmployeeDisplay(row)}</strong>
-                              <small>{row.employee?.employee_no || row.employee_no || 'View employee profile'}</small>
-                            </span>
-                          </button>
-                        ) : (
-                          <span className="mono">{payrollEmployeeDisplay(row)}</span>
-                        )}
-                      </td>
-                      <td data-label="Salary month">{monthLabel(row.salary_month)}</td>
-                      <td className="numeric" data-label="Gross pay">{money(row.gross_pay)}</td>
-                      {report ? (
-                        <td className="numeric" data-label="Employee EPF">{money(employeeEpf)}</td>
-                      ) : (
-                        <td className="numeric" data-label="Deductions">{money(row.deductions_total)}</td>
-                      )}
-                      {report ? (
-                        <td className="numeric" data-label="Employer EPF / ETF">
-                          <strong>{money(employerEpf)}</strong>
-                          <span className="table-subtext">ETF {money(employerEtf)}</span>
-                        </td>
-                      ) : null}
-                      <td className="numeric" data-label="Net pay">
-                        <strong>{money(row.net_pay)}</strong>
-                      </td>
-                      <td className="numeric" data-label="Paid / due">
-                        {money(row.paid_amount)}
-                        <span className="table-subtext">Due {money(row.balance_due)}</span>
-                      </td>
-                      <td data-label="Status">
-                        <Badge tone={statusTone(row.status === 'reversed' ? row.status : row.payment_status)}>
-                          {titleCase(row.status === 'reversed' ? row.status : (row.payment_status ?? 'payable'))}
-                        </Badge>
-                      </td>
-                      {!report ? (
-                        <td className="no-print" data-label="Actions">
-                          <ActionMenu>
-                            <Button size="small" variant="ghost" icon={ReceiptText} onClick={() => onProfile(row)}>
-                              Paysheet
-                            </Button>
-                            <Button
-                              size="small"
-                              variant="ghost"
-                              icon={Banknote}
-                              disabled={row.status === 'reversed'}
-                              onClick={() => onPayment(row)}
-                            >
-                              Payments
-                            </Button>
-                            <Button
-                              size="small"
-                              variant="ghost"
-                              icon={Pencil}
-                              disabled={row.status === 'reversed'}
-                              onClick={() => onEdit(row)}
-                            >
-                              Correct
-                            </Button>
-                            <Button
-                              size="small"
-                              variant="ghost"
-                              icon={RotateCcw}
-                              disabled={row.status === 'reversed'}
-                              onClick={() => onReverse(row)}
-                            >
-                              Reverse
-                            </Button>
-                          </ActionMenu>
-                        </td>
-                      ) : null}
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </TableWrap>
-          <Pagination
-            page={query.data?.page ?? page}
-            pages={query.data?.pages ?? 0}
-            total={query.data?.total ?? 0}
-            onChange={setPage}
-          />
-        </>
-      ) : (
-        <EmptyState
-          message={
-            report ? `No posted payroll exists for ${monthLabel(reportMonth)}.` : 'No payroll records match this view.'
+      <Card className={report ? 'print-area staff-payroll-list' : 'staff-payroll-list'}>
+        <SectionTitle
+          title={report ? 'Monthly payroll report' : 'Posted payroll'}
+          description={
+            report
+              ? 'Open an employee profile from the name, or export the complete selected month for EPF / ETF preparation.'
+              : 'Server-calculated gross, deductions, contributions, net pay, and settlement status.'
           }
-          action={
-            !report ? (
+          actions={
+            report ? (
+              <div className="row-actions no-print">
+                <Button variant="secondary" icon={Download} loading={exporting} onClick={onExport}>
+                  Download EPF / ETF Excel
+                </Button>
+                <Button variant="secondary" onClick={() => window.print()}>
+                  Print / save PDF
+                </Button>
+              </div>
+            ) : (
               <Button icon={Plus} onClick={onAdd}>
-                Post first payroll
+                New payroll
               </Button>
-            ) : undefined
+            )
           }
         />
-      )}
-    </Card>
+        <div className="toolbar no-print">
+          <SearchBox value={search} onChange={setSearch} placeholder={report ? "Search payroll reference" : "Employee or payroll reference"} />
+          <label className="payroll-month-filter">
+              <span>Salary month</span>
+              <Input type="month" value={reportMonth} onChange={(event) => onReportMonthChange(event.target.value)} />
+            </label>
+          {!report && <>
+            <select className="input select" aria-label="Payment status" value={paymentStatus} onChange={(event) => onPaymentStatusChange(event.target.value)}>
+              <option value="">All payment statuses</option>
+              <option value="paid">Paid</option>
+              <option value="partial">Partially paid</option>
+              <option value="payable">Payable</option>
+              <option value="unpaid">Unpaid</option>
+              <option value="reversed">Reversed</option>
+            </select>
+            <select className="input select" aria-label="Pay model" value={payModel} onChange={(event) => onPayModelChange(event.target.value)}>
+              <option value="">All pay models</option>
+              {['monthly', 'daily', 'hybrid', 'piecework'].map((value) => <option key={value} value={value}>{titleCase(value)}</option>)}
+            </select>
+            {reportMonth && <Button size="small" variant="ghost" onClick={() => onReportMonthChange('')}>All months</Button>}
+          </>}
+        </div>
+        {query.isLoading ? (
+          <StaffTableLoading />
+        ) : query.isError ? (
+          <ErrorState error={query.error} onRetry={() => void query.refetch()} />
+        ) : rows.length ? (
+          <>
+            <TableWrap>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Date / reference</th>
+                    <th>Employee</th>
+                    <th>Salary month</th>
+                    <th className="numeric">Gross</th>
+                    {report ? <th className="numeric">Employee EPF</th> : <th className="numeric">Deductions</th>}
+                    {report ? <th className="numeric">Employer EPF / ETF</th> : null}
+                    <th className="numeric">Net</th>
+                    <th className="numeric">Paid / due</th>
+                    <th>Status</th>
+                    {!report ? (
+                      <th className="no-print">
+                        Actions
+                      </th>
+                    ) : null}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row) => {
+                    const employeeEpf = payrollLineAmount(row, ['employee_epf', 'epf_employee'])
+                    const employerEpf = payrollLineAmount(row, ['employer_epf', 'epf_employer'])
+                    const employerEtf = payrollLineAmount(row, ['employer_etf', 'etf_employer'])
+                    return (
+                      <tr key={row.id}>
+                        <td data-label="Payroll / date">
+                          <div>
+                            <strong className="mono">{row.reference_no}</strong>
+                            <span className="table-subtext">{shortDate(row.payroll_date)}</span>
+                          </div>
+                        </td>
+                        <td data-label="Employee">
+                          {report ? (
+                            <button type="button" className="table-profile-link" onClick={() => onProfile(row)}>
+                              <UserRound size={15} aria-hidden="true" />
+                              <span>
+                                <strong>{payrollEmployeeDisplay(row)}</strong>
+                                <small>{row.employee?.employee_no || row.employee_no || 'View employee profile'}</small>
+                              </span>
+                            </button>
+                          ) : (
+                            <button type="button" className="staff-person" onClick={() => onProfile(row)}><strong>{payrollEmployeeDisplay(row)}</strong></button>
+                          )}
+                        </td>
+                        <td data-label="Salary month">{monthLabel(row.salary_month)}</td>
+                        <td className="numeric" data-label="Gross pay">{money(row.gross_pay)}</td>
+                        {report ? (
+                          <td className="numeric" data-label="Employee EPF">{money(employeeEpf)}</td>
+                        ) : (
+                          <td className="numeric" data-label="Deductions">{money(row.deductions_total)}</td>
+                        )}
+                        {report ? (
+                          <td className="numeric" data-label="Employer EPF / ETF">
+                            <div>
+                              <strong>{money(employerEpf)}</strong>
+                              <span className="table-subtext">ETF {money(employerEtf)}</span>
+                            </div>
+                          </td>
+                        ) : null}
+                        <td className="numeric" data-label="Net pay">
+                          <strong>{money(row.net_pay)}</strong>
+                        </td>
+                        <td className="numeric" data-label="Paid / due">
+                          <div>
+                            {money(row.paid_amount)}
+                            <span className={numberValue(row.balance_due) > 0 && row.status !== 'reversed' ? "table-subtext staff-balance-due" : "table-subtext"}>Due {money(row.balance_due)}</span>
+                          </div>
+                        </td>
+                        <td data-label="Status">
+                          <Badge tone={payrollStatus(row) === 'reversed' ? 'neutral' : payrollStatus(row) === 'unpaid' || payrollStatus(row) === 'payable' ? 'danger' : statusTone(payrollStatus(row))}>
+                            {payrollStatus(row) === 'partial' ? 'Partially paid' : titleCase(payrollStatus(row))}
+                          </Badge>
+                        </td>
+                        {!report ? (
+                          <td className="no-print" data-label="Actions">
+                            <ActionMenu>
+                              <Button size="small" variant="ghost" icon={ReceiptText} onClick={() => onProfile(row)}>
+                                Paysheet
+                              </Button>
+                              <Button
+                                size="small"
+                                variant="ghost"
+                                icon={Banknote}
+                                disabled={row.status === 'reversed'}
+                                onClick={() => onPayment(row)}
+                              >
+                                Payments
+                              </Button>
+                              <Button
+                                size="small"
+                                variant="ghost"
+                                icon={Pencil}
+                                disabled={row.status === 'reversed'}
+                                onClick={() => onEdit(row)}
+                              >
+                                Correct
+                              </Button>
+                              <Button
+                                size="small"
+                                variant="ghost"
+                                icon={RotateCcw}
+                                disabled={row.status === 'reversed'}
+                                onClick={() => onReverse(row)}
+                              >
+                                Reverse
+                              </Button>
+                            </ActionMenu>
+                          </td>
+                        ) : null}
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </TableWrap>
+            <Pagination
+              page={query.data?.page ?? page}
+              pages={query.data?.pages ?? 0}
+              total={query.data?.total ?? 0}
+              onChange={setPage}
+            />
+          </>
+        ) : (
+          <EmptyState
+            title={search || (!report && (paymentStatus || payModel)) ? 'No matching payroll' : 'No payroll records'}
+            message={search || (!report && (paymentStatus || payModel)) ? 'Try a different search or clear the filters.' : reportMonth ? `No payroll records for ${monthLabel(reportMonth)}.` : 'No payroll records in this fiscal year.'}
+            action={search || (!report && (paymentStatus || payModel)) ? (
+              <Button variant="secondary" onClick={() => { setSearch(''); onPaymentStatusChange(''); onPayModelChange('') }}>Clear filters</Button>
+            ) : undefined}
+          />
+        )}
+      </Card>
+    </div>
   )
 }
 
@@ -2493,6 +2638,7 @@ function EmployeeDialog({
             {imageError ? <span className="field__error">{imageError}</span> : null}
           </div>
         </section>
+        <SectionTitle title="Personal information" />
         <div className="employee-editor-grid">
           <Field
             label="Employee number"
@@ -2520,6 +2666,9 @@ function EmployeeDialog({
           <Field label="Date of birth" error={form.formState.errors.date_of_birth?.message}>
             <Input type="date" {...form.register('date_of_birth')} />
           </Field>
+        </div>
+        <SectionTitle title="Employment details" />
+        <div className="employee-editor-grid">
           <Field label="Joined date" required>
             <Input type="date" {...form.register('joined_date')} />
           </Field>
@@ -2577,6 +2726,9 @@ function EmployeeDialog({
               )}
             />
           </Field>
+        </div>
+        <SectionTitle title="Statutory identifiers & status" />
+        <div className="employee-editor-grid">
           <Field label="EPF number">
             <Input {...form.register('epf_no')} />
           </Field>
@@ -2615,6 +2767,7 @@ function EmployeeDialog({
         <Field label="Address">
           <Textarea rows={2} {...form.register('address')} />
         </Field>
+        <SectionTitle title="Qualifications & additional information" />
         <div className="employee-editor-grid">
           <Field label="Education qualifications">
             <Textarea
@@ -3299,7 +3452,7 @@ function payrollDetails(record: Payroll | null, kinds: string[]) {
   )
 }
 
-type PayrollEditorSection = 'work' | 'additions' | 'deductions' | 'contributions'
+type PayrollEditorSection = 'work' | 'additions' | 'deductions' | 'contributions' | 'review'
 
 function PayrollDialog({
   open,
@@ -3768,6 +3921,11 @@ function PayrollDialog({
         manual_piecework_ids: record ? retainedManualPieceworkIds : ids(['manual_piecework', 'daily_work_piecework']),
       },
     })
+  }, (errors) => {
+    if (errors.earnings) setEditorSection('additions')
+    else if (errors.deductions) setEditorSection('deductions')
+    else if (errors.employer_contributions) setEditorSection('contributions')
+    toast.error('Check payroll details', 'Complete the required fields and review the amounts before posting.')
   })
 
   const sectionItems: Array<{
@@ -3794,7 +3952,9 @@ function PayrollDialog({
       label: 'Employer contributions',
       count: contributions.fields.length,
     },
+    { value: 'review', label: 'Review & post' },
   ]
+  const currentStep = sectionItems.findIndex((item) => item.value === editorSection)
 
   return (
     <Dialog
@@ -3808,7 +3968,11 @@ function PayrollDialog({
       <style>{`
         .payroll-editor{display:grid;gap:10px;min-width:0;padding-bottom:2px}.payroll-editor__top{display:grid;grid-template-columns:minmax(330px,1.8fr) repeat(4,minmax(145px,.72fr));gap:9px 11px;align-items:end}.payroll-editor__terms{border:1px solid var(--border,#e5e7eb);border-radius:12px;background:#fff;padding:10px 12px}.payroll-editor__terms-head{display:flex;align-items:center;justify-content:space-between;gap:10px}.payroll-editor__terms-values{display:flex;gap:10px 18px;flex-wrap:wrap;margin-top:6px}.payroll-editor__terms-values span{font-size:11.5px;color:var(--text-muted,#64748b)}.payroll-editor__terms-values b{color:var(--text,#111827);margin-left:4px}.payroll-editor__terms-form{display:grid;grid-template-columns:1.1fr repeat(4,minmax(130px,.75fr)) auto;gap:8px 10px;align-items:end;margin-top:9px}.payroll-editor__summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}.payroll-editor__metric{padding:8px 10px;border:1px solid var(--border,#e5e7eb);border-radius:10px;background:#fff}.payroll-editor__metric span{display:block;font-size:10px;color:var(--text-muted,#64748b);margin-bottom:3px}.payroll-editor__metric strong{font-size:14px}.payroll-editor__nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:5px;padding:6px;border:1px solid var(--border,#e5e7eb);border-radius:12px;background:#fff}.payroll-editor__nav button{min-width:0;border:0;background:transparent;color:var(--text-muted,#64748b);font:inherit;font-size:12.5px;font-weight:700;padding:7px 9px;border-radius:8px;cursor:pointer;white-space:normal}.payroll-editor__nav button:hover{background:var(--surface-soft,#f8fafc);color:var(--text,#111827)}.payroll-editor__nav button.active{background:var(--surface-soft,#f1f5f9);color:var(--text,#111827)}.payroll-editor__nav small{margin-left:5px;font-size:9.5px}.payroll-editor__panel{border:1px solid var(--border,#e5e7eb);border-radius:12px;background:#fff;padding:11px 12px;min-width:0}.payroll-work-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.payroll-claim-list{display:grid;gap:6px;padding-right:2px}.payroll-claim{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;border:1px solid var(--border,#e5e7eb);border-radius:9px;padding:7px 9px;background:#fff}.payroll-claim span{min-width:0}.payroll-claim strong,.payroll-claim small{display:block}.payroll-claim small{margin-top:1px;color:var(--text-muted,#64748b);font-size:10.5px}.payroll-editor__footer{position:sticky;bottom:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid var(--border,#e5e7eb);border-radius:11px;background:rgba(255,255,255,.97);backdrop-filter:blur(10px)}.payroll-editor__footer small{display:block;margin-top:1px;color:var(--text-muted,#64748b)}.payroll-editor__actions{display:flex;gap:7px;flex-wrap:wrap}.payroll-line-list{display:grid;gap:7px}.payroll-line-row{display:grid;grid-template-columns:minmax(190px,1.15fr) minmax(220px,1.45fr) minmax(90px,.45fr) minmax(110px,.55fr) minmax(130px,.65fr) 36px;gap:7px 9px;align-items:end;border:1px solid var(--border,#e5e7eb);border-radius:10px;padding:8px 9px}.payroll-line-row--deduction,.payroll-line-row--contribution{grid-template-columns:minmax(200px,1fr) minmax(250px,1.5fr) minmax(140px,.6fr) 36px}.payroll-line-empty{padding:14px;border:1px dashed var(--border,#d1d5db);border-radius:10px;color:var(--text-muted,#64748b);text-align:center}.payroll-panel-actions{display:flex;gap:6px;flex-wrap:wrap}.payroll-subsection-title{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:7px}.payroll-subsection-title h4{margin:0;font-size:13.5px}.payroll-subsection-title span{font-size:10.5px;color:var(--text-muted,#64748b)}@container (max-width:1180px){.payroll-editor__top{grid-template-columns:minmax(260px,1.5fr) repeat(2,minmax(150px,1fr))}.payroll-editor__terms-form{grid-template-columns:repeat(3,minmax(150px,1fr))}.payroll-editor__summary{grid-template-columns:repeat(4,1fr)}.payroll-work-grid{grid-template-columns:1fr 1fr}.payroll-line-row{grid-template-columns:repeat(3,minmax(160px,1fr))}.payroll-line-row--deduction,.payroll-line-row--contribution{grid-template-columns:repeat(3,minmax(160px,1fr))}.payroll-line-row>.icon-button{align-self:end}}@container (max-width:850px){.payroll-editor__top{grid-template-columns:1fr 1fr}.payroll-editor__terms-form{grid-template-columns:1fr 1fr}.payroll-editor__summary{grid-template-columns:1fr 1fr}.payroll-work-grid{grid-template-columns:1fr}.payroll-line-row,.payroll-line-row--deduction,.payroll-line-row--contribution{grid-template-columns:1fr 1fr}.payroll-editor__footer{position:static}}@container (max-width:560px){.payroll-editor__top,.payroll-editor__terms-form,.payroll-editor__summary,.payroll-line-row,.payroll-line-row--deduction,.payroll-line-row--contribution{grid-template-columns:1fr}.payroll-editor__footer{align-items:flex-start;flex-direction:column}.payroll-editor__actions{width:100%}.payroll-editor__actions .button{flex:1}}
       `}</style>
-      <form className="payroll-editor" onSubmit={(event) => void submit(event)}>
+      <form className="payroll-editor" onSubmit={(event) => {
+        event.preventDefault()
+        if (editorSection === 'review') void submit(event)
+        else if (employeeId) setEditorSection('review')
+      }}>
         <div className="payroll-editor__top">
           <RemoteSelect<Employee>
             label="Employee"
@@ -4016,7 +4180,7 @@ function PayrollDialog({
             <span>Employee deductions</span>
             <strong>{money(deductionsTotal)}</strong>
           </div>
-          <div className="payroll-editor__metric">
+          <div className="payroll-editor__metric payroll-editor__metric--net">
             <span>Net pay</span>
             <strong>{money(netPreview)}</strong>
           </div>
@@ -4031,6 +4195,7 @@ function PayrollDialog({
             <button
               type="button"
               key={item.value}
+              aria-pressed={editorSection === item.value}
               className={editorSection === item.value ? 'active' : ''}
               onClick={() => setEditorSection(item.value)}
             >
@@ -4381,6 +4546,19 @@ function PayrollDialog({
           </section>
         ) : null}
 
+        {editorSection === 'review' && (
+          <section className="payroll-editor__panel staff-payroll-review">
+            <SectionTitle title="Review payroll" description="Confirm the employee, salary month and estimated amounts before posting." />
+            <dl>
+              <div><dt>Employee</dt><dd>{selectedEmployee?.name ?? 'Select an employee'}</dd></div>
+              <div><dt>Salary month</dt><dd>{monthLabel(salaryMonth)}</dd></div>
+              <div><dt>Gross earnings</dt><dd>{money(grossPreview)}</dd></div>
+              <div><dt>Employee deductions</dt><dd>{money(deductionsTotal)}</dd></div>
+              <div><dt>Employer cost</dt><dd>{money(employerCostPreview)}</dd></div>
+              <div className="staff-review-net"><dt>Estimated net pay</dt><dd>{money(netPreview)}</dd></div>
+            </dl>
+          </section>
+        )}
         <div className="payroll-editor__footer">
           <div>
             <strong>Estimated net pay · {money(netPreview)}</strong>
@@ -4394,9 +4572,16 @@ function PayrollDialog({
             <Button type="button" variant="secondary" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="button" loading={mutation.isPending} disabled={!employeeId} onClick={() => void submit()}>
-              {record ? 'Save correction' : 'Post payroll'}
-            </Button>
+            {currentStep > 0 && <Button type="button" variant="secondary" onClick={() => setEditorSection(sectionItems[currentStep - 1]!.value)}>Back</Button>}
+            {editorSection === 'review' ? (
+              <Button type="button" loading={mutation.isPending} disabled={!employeeId} onClick={() => void submit()}>
+                {record ? 'Save correction' : 'Post payroll'}
+              </Button>
+            ) : (
+              <Button type="button" disabled={!employeeId} onClick={() => setEditorSection(sectionItems[currentStep + 1]!.value)}>
+                Next · {sectionItems[currentStep + 1]?.label}
+              </Button>
+            )}
           </div>
         </div>
       </form>
