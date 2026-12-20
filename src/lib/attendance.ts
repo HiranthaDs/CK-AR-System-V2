@@ -1,5 +1,5 @@
 import { numberValue, titleCase } from './format'
-import type { AttendanceDay, Employee, ShiftSettings } from '../types/api'
+import type { AttendanceDay, Employee, ShiftSettings, AttendanceRule } from '../types/api'
 
 export const attendancePayrollTypes = new Set(['attendance_late', 'attendance_no_pay', 'attendance_overtime'])
 
@@ -32,7 +32,7 @@ export function isFingerprintCheckoutWithinShift(workDate: string, checkoutDate:
   return getClockMinutes(shiftEnd) < start && getClockMinutes(checkoutTime) < start
 }
 
-export function calculateAttendance(inTime: string, outTime: string, shift: ShiftSettings, night: boolean) {
+export function calculateAttendance(inTime: string, outTime: string, shift: ShiftSettings, night: boolean, rounding = 30) {
   const start = getClockMinutes(night ? shift.night_start : shift.day_start)
   let end = getClockMinutes(night ? shift.night_end : shift.day_end)
   if (!inTime) return { late: 0, blocks: 0, total: 0, day: 0, ot: 0 }
@@ -42,7 +42,7 @@ export function calculateAttendance(inTime: string, outTime: string, shift: Shif
     end += 1440
   }
   const late = Math.max(0, arrival - start)
-  const blocks = Math.ceil(late / 30)
+  const blocks = Math.ceil(late / rounding)
   if (!outTime || outTime === inTime) return { late, blocks, total: 0, day: 0, ot: 0 }
   let departure = getClockMinutes(outTime) + (arrival >= 1440 ? 1440 : 0)
   if (departure < arrival) departure += 1440
@@ -55,10 +55,10 @@ export function calculateAttendance(inTime: string, outTime: string, shift: Shif
   }
 }
 
-export function lateAmount(blocks: number, employee: Employee | null) {
+export function lateAmount(blocks: number, employee: Employee | null, rounding = 30, divisor = 200) {
   const basic = numberValue(employee?.monthly_rate)
   if (!basic) return null
-  return Math.round((blocks * (basic + numberValue(employee?.monthly_incentive)) / 400 + Number.EPSILON) * 100) / 100
+  return Math.round((blocks * (basic + numberValue(employee?.monthly_incentive)) * rounding / (60 * divisor) + Number.EPSILON) * 100) / 100
 }
 
 export function attendanceLabel(day: AttendanceDay) {
@@ -102,4 +102,14 @@ export function fingerprintConnection(report: FingerprintDeviceReport, checkedAt
     return { label: 'Machine not responding', tone: 'danger' } as const
   }
   return { label: 'Machine connected', tone: 'success' } as const
+}
+
+export const defaultAttendanceRule = { rounding_minutes: 30, salary_divisor: 200, no_pay_rate: 1200, annual_leave: 21 }
+
+export function attendanceRuleForDate(rules: AttendanceRule[] | undefined, date: string) {
+  return rules?.find((rule) => rule.effective_date <= date) ?? defaultAttendanceRule
+}
+
+export function deductibleHours(day: AttendanceDay) {
+  return (day.deductible_minutes ?? day.half_hours * 30) / 60
 }

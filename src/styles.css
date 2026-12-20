@@ -5739,3 +5739,62 @@ tbody tr:hover {
 @media (prefers-reduced-motion: reduce) {
   .staff-table-loading__row span { animation: none; }
 }
+
+/* Staff attendance review and mobile calendar */
+.daily-target-summary {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+}
+.daily-target-summary > .card {
+  padding: 14px;
+  min-width: 0;
+}
+.daily-target-summary span {
+  display: block;
+  color: var(--text-muted, #64748b);
+  font-size: 12px;
+}
+.daily-target-summary strong {
+  display: block;
+  font-size: 19px;
+  margin-top: 4px;
+}
+.staff-calendar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+  margin: 12px 0;
+}
+.staff-calendar__weekday {
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-muted, #64748b);
+}
+.staff-calendar__day {
+  min-width: 0;
+  min-height: 68px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  color: inherit;
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #dce3ec);
+  border-radius: 7px;
+  cursor: pointer;
+}
+.staff-calendar__day--present { background: #ecfdf5; color: #166534; }
+.staff-calendar__day--warning { background: #fff7ed; color: #9a3412; }
+.staff-calendar__day--danger { background: #fef2f2; color: #991b1b; }
+.staff-calendar__day[aria-pressed="true"] { outline: 2px solid #2563eb; outline-offset: 1px; }
+.staff-calendar__day small { font-size: 10px; line-height: 1.15; }
+.staff-calendar > .button { grid-column: 1/-1; justify-self: start; }
+@media (max-width: 640px) {
+  .staff-calendar { gap: 3px; }
+  .staff-calendar__day { min-height: 54px; padding: 3px; }
+  .staff-calendar__day small { font-size: 9px; }
+}

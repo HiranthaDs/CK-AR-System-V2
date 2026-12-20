@@ -19,7 +19,7 @@ export const PURGE_CONFIRMATION = 'DELETE ALL BUSINESS DATA'
 const CATALOG_DETAILS_PASSWORD = '112113'
 
 type CompanyAccessChoice = 'CK' | 'AR' | 'BOTH'
-type AccessRole = 'admin' | 'accountant' | 'operations' | 'payroll' | 'viewer'
+type AccessRole = 'admin' | 'accountant' | 'operations' | 'payroll' | 'supervisor' | 'data_entry' | 'viewer'
 type CreateUserField = 'display_name' | 'email' | 'temporary_password' | 'role_codes'
 
 interface NewUserDraft {
@@ -59,6 +59,8 @@ const accessRoleOptions: Array<{ code: AccessRole; label: string; description: s
   { code: 'accountant', label: 'Accounting & PDF Studio', description: 'Accounting, financial reports, PDF Studio, settlements, and payroll review.' },
   { code: 'operations', label: 'Production & operations', description: 'Purchases, conversion, production, inventory, sales, and operational reports.' },
   { code: 'payroll', label: 'Staff & payroll', description: 'Employee records, work, overtime, payroll processing, and payroll reports.' },
+  { code: 'supervisor', label: 'Attendance supervisor', description: 'Daily work, shift roster, attendance corrections and approvals.' },
+  { code: 'data_entry', label: 'Attendance data entry', description: 'Daily work entry.' },
   { code: 'viewer', label: 'Read only', description: 'View operational and financial pages without posting or editing.' },
 ]
 

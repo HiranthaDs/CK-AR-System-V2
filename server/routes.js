@@ -693,6 +693,9 @@ add('POST', '/attendance/reconciliation/replay', {
 })
 
 const attendanceCollections = [
+  ['reviews', 'attendance_review_events', 'reviewed_at', 'work_date', ['attendance.supervise','payroll.read','audit.read']],
+  ['roster', 'employee_shift_roster', 'work_date', 'work_date', ['employees.read', ...attendanceAccess]],
+  ['rules', 'attendance_rules', 'effective_date', 'effective_date', ['employees.read', ...attendanceAccess]],
   ['settings', 'company_attendance_settings', 'effective_date', null, ['employees.read', ...attendanceAccess]],
   ['history', 'attendance_history', 'work_date', 'work_date', attendanceAccess],
   ['days', 'attendance_register', 'work_date', 'work_date', attendanceAccess],
@@ -704,20 +707,23 @@ for (const [name, source, order, date, permissions] of attendanceCollections) {
   add('GET', '/attendance/' + name, { permissions, anyPermission: true }, async (ctx) => {
     const values = collection(ctx.query)
     const constraints = date ? filters(values, { dateColumn: date, includeStatus: false }) : []
-    if (name !== 'settings') constraints.push(...employeeExtra(ctx))
+    if (name !== 'settings' && name !== 'rules') constraints.push(...employeeExtra(ctx))
     if (name === 'assignments') {
       constraints.push(...fingerprintEmployeeFilters(ctx.query))
       if (booleanQuery(ctx.query, 'active', false)) constraints.push(f('ends_at', 'is', 'null'))
     }
     if (name === 'punches' && booleanQuery(ctx.query,'unmapped',false)) constraints.push(f('employee_id','is','null'))
+    if (name === 'punch-pairs' && booleanQuery(ctx.query, 'unrecorded', false)) constraints.push(f('status', 'neq', 'recorded'))
     if (name === 'days') {
       const kind = ctx.query.get('kind')
+      if (kind === 'ot_pending') constraints.push(f('ot_pending','eq',true), f('claimed_payroll_id','is','null'))
+      if (kind === 'target_pending') constraints.push(f('target_pending','eq',true), f('claimed_payroll_id','is','null'))
       if (kind === 'manual') constraints.push(f('override_deduction','not.is','null'))
       if (kind === 'waived') constraints.push(f('override_deduction','eq',0))
       if (kind === 'register') constraints.push(f('outcome','in','present,no_pay,pending'),f('register_entry','eq',true))
       if (ctx.query.get('claimed')) constraints.push(f('claimed_payroll_id',booleanQuery(ctx.query,'claimed',false) ? 'not.is' : 'is','null'))
       if (ctx.query.get('approved')) constraints.push(f('ot_approved','eq',booleanQuery(ctx.query,'approved',false)))
-      constraints.push(f('active', 'eq', true))
+      if (!booleanQuery(ctx.query, 'include_revisions', false)) constraints.push(f('active', 'eq', true))
     }
     if (name === 'days' || name === 'history') {
       const kind = ctx.query.get('kind')
@@ -742,8 +748,19 @@ const attendanceActions = [
   ['punches/:id/resolve','resolve','attendance.supervise',z.object({
     employee_id: z.uuid(), reason: z.string().trim().min(1).max(500),
   }).strict()],
+  ['roster', 'roster', 'attendance.supervise', z.object({ employee_id: z.uuid(), work_date: z.iso.date(), scheduled_shift: z.enum(['day','night']) }).strict()],
+  ['rules', 'rules', 'system.admin', z.object({
+    effective_date: z.iso.date(), rounding_minutes: z.union([z.literal(15),z.literal(30),z.literal(60)]),
+    salary_divisor: z.number().int().min(1).max(1000), no_pay_rate: z.number().min(0).max(1000000),
+    annual_leave: z.number().int().min(0).max(366),
+  }).strict()],
+  ['bulk-absence', 'bulk_absence', 'employees.write', z.object({ employee_ids: z.array(z.uuid()).min(1).max(100), work_date: z.iso.date(), attendance_choice: z.enum(['absent','no_pay']), absence_notice: z.boolean().nullable() }).strict().refine(value => value.attendance_choice==='no_pay' || value.absence_notice!==null)],
+  ['prepare', 'prepare', 'attendance.supervise', z.object({
+    from_date: z.iso.date(), to_date: z.iso.date(),
+  }).strict().refine(value => value.from_date <= value.to_date)],
   ['settings', 'configure', 'system.admin', z.object({
     mode: z.enum(['off', 'attendance', 'preview', 'payroll']),
+    auto_prepare: z.boolean().optional(),
     effective_date: z.iso.date(),
   }).strict()],
   ['days/:id/review', 'review', 'attendance.supervise', z.object({
@@ -756,7 +773,7 @@ const attendanceActions = [
   ['leave-opening', 'opening', 'attendance.supervise', z.object({
     employee_id: z.uuid(),
     year: z.number().int().min(1900).max(9998),
-    days_used: z.number().int().min(0).max(21),
+    days_used: z.number().int().min(0).max(366),
   }).strict()],
   ['assignments', 'assign', 'system.admin', z.object({
     device_id: attendanceDevice,
@@ -784,6 +801,11 @@ add('POST', '/attendance/devices', { permissions: ['system.admin'] }, async (ctx
     secret_hash: revoke ? null : createHash('sha256').update(token).digest('hex'),
   })
   return { headers: { 'Cache-Control': 'no-store' }, body: { ...receipt, token: revoke ? null : token } }
+})
+
+add('POST', '/payroll/preview', { permissions: ['payroll.write'] }, async (ctx) => {
+  const data = body(ctx, schemas.payrollPreview)
+  return { body: await execute(ctx, 'payroll.preview', data) }
 })
 
 // Public health and ordering routes are registered before dynamic routes.

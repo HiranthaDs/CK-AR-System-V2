@@ -1,14 +1,20 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
-import { attendanceLabel, fingerprintConnection, fingerprintUidRange, formatFingerprintUid, localPunchTime, parseFingerprintUid } from '../lib/attendance'
-import { localIsoDate, money, shortDate } from '../lib/format'
+import { attendanceLabel, deductibleHours, fingerprintConnection, fingerprintUidRange, formatFingerprintUid, localPunchTime, parseFingerprintUid } from '../lib/attendance'
+import { localIsoDate, money, numberValue, shortDate } from '../lib/format'
 import type { AttendanceDay, AttendanceFingerprintScan, AttendanceHistoryEntry, AttendancePunch, AttendancePunchPair, AttendanceReconciliationPreview, AttendanceSettings, Employee, FingerprintAssignment, FingerprintDeviceManagement, FingerprintSyncSettings, MutationReceipt } from '../types/api'
 import { useToast } from './Toast'
 import { Dialog } from './Dialog'
 import { FingerprintConnectionStatus } from './FingerprintConnectionStatus'
 import { RemoteSelect } from './RemoteSelect'
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Input, LoadingState, Pagination, SectionTitle, TableWrap } from './UI'
+
+import { AttendanceReview } from './attendance/AttendanceReview'
+import { AttendanceRulesEditor, AttendanceOverview, AttendanceApprovals, ShiftRoster, punchPairLabels } from './attendance/AttendanceOperations'
+
+export { AttendanceReview } from './attendance/AttendanceReview'
+export { useAttendanceRules } from './attendance/AttendanceOperations'
 
 export interface AttendancePrefill {
   employeeId: string
@@ -46,6 +52,8 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
   const [page, setPage] = useState(1)
   const [reviewing, setReviewing] = useState<AttendanceDay | null>(null)
   const [selected, setSelected] = useState<AttendancePunch[]>([])
+  const [unmappedOnly, setUnmappedOnly] = useState(false)
+  const [resolving, setResolving] = useState<AttendancePunch | null>(null)
   const days = useQuery({
     queryKey: ['attendance-history', company, year, page, filter],
     queryFn: ({ signal }) => api.list<AttendanceHistoryEntry>('/attendance/history', {
@@ -55,8 +63,8 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
     refetchInterval: 15_000,
   })
   const punches = useQuery({
-    queryKey: ['attendance-punches', company, page],
-    queryFn: ({ signal }) => api.list<AttendancePunch>('/attendance/punches', { page, page_size: 25 }, signal),
+    queryKey: ['attendance-punches', company, page, unmappedOnly],
+    queryFn: ({ signal }) => api.list<AttendancePunch>('/attendance/punches', { page, page_size: 25, unmapped: unmappedOnly || undefined }, signal),
     enabled: section === 'punches',
     refetchInterval: 15_000,
   })
@@ -77,17 +85,22 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
       <SectionTitle title="Attendance" actions={canWrite ? <Button onClick={() => onCreate()}>Record Daily Work</Button> : undefined} />
       {groupAdmin && <FingerprintConnectionStatus company={company} />}
       <div className="row-actions">
-        {['days', 'punches', ...(admin || supervisor ? ['device-management', 'setup'] : [])].map((option) => (
+        {['days', 'overview', 'approvals', 'deductions', 'punches', ...(admin || supervisor ? ['roster', 'device-management', 'setup'] : [])].map((option) => (
           <Button key={option} size="small" variant={section === option ? 'primary' : 'secondary'}
             onClick={() => { setSection(option); setPage(1) }}>
-            {option === 'days' ? 'Attendance records' : option === 'punches' ? 'Fingerprint punches'
-              : option === 'device-management' ? 'Device management' : 'Setup'}
+            {option === 'days' ? 'Attendance records' : option === 'overview' ? 'Overview' : option === 'approvals' ? 'Approvals' : option === 'deductions' ? 'Late & No Pay' : option === 'punches' ? 'Fingerprint punches'
+              : option === 'device-management' ? 'Device management' : option === 'roster' ? 'Shift roster' : 'Setup'}
           </Button>
         ))}
       </div>
       {section === 'device-management' && <FingerprintDeviceManagement company={company} admin={admin} supervisor={supervisor} groupAdmin={groupAdmin} />}
+      {section === 'roster' && <ShiftRoster company={company} year={year} supervisor={supervisor} />}
       {section === 'setup' && <AttendanceSetup company={company} companyCode={companyCode} year={year} admin={admin} supervisor={supervisor}
         groupAdmin={groupAdmin} settings={settings} />}
+      {section === 'overview' && <AttendanceOverview company={company} year={year} canWrite={canWrite && settings?.mode !== 'off' && !!settings} />}
+      {section === 'approvals' && <AttendanceApprovals company={company} year={year} supervisor={supervisor} canWrite={canWrite} onEdit={onEdit} />}
+      {section === 'deductions' && <AttendanceDeductionRegister company={company} year={year}
+        supervisor={supervisor} canWrite={canWrite} onEdit={onEdit} onCreate={() => onCreate()} />}
       {section === 'days' && (
         <>
           <Field label="Show entries">
@@ -116,13 +129,14 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
                       Scan: {localPunchTime(row.first_scan_at).time}{row.last_scan_at ? ` / ${localPunchTime(row.last_scan_at).time}` : ''}
                     </small>}
                     {entry?.leave_remaining != null && entry.choice === 'absent' && <small className="table-subtext">{entry.leave_remaining} leave days left</small>}
+                    {entry?.target_pending && <small className="table-subtext">Daily target review required</small>}
                     {entry?.reason && <small className="table-subtext">{entry.reason}</small>}
                   </td>
-                  <td>{entry ? `${entry.late_minutes} min · ${entry.half_hours / 2} h deductible` : '—'}</td>
-                  <td>{entry ? `${entry.ot_minutes} min${entry.ot_approved ? ' · approved' : ''}` : '—'}</td>
+                  <td>{entry ? `${entry.late_minutes} min · ${deductibleHours(entry)} h deductible` : '—'}</td>
+                  <td>{entry ? `${entry.ot_minutes} min${entry.ot_approved ? ' · approved' : entry.ot_reviewed ? ' · rejected' : entry.ot_pending ? ' · pending' : ''}` : '—'}</td>
                   <td>{entry ? money(entry.deduction) : '—'}{entry?.claimed_payroll_id && <small className="table-subtext">Claimed by payroll</small>}</td>
                   <td>{entry && !entry.claimed_payroll_id && <>
-                    {canWrite && <Button size="small" variant="secondary" onClick={() => onEdit(entry)}>Edit</Button>}
+                    {canWrite && supervisor && <Button size="small" variant="secondary" onClick={() => onEdit(entry)}>Edit</Button>}
                     {supervisor && <Button size="small" variant="secondary" onClick={() => setReviewing(entry)}>Review</Button>}
                   </>}</td>
                 </tr>
@@ -134,12 +148,12 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
       )}
       {section === 'punches' && (
         <>
-          <FingerprintPunchSuggestions key={company + ':' + year} company={company} year={year} canWrite={canWrite} onOpen={onCreate} />
-          <SectionTitle title="Individual scans" />
+          <FingerprintPunchSuggestions key={company + ':' + year} company={company} year={year} canWrite={canWrite} onOpen={onCreate} canPrepare={canWrite && supervisor} autoPrepare={settings?.auto_prepare === true} />
+          <SectionTitle title="Individual scans" actions={<label><input type="checkbox" checked={unmappedOnly} onChange={event=>{setUnmappedOnly(event.target.checked);setSelected([]);setPage(1)}} /> Show unmapped only</label>} />
           {canWrite && <Button disabled={!canPair} onClick={openPair}>Review selected IN / OUT pair</Button>}
           {punches.isLoading ? <LoadingState /> : punches.isError ? <ErrorState error={punches.error} onRetry={() => void punches.refetch()} />
           : !punches.data?.items.length ? <EmptyState title="No fingerprint punches" message="Scans will appear here when the collector delivers them." />
-          : <TableWrap><table><thead><tr><th>Select</th><th>Machine UID</th><th>Employee</th><th>Device time</th></tr></thead>
+          : <TableWrap><table><thead><tr><th>Select</th><th>Machine UID</th><th>Employee</th><th>Device time</th><th>Actions</th></tr></thead>
             <tbody>{punches.data.items.map((punch) => {
               const checked = selected.some(({ id }) => id === punch.id)
               const local = localPunchTime(punch.punch_at)
@@ -149,13 +163,14 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
                   onChange={() => setSelected((items) => checked ? items.filter((item) => item.id !== punch.id) : [...items, punch])} /></td>
                 <td className="mono">{formatFingerprintUid(punch.device_user_id)} · {punch.device_id}</td>
                 <td>{punch.employee?.name || (punch.employee_id ? 'Assigned' : 'Unmapped')}</td>
-                <td>{local.date} {local.time}</td>
+                <td>{local.date} {local.time}</td><td>{supervisor && !punch.employee_id && <Button size="small" variant="secondary" onClick={()=>setResolving(punch)}>Resolve employee</Button>}</td>
               </tr>
             })}</tbody>
           </table></TableWrap>}
           {punches.data && <Pagination page={page} pages={punches.data.pages} total={punches.data.total} onChange={setPage} />}
         </>
       )}
+      {resolving && <ResolvePunch key={resolving.id} punch={resolving} onClose={()=>setResolving(null)} />}
       {reviewing && <AttendanceReview key={reviewing.id} row={reviewing} onClose={() => setReviewing(null)} />}
     </Card>
   )
@@ -248,11 +263,14 @@ function FingerprintDeviceManagement({ company, admin, supervisor, groupAdmin }:
   const manualRemovals = data.employeeSync.inactiveDeviceUsers ?? []
   const requiresRemoval = manualRemovals.filter(row => row.present !== false && row.enabled !== false).length
   const physicalStatus = fingerprintConnection({ device: data.device ?? '', reported: data.connection.reportedAt, health: { lastTraffic: data.connection.lastTraffic } }, dashboard.dataUpdatedAt)
+  const futurePunch = !!data.connection.lastPunch && Date.parse(data.connection.lastPunch) > dashboard.dataUpdatedAt + 10 * 60_000
   const failedJobs = data.employeeSync.jobs.filter(job => job.status === 'failed')
 
   return (
     <div className="form-stack">
       <SectionTitle title="Fingerprint device" />
+      {futurePunch && <Card><Badge tone="danger">Terminal timestamp needs review</Badge><p>The last received punch is more than 10 minutes ahead of the current time. Verify the terminal clock and inspect held scans before reconciling attendance.</p></Card>}
+      {numberValue(data.connection.unmapped) > 0 && <Card><Badge tone="warning">Unmapped scans</Badge><p>Review employee UID assignments in Fingerprint punches before calculating payroll.</p></Card>}
       <div className="row-actions" role="status" aria-label="Fingerprint device status">
         <Badge tone={connectionTone}>
           {data.connection.status === 'reported'
@@ -404,11 +422,6 @@ function FingerprintDeviceManagement({ company, admin, supervisor, groupAdmin }:
   )
 }
 
-const punchPairLabels: Record<AttendancePunchPair['status'], string> = {
-  ready: 'Ready', incomplete: 'Missing IN or OUT', waiting_out: 'Waiting for OUT', missing_out: 'Missing OUT',
-  missing_in: 'Missing IN', break_review: 'Review breaks', review: 'Review scans', shift_required: 'Select actual shift', recorded: 'Recorded',
-}
-
 const scanDirectionLabels: Record<AttendanceFingerprintScan['direction'], string> = {
   in: 'IN', out: 'OUT', break_out: 'Break OUT', break_in: 'Break IN', unclassified: 'Scan',
 }
@@ -426,23 +439,101 @@ function FingerprintScanDetails({ row }: { row: Pick<AttendancePunchPair, 'scan_
   </>
 }
 
-function FingerprintPunchSuggestions({ company, year, canWrite, onOpen }: {
+function AttendanceDeductionRegister({ company, year, supervisor, canWrite, onEdit, onCreate }: {
+  company: string
+  year: number
+  supervisor: boolean
+  canWrite: boolean
+  onEdit: (day: AttendanceDay) => void
+  onCreate: () => void
+}) {
+  const [kind, setKind] = useState('register')
+  const [page, setPage] = useState(1)
+  const [reviewing, setReviewing] = useState<AttendanceDay | null>(null)
+  const query = useQuery({
+    queryKey: ['attendance-days', company, year, 'deductions', kind, page],
+    queryFn: ({ signal }) => api.list<AttendanceDay>('/attendance/days', {
+      from_date: year + '-01-01', to_date: year + '-12-31', kind, page, page_size: 25,
+    }, signal),
+  })
+  return <>
+    <SectionTitle title="Late & No Pay register"
+      description="Review dated automatic deductions and supervisor adjustments."
+      actions={supervisor && canWrite ? <Button onClick={onCreate}>Add manual attendance</Button> : undefined} />
+    <Field label="Deduction type">
+      <select className="input" value={kind} onChange={(event) => { setKind(event.target.value); setPage(1) }}>
+        <option value="register">All deductions and pending decisions</option>
+        <option value="late">Late arrivals</option><option value="no_pay">No Pay</option>
+        <option value="pending">Pending review</option><option value="manual">Manual overrides</option>
+        <option value="waived">Waived deductions</option>
+      </select>
+    </Field>
+    {query.isLoading ? <LoadingState /> : query.isError ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />
+      : !query.data?.items.length ? <EmptyState title="No matching deductions" message="Recorded attendance deductions will appear here." />
+      : <TableWrap><table>
+        <thead><tr><th>Date</th><th>Employee</th><th>Outcome</th><th>Late / deductible hours</th><th>Calculated</th><th>Final deduction</th><th>Source</th><th>Payroll</th><th>Actions</th></tr></thead>
+        <tbody>{query.data.items.map((row) => <tr key={row.id}>
+          <td>{shortDate(row.work_date)}</td><td>{row.employee_name}</td>
+          <td><Badge tone={row.outcome === 'no_pay' ? 'danger' : 'warning'}>{attendanceLabel(row)}</Badge></td>
+          <td>{row.late_minutes} min · {deductibleHours(row)} h</td>
+          <td>{money(row.calculated_deduction)}</td>
+          <td><strong>{money(row.deduction)}</strong><small className="table-subtext">{row.override_deduction != null ? 'Manual override' : 'Automatic'}</small>
+            {row.reason && <small className="table-subtext">{row.reason}</small>}</td>
+          <td>{row.punch_ids?.length ? 'Fingerprint' : 'Manual attendance'}</td>
+          <td>{row.claimed_payroll_id ? 'Posted' : 'Unclaimed'}</td>
+          <td>{!row.claimed_payroll_id && <div className="row-actions">
+            {canWrite && supervisor && <Button size="small" variant="secondary" onClick={() => onEdit(row)}>Edit</Button>}
+            {supervisor && <Button size="small" variant="secondary" onClick={() => setReviewing(row)}>Review</Button>}
+          </div>}</td>
+        </tr>)}</tbody>
+      </table></TableWrap>}
+    {query.data && <Pagination page={page} pages={query.data.pages} total={query.data.total} onChange={setPage} />}
+    {reviewing && <AttendanceReview key={reviewing.id} row={reviewing} onClose={() => setReviewing(null)} />}
+  </>
+}
+
+export function FingerprintPunchSuggestions({ company, year, canWrite, onOpen, unrecordedOnly = false, canPrepare = false, autoPrepare = false }: {
   company: string
   year: number
   canWrite: boolean
   onOpen: (prefill: AttendancePrefill) => void
+  unrecordedOnly?: boolean
+  canPrepare?: boolean
+  autoPrepare?: boolean
 }) {
   const [page, setPage] = useState(1)
   const pairs = useQuery({
-    queryKey: ['attendance-punch-pairs', company, year, page],
+    queryKey: ['attendance-punch-pairs', company, year, page, unrecordedOnly],
     queryFn: ({ signal }) => api.list<AttendancePunchPair>('/attendance/punch-pairs', {
-      from_date: `${year}-01-01`, to_date: `${year}-12-31`, page, page_size: 25,
+      from_date: `${year}-01-01`, to_date: `${year}-12-31`, page, page_size: 25, unrecorded: unrecordedOnly || undefined,
     }, signal),
     refetchInterval: 15_000,
   })
 
+  const client = useQueryClient()
+  const lastPrepared = useRef('')
+  const prepare = useMutation({
+    mutationFn: () => api.post<MutationReceipt, { from_date: string; to_date: string }>('/attendance/prepare', {
+      from_date: year + '-01-01', to_date: year + '-12-31',
+    }),
+    onSuccess: async () => {
+      await Promise.all(['attendance-punch-pairs','attendance-days','attendance-history','daily-work','employee-daily-log','open-earnings'].map(key => client.invalidateQueries({ queryKey: [key] })))
+
+    },
+  })
+  const ready = (pairs.data?.items ?? []).filter(row => row.status === 'ready' && row.work_date < localIsoDate())
+  useEffect(() => {
+    const signature = company + ':' + ready.map(row => row.id).join(',')
+    if (canPrepare && autoPrepare && ready.length && !prepare.isPending && lastPrepared.current !== signature) {
+      lastPrepared.current = signature
+      prepare.mutate()
+    }
+  }, [company, canPrepare, autoPrepare, ready, prepare])
   return <>
-    <SectionTitle title="Suggested IN / OUT" />
+    <SectionTitle title="Fingerprint attendance drafts" description="Prepare completed shifts, then confirm daily target performance and overtime."
+      actions={canPrepare ? <Button size="small" loading={prepare.isPending} onClick={() => prepare.mutate()}>Prepare completed shifts</Button> : undefined} />
+    {prepare.isSuccess && <p role="status">{numberValue(prepare.data.prepared)} shifts prepared for daily target review.</p>}
+    {prepare.isError && <ErrorState error={prepare.error} onRetry={() => prepare.mutate()} />}
     {pairs.isLoading ? <LoadingState /> : pairs.isError ? <ErrorState error={pairs.error} onRetry={() => void pairs.refetch()} />
       : !pairs.data?.items.length ? <EmptyState title="No fingerprint shifts" message="Assigned scans appear here when the collector delivers them." />
       : <TableWrap><table>
@@ -472,47 +563,6 @@ function FingerprintPunchSuggestions({ company, year, canWrite, onOpen }: {
       </table></TableWrap>}
     {pairs.data && <Pagination page={page} pages={pairs.data.pages} total={pairs.data.total} onChange={setPage} />}
   </>
-}
-
-export function AttendanceReview({ row, onClose }: { row: AttendanceDay; onClose: () => void }) {
-  const toast = useToast()
-  const client = useQueryClient()
-  const [reason, setReason] = useState('')
-  const [cover, setCover] = useState('')
-  const [ot, setOt] = useState('')
-  const [override, setOverride] = useState('')
-  const canCover = row.choice === 'absent' && row.notice && row.permanent === false
-  const review = useMutation({
-    mutationFn: () => api.post('/attendance/days/' + row.id + '/review', {
-      reason, expected_updated_at: row.updated_at,
-      covered: cover ? cover === 'yes' : undefined,
-      ot_approved: ot ? ot === 'yes' : undefined,
-      override_deduction: override === 'reset' ? null : override ? Number(override) : undefined,
-    }),
-    onSuccess: async () => {
-      await Promise.all(['attendance-days', 'attendance-history', 'employee-daily-log'].map((key) => client.invalidateQueries({ queryKey: [key] })))
-      onClose()
-      toast.success('Attendance decision saved')
-    },
-  })
-  return <Dialog open title="Review attendance" description={row.employee_name + ' · ' + shortDate(row.work_date)} onClose={onClose}>
-    <form className="form-stack" onSubmit={(event) => { event.preventDefault(); review.mutate() }}>
-      {canCover && <Field label="Covering"><select className="input" value={cover} onChange={(event) => setCover(event.target.value)}>
-        <option value="">Keep current</option><option value="yes">Covered</option><option value="no">No covering · No Pay</option>
-      </select></Field>}
-      {row.ot_minutes > 0 && <Field label="Overtime"><select className="input" value={ot} onChange={(event) => setOt(event.target.value)}>
-        <option value="">Keep current</option><option value="yes">Approve OT</option><option value="no">Remove OT approval</option>
-      </select></Field>}
-      {['present', 'no_pay'].includes(row.outcome) && <Field label="Deduction override" hint="Enter zero to waive the deduction.">
-        <Input type="number" min="0" step="0.01" value={override === 'reset' ? '' : override}
-          onChange={(event) => setOverride(event.target.value)} />
-        <label><input type="checkbox" checked={override === 'reset'} onChange={(event) => setOverride(event.target.checked ? 'reset' : '')} /> Restore automatic calculation</label>
-      </Field>}
-      <Field label="Reason" required><Input value={reason} onChange={(event) => setReason(event.target.value)} required maxLength={500} /></Field>
-      {review.error && <ErrorState error={review.error} />}
-      <Button type="submit" loading={review.isPending} disabled={!reason.trim() || (!cover && !ot && !override)}>Save decision</Button>
-    </form>
-  </Dialog>
 }
 
 function AttendanceSetup({ company, companyCode, year, admin, supervisor, groupAdmin, settings }: {
@@ -573,7 +623,7 @@ function AttendanceSetup({ company, companyCode, year, admin, supervisor, groupA
   function submit(event: FormEvent<HTMLFormElement>, url: string) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
-    if (url === 'settings') save.mutate({ url, body: { mode: data.get('mode'), effective_date: data.get('effective_date') } })
+    if (url === 'settings') save.mutate({ url, body: { mode: data.get('mode'), effective_date: data.get('effective_date'), auto_prepare: data.get('auto_prepare') === 'on' } })
     if (url === 'assignments' && assignmentUid != null) save.mutate({ url, body: {
       device_id: selectedDevice, employee_id: employee,
       device_user_id: formatFingerprintUid(assignmentUid), remove: endAssignment,
@@ -587,8 +637,10 @@ function AttendanceSetup({ company, companyCode, year, admin, supervisor, groupA
         <option value="preview">Payroll preview</option><option value="payroll">Payroll enabled</option>
       </select></Field>
       <Field label="Effective date"><Input type="date" name="effective_date" value={effective || settings?.effective_date || localIsoDate()} onChange={(event) => setEffective(event.target.value)} required /></Field>
+      <label><input type="checkbox" name="auto_prepare" defaultChecked={settings?.auto_prepare === true} /> Automatically prepare completed fingerprint shifts while a supervisor is using Attendance or Daily Work</label>
       <Button type="submit" loading={save.isPending}>Save attendance settings</Button>
     </form>}
+    <AttendanceRulesEditor company={company} admin={admin} />
     {admin && <SectionTitle title="Shared fingerprint configuration (CK & AR)" />}
     {admin && <Field label="Terminal identifier"><Input readOnly={!groupAdmin} value={selectedDevice} onChange={(event) => {
       setDevice(event.target.value); setToken(''); setUidDraft(null); setEndAssignment(false)
@@ -630,9 +682,32 @@ function AttendanceSetup({ company, companyCode, year, admin, supervisor, groupA
         loading={save.isPending}>{endAssignment ? 'End UID assignment' : 'Save fingerprint assignment'}</Button>
     </form>}
     {supervisor && <form className="form-grid" onSubmit={(event) => submit(event, 'leave-opening')}>
-      <Field label={'Leave already used in ' + year}><Input type="number" name="days_used" min="0" max="21" required /></Field>
+      <Field label={'Leave already used in ' + year}><Input type="number" name="days_used" min="0" max="366" required /></Field>
       <Button type="submit" disabled={!employee} loading={save.isPending}>Save opening leave usage</Button>
     </form>}
     {save.error && <ErrorState error={save.error} />}
   </div>
+}
+
+function ResolvePunch({punch,onClose}:{punch:AttendancePunch;onClose:()=>void}) {
+  const [employee,setEmployee]=useState('')
+  const [reason,setReason]=useState('')
+  const client=useQueryClient()
+  const toast=useToast()
+  const save=useMutation({
+    mutationFn:()=>api.post('/attendance/punches/'+punch.id+'/resolve',{employee_id:employee,reason}),
+    onSuccess:async()=>{
+      await Promise.all(['attendance-punches','attendance-punch-pairs','attendance-history','attendance-overview','fingerprint-device-management'].map(key=>client.invalidateQueries({queryKey:[key]})))
+      toast.success('Fingerprint scan assigned')
+      onClose()
+    },
+  })
+  return <Dialog open title="Resolve fingerprint scan" description={'UID '+formatFingerprintUid(punch.device_user_id)+' · '+new Date(punch.punch_at).toLocaleString()} onClose={onClose} closeDisabled={save.isPending}>
+    <form className="form-stack" onSubmit={event=>{event.preventDefault();save.mutate()}}>
+      <RemoteSelect<Employee> label="Employee" endpoint="/employees" queryKey="resolve-fingerprint-employee" value={employee} onChange={setEmployee} optionValue={row=>row.id} optionLabel={row=>row.name} />
+      <Field label="Reason" required><Input value={reason} onChange={event=>setReason(event.target.value)} maxLength={500} required /></Field>
+      {save.isError&&<ErrorState error={save.error}/>}
+      <Button type="submit" disabled={!employee||!reason.trim()} loading={save.isPending}>Assign scan</Button>
+    </form>
+  </Dialog>
 }

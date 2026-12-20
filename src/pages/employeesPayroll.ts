@@ -1,3 +1,4 @@
+import { attendancePayrollTypes } from '../lib/attendance'
 import { numberValue } from '../lib/format'
 import type { Employee, Payroll, PayrollDefaultComponent } from '../types/api'
 
@@ -97,6 +98,7 @@ export function seedPayrollForEmployee(employee: Employee): EmployeePayrollSeed 
   }
 
   for (const component of validDefaults(employee.payroll_defaults?.earnings)) {
+    if (attendancePayrollTypes.has(component.type.trim().toLowerCase())) continue
     const amount = roundMoney(numberValue(component.amount))
     addUnique(earnings, {
       type: component.type.trim(),
@@ -109,6 +111,7 @@ export function seedPayrollForEmployee(employee: Employee): EmployeePayrollSeed 
   }
 
   for (const component of validDefaults(employee.payroll_defaults?.deductions)) {
+    if (component.type.trim().toLowerCase() === 'salary_advance' || attendancePayrollTypes.has(component.type.trim().toLowerCase())) continue
     addUnique(deductions, adjustmentFromDefault(component))
   }
   for (const component of validDefaults(employee.payroll_defaults?.employer_contributions)) {

@@ -597,6 +597,8 @@ const payroll = z
     manual_piecework_ids: uniqueIds(500),
     overtime_ids: uniqueIds(500),
     daily_target_ids: uniqueIds(500),
+    expected_totals: z.object({ gross: money, deductions: money, contributions: money, net: money }).strict().optional(),
+    replace_id: uuid.optional(),
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -715,7 +717,7 @@ const adminUser = z
     display_name: text(200),
     temporary_password: trim(z.string().min(10).max(72)),
     company_access: z.enum(['CK', 'AR', 'BOTH']),
-    role_codes: z.array(z.enum(['admin', 'accountant', 'operations', 'payroll', 'viewer'])),
+    role_codes: z.array(z.enum(['admin', 'accountant', 'operations', 'payroll', 'supervisor', 'data_entry', 'viewer'])),
     is_super_admin: z.boolean().default(false),
   })
   .strict()
@@ -764,6 +766,7 @@ export const schemas = {
   quotation,
   salePayment,
   payroll,
+  payrollPreview: payroll,
   payrollPayment,
   adjustment,
   journal,

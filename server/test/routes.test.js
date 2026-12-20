@@ -4,6 +4,9 @@ import { routeManifest } from '../routes.js'
 
 const expected = `
 GET /health/live
+GET /attendance/reviews
+GET /attendance/roster
+GET /attendance/rules
 GET /attendance/settings
 GET /attendance/history
 GET /attendance/days
@@ -24,6 +27,10 @@ GET /attendance/device-management
 POST /attendance/reconciliation/preview
 POST /attendance/reconciliation/replay
 POST /attendance/fingerprint/collector
+POST /attendance/roster
+POST /attendance/rules
+POST /attendance/bulk-absence
+POST /attendance/prepare
 POST /attendance/settings
 POST /attendance/days/:id/review
 POST /attendance/leave-opening
@@ -117,6 +124,7 @@ DELETE /sales/:sale_id/payments/:payment_id
 GET /payroll-outstanding
 GET /payroll
 GET /payroll/:payroll_id
+POST /payroll/preview
 POST /payroll
 PATCH /payroll/:payroll_id
 DELETE /payroll/:payroll_id

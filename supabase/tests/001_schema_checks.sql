@@ -220,11 +220,12 @@ begin
   ) then
     raise exception 'Missing company-scoped live-invoice uniqueness index';
   end if;
-  if not exists (
+  -- Multiple designated group administrators are supported by the restored RBAC migration.
+  if exists (
     select 1 from pg_catalog.pg_indexes
     where schemaname = 'public' and indexname = 'profiles_one_super_admin_idx'
   ) then
-    raise exception 'Missing unique group super-administrator index';
+    raise exception 'Legacy single group-administrator index still exists';
   end if;
   if pg_catalog.to_regclass('public.conversion_types') is null then
     raise exception 'Missing public.conversion_types';
@@ -272,7 +273,7 @@ begin
   end if;
   if pg_catalog.strpos(
     pg_catalog.pg_get_functiondef(
-      pg_catalog.to_regprocedure('private.perform_operation_v2(text,jsonb,uuid)')
+      pg_catalog.to_regprocedure('private.perform_operation_before_adjustable_target_hours(text,jsonb,uuid)')
     ),
     'piecework-rate-type:'
   ) = 0 then

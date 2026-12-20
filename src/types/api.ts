@@ -288,6 +288,7 @@ export interface EmployeeCompensationHistory extends JsonRecord {
   effective_from: string
   pay_model: 'monthly' | 'daily' | 'hybrid' | 'piecework'
   monthly_rate?: Numeric | null
+  monthly_incentive?: Numeric | null
   daily_rate?: Numeric | null
   ot_rate?: Numeric | null
   standard_hours_per_day?: Numeric | null
@@ -475,12 +476,48 @@ export interface FingerprintSyncJob extends JsonRecord {
 export interface AttendanceSettings extends JsonRecord {
   company_id: Id
   mode: 'off' | 'attendance' | 'preview' | 'payroll'
+  auto_prepare?: boolean
   effective_date: string
+}
+
+export interface AttendanceReviewEvent extends JsonRecord {
+  id: Id
+  actor_name: string
+  reason: string
+  before_deduction: Numeric
+  after_deduction: Numeric
+  before_outcome: string
+  after_outcome: string
+  overtime_decision?: string | null
+  reviewed_at: string
+}
+
+export interface EmployeeShiftRoster extends JsonRecord {
+  employee_id: Id
+  work_date: string
+  scheduled_shift: 'day' | 'night'
+}
+
+export interface AttendanceRule extends JsonRecord {
+  company_id: Id
+  effective_date: string
+  rounding_minutes: number
+  salary_divisor: number
+  no_pay_rate: Numeric
+  annual_leave: number
+}
+
+export interface VerifiedPayrollTotals {
+  gross: number
+  deductions: number
+  contributions: number
+  net: number
 }
 
 export interface AttendanceDay extends JsonRecord {
   id: Id
   daily_work_id: Id
+  punch_ids?: Id[]
   employee_id: Id
   employee_name: string
   work_date: string
@@ -492,9 +529,16 @@ export interface AttendanceDay extends JsonRecord {
   late_minutes: number
   half_hours: number
   hourly_rate: Numeric
+  calculated_deduction: Numeric
+  override_deduction: Numeric | null
   deduction: Numeric
   ot_minutes: number
   ot_approved: boolean
+  ot_reviewed?: boolean
+  ot_pending?: boolean
+  target_pending?: boolean
+  deductible_minutes?: number
+  no_pay_rate?: Numeric
   overtime_amount: Numeric
   leave_remaining: Numeric | null
   claimed_payroll_id: Id | null
@@ -507,6 +551,7 @@ export interface AttendanceDay extends JsonRecord {
 
 export interface AttendanceHistoryEntry {
   id: Id
+  employee_id?: Id
   work_date: string
   employee_name: string
   in_time: string | null
@@ -631,6 +676,10 @@ export interface AttendancePunchPair {
 }
 
 export interface DailyWork extends JsonRecord {
+  attendance_day_id?: Id | null
+  attendance_outcome?: AttendanceDay['outcome'] | null
+  attendance_claimed_payroll_id?: Id | null
+  target_pending?: boolean
   id: Id
   reference_no: string
   employee_id: Id

@@ -31,8 +31,8 @@ import {
 } from 'lucide-react'
 import { z } from 'zod/v3'
 import { api, getActiveCompanyId } from '../lib/api'
-import { AttendanceWorkspace, useAttendanceSettings, type AttendancePrefill } from '../components/AttendanceWorkspace'
-import { attendancePayrollTypes, calculateAttendance, formatFingerprintUid, isFingerprintCheckoutWithinShift, lateAmount } from '../lib/attendance'
+import { AttendanceWorkspace, FingerprintPunchSuggestions, useAttendanceSettings, useAttendanceRules, type AttendancePrefill } from '../components/AttendanceWorkspace'
+import { attendancePayrollTypes, attendanceRuleForDate, deductibleHours, calculateAttendance, formatFingerprintUid, isFingerprintCheckoutWithinShift, lateAmount } from '../lib/attendance'
 import { supabase } from '../lib/supabase'
 import { dateForFiscalYear, monthForFiscalYear } from '../lib/fiscalYear'
 import {
@@ -52,8 +52,10 @@ import { normalizeWhatsAppPhone } from '../lib/salesInvoice'
 import type {
   AttendanceDay,
   AttendanceSettings,
+  VerifiedPayrollTotals,
   DailyWork,
   Employee,
+  EmployeeCompensationHistory,
   FingerprintAssignment,
   FingerprintDeviceManagement,
   FingerprintSyncJob,
@@ -81,6 +83,7 @@ import {
   ShiftSettingsPanel,
 } from '../components/StaffWorkflow'
 import { ActionMenu } from '../components/ActionMenu'
+import { DailyWorkList } from '../components/attendance/DailyWorkList'
 import { payrollEmployeeDisplay } from './employeesPayroll'
 import {
   Badge,
@@ -174,7 +177,7 @@ const staffOptions = {
 }
 const lineTypes = {
   earning: ['monthly_salary', 'attendance_allowance', 'transport_allowance', 'meal_allowance', 'bonus', 'commission'],
-  deduction: ['employee_epf', 'salary_advance', 'loan_repayment', 'no_pay', 'tax', 'other_deduction'],
+  deduction: ['employee_epf', 'loan_repayment', 'tax', 'other_deduction'],
   contribution: ['employer_epf', 'employer_etf', 'insurance', 'other_contribution'],
 }
 const payrollAccounts = {
@@ -423,6 +426,8 @@ export function EmployeesPage() {
   const { year, me } = useAppContext()
   const admin = me.permission_codes.includes('system.admin')
   const canWriteWork = admin || me.permission_codes.includes('employees.write')
+  const canWritePayroll = admin || me.permission_codes.includes('payroll.write')
+  const canManageEmployees = admin || me.permission_codes.includes('employees.manage') || (canWriteWork && !(me.role_codes ?? []).some(role => role === 'supervisor' || role === 'data_entry'))
   const attendanceSupervisor = admin || me.permission_codes.includes('attendance.supervise')
   const attendanceAccess = canWriteWork || attendanceSupervisor || me.permission_codes.includes('payroll.read')
   const canReadEmployees = canWriteWork || me.permission_codes.includes('employees.read')
@@ -455,6 +460,7 @@ export function EmployeesPage() {
   const [dailyLogEmployee, setDailyLogEmployee] = useState<Employee | null>(null)
   const [employeeProfile, setEmployeeProfile] = useState<Employee | null>(null)
   const [advanceOpen, setAdvanceOpen] = useState(false)
+  const [advanceDate, setAdvanceDate] = useState<string | undefined>()
   const [advancePrefillEmployee, setAdvancePrefillEmployee] = useState<Employee | null>(null)
   const [reverseAdvance, setReverseAdvance] = useState<SalaryAdvance | null>(null)
   const [payrollOpen, setPayrollOpen] = useState(false)
@@ -762,6 +768,7 @@ export function EmployeesPage() {
     onSuccess: async () => {
       setAdvanceOpen(false)
       setAdvancePrefillEmployee(null)
+      setAdvanceDate(undefined)
       await invalidate()
       toast.success(
         'Salary advance recorded',
@@ -800,6 +807,7 @@ export function EmployeesPage() {
     }: {
       id?: string | undefined
       body: Omit<PayrollValues, 'claim_ids'> & {
+        expected_totals?: VerifiedPayrollTotals
         daily_work_ids: string[]
         conversion_worker_ids: string[]
         manual_piecework_ids: string[]
@@ -911,10 +919,12 @@ export function EmployeesPage() {
     { value: 'employees' as const, label: 'Employees', icon: Users },
     ...(attendanceAccess ? [{ value: 'attendance' as const, label: 'Attendance', icon: CalendarCheck }] : []),
     { value: 'daily-work' as const, label: 'Work & OT', icon: Clock3 },
-    { value: 'advances' as const, label: 'Advances', icon: WalletCards },
-    { value: 'payroll' as const, label: 'Payroll', icon: ReceiptText },
-    { value: 'report' as const, label: 'Reports', icon: FileBarChart },
-    { value: 'shift-settings' as const, label: 'Settings', icon: Settings2 },
+    ...(canWritePayroll || me.permission_codes.includes('payroll.read') ? [
+      { value: 'advances' as const, label: 'Advances', icon: WalletCards },
+      { value: 'payroll' as const, label: 'Payroll', icon: ReceiptText },
+      { value: 'report' as const, label: 'Reports', icon: FileBarChart },
+    ] : []),
+    ...(canManageEmployees ? [{ value: 'shift-settings' as const, label: 'Settings', icon: Settings2 }] : []),
   ]
 
   const directory = employeesQuery.data?.allRows
@@ -962,25 +972,26 @@ export function EmployeesPage() {
           onStatusChange={(value) => { setEmployeeStatus(value); setPage(1) }}
           onShiftChange={(value) => { setEmployeeShift(value); setPage(1) }}
           onPayModelChange={(value) => { setEmployeePayModel(value); setPage(1) }}
-          onAdd={() => {
+          onAdd={canManageEmployees ? () => {
             setReactivatingEmployee(false)
             setEditingEmployee(null)
             setEmployeeOpen(true)
-          }}
+          } : undefined}
           onLog={setDailyLogEmployee}
           onProfile={setEmployeeProfile}
-          onAdvance={(employee) => {
+          onAdvance={canWritePayroll ? (employee) => {
             setAdvancePrefillEmployee(employee)
+            setAdvanceDate(undefined)
             setAdvanceOpen(true)
-          }}
+          } : undefined}
           onOvertime={setOvertimeEmployee}
-          onEdit={(row) => {
+          onEdit={canManageEmployees ? (row) => {
             setReactivatingEmployee(false)
             setEditingEmployee(row)
             setEmployeeOpen(true)
-          }}
-          onDelete={canWriteWork ? setDeleteEmployee : undefined}
-          onReactivate={canWriteWork ? row => {
+          } : undefined}
+          onDelete={canManageEmployees ? setDeleteEmployee : undefined}
+          onReactivate={canManageEmployees ? row => {
             setReactivatingEmployee(true)
             setEditingEmployee(row)
             setEmployeeOpen(true)
@@ -992,14 +1003,20 @@ export function EmployeesPage() {
           fingerprintSubmitting={syncFingerprint.isPending ? syncFingerprint.variables?.id : undefined}
           fingerprintAssignments={fingerprintAssignments.data?.items}
           fingerprintManagement={fingerprintManagement.data}
-          onFingerprintSync={canWriteWork && fingerprintSettings.data ? (employee) => syncFingerprint.mutate(employee) : undefined}
+          onFingerprintSync={canManageEmployees && fingerprintSettings.data ? (employee) => syncFingerprint.mutate(employee) : undefined}
         />
       ) : null}
       {tab === 'daily-work' ? (
+        <>
+        {attendanceAccess && attendanceSettings.data && attendanceSettings.data.mode !== 'off' && <Card>
+          <FingerprintPunchSuggestions company={me.active_company_id} year={year} canWrite={canWriteWork} onOpen={openAttendanceWork} unrecordedOnly canPrepare={canWriteWork && attendanceSupervisor} autoPrepare={attendanceSettings.data.auto_prepare === true} />
+        </Card>}
         <DailyWorkList
           query={dailyWorkQuery}
           page={page}
           setPage={setPage}
+          canWrite={canWriteWork}
+          supervisor={attendanceSupervisor}
           onAdd={() => {
             setEditingWork(null)
             setWorkOpen(true)
@@ -1010,6 +1027,7 @@ export function EmployeesPage() {
           }}
           onReverse={setReverseWork}
         />
+        </>
       ) : null}
       {tab === 'overtime' ? (
         <OvertimeList
@@ -1031,6 +1049,7 @@ export function EmployeesPage() {
       ) : null}
       {tab === 'advances' ? (
         <SalaryAdvancesList
+          canWrite={canWritePayroll}
           query={advancesQuery}
           page={page}
           setPage={setPage}
@@ -1041,6 +1060,7 @@ export function EmployeesPage() {
           }}
           onAdd={() => {
             setAdvancePrefillEmployee(null)
+            setAdvanceDate(undefined)
             setAdvanceOpen(true)
           }}
           onReverse={setReverseAdvance}
@@ -1071,6 +1091,7 @@ export function EmployeesPage() {
       ) : null}
       {tab === 'payroll' || tab === 'report' ? (
         <PayrollList
+          canWrite={canWritePayroll}
           query={tab === 'report' ? reportQuery : payrollQuery}
           page={page}
           setPage={setPage}
@@ -1126,6 +1147,7 @@ export function EmployeesPage() {
         company={me.active_company_id}
         supervisor={attendanceSupervisor}
         onEdit={canWriteWork ? (work, attendance) => {
+          if (attendance && !attendanceSupervisor) return
           setDailyLogEmployee(null)
           setWorkPrefill(undefined)
           setEditingWork(work)
@@ -1145,7 +1167,14 @@ export function EmployeesPage() {
         record={editingWork}
         attendanceRecord={attendanceRecord}
         settings={attendanceSettings.data}
+        settingsUnavailable={attendanceSettings.isPending || attendanceSettings.isError}
         prefill={workPrefill}
+        canReadCompensation={me.permission_codes.includes('payroll.read')}
+        onAdvance={canWritePayroll ? (employee, date) => {
+          setAdvancePrefillEmployee(employee)
+          setAdvanceDate(date)
+          setAdvanceOpen(true)
+        } : undefined}
         mutation={workMutation}
         onClose={() => {
           setWorkOpen(false)
@@ -1192,10 +1221,12 @@ export function EmployeesPage() {
         open={advanceOpen}
         year={year}
         initialEmployee={advancePrefillEmployee}
+        initialDate={advanceDate}
         mutation={salaryAdvanceMutation}
         onClose={() => {
           setAdvanceOpen(false)
           setAdvancePrefillEmployee(null)
+          setAdvanceDate(undefined)
         }}
       />
       <PayrollDialog
@@ -1360,12 +1391,12 @@ function EmployeeList({
   onStatusChange: (value: string) => void
   onShiftChange: (value: string) => void
   onPayModelChange: (value: string) => void
-  onAdd: () => void
+  onAdd?: (() => void) | undefined
   onLog: (employee: Employee) => void
   onProfile: (employee: Employee) => void
-  onAdvance: (employee: Employee) => void
+  onAdvance?: ((employee: Employee) => void) | undefined
   onOvertime: (employee: Employee) => void
-  onEdit: (employee: Employee) => void
+  onEdit?: ((employee: Employee) => void) | undefined
   onDelete?: ((employee: Employee) => void) | undefined
   onReactivate?: ((employee: Employee) => void) | undefined
   onFingerprintSync?: ((employee: Employee) => void) | undefined
@@ -1383,10 +1414,10 @@ function EmployeeList({
       <SectionTitle
         title={`Employees${query.data ? ` (${query.data.total})` : ''}`}
         description="Employee profiles, compensation and fingerprint enrollment."
-        actions={
+        actions={onAdd ?
           <Button icon={Plus} onClick={onAdd}>
             New employee
-          </Button>
+          </Button> : undefined
         }
       />
       <div className="toolbar">
@@ -1487,7 +1518,7 @@ function EmployeeList({
                         <Button size="small" variant="ghost" icon={UserRound} onClick={() => onProfile(row)}>
                           Profile
                         </Button>
-                        <Button
+                        {onAdvance && <Button
                           size="small"
                           variant="ghost"
                           icon={WalletCards}
@@ -1495,13 +1526,13 @@ function EmployeeList({
                           onClick={() => onAdvance(row)}
                         >
                           Record advance
-                        </Button>
+                        </Button>}
                         <Button size="small" variant="ghost" icon={Clock3} onClick={() => onOvertime(row)}>
                           OT details
                         </Button>
-                        <Button size="small" variant="ghost" icon={Pencil} onClick={() => onEdit(row)}>
+                        {onEdit && <Button size="small" variant="ghost" icon={Pencil} onClick={() => onEdit(row)}>
                           Edit
-                        </Button>
+                        </Button>}
                         {row.status === 'active' && onDelete && <Button size="small" variant="ghost" icon={Trash2}
                           onClick={() => onDelete(row)}>Deactivate / remove</Button>}
                         {row.status === 'inactive' && onReactivate && <Button size="small" variant="ghost" icon={RotateCcw}
@@ -1710,150 +1741,6 @@ function EmployeeOvertimeDialog({
         />
       )}
     </Dialog>
-  )
-}
-
-function DailyWorkList({
-  query,
-  page,
-  setPage,
-  onAdd,
-  onEdit,
-  onReverse,
-}: {
-  query: ReturnType<typeof useQuery<Page<DailyWork>>>
-  page: number
-  setPage: (page: number) => void
-  onAdd: () => void
-  onEdit: (work: DailyWork) => void
-  onReverse: (work: DailyWork) => void
-}) {
-  const rows = query.data?.items ?? []
-  return (
-    <Card>
-      <SectionTitle
-        title="Daily Work · adjustable target hours"
-        description="Hourly Target is Monthly Incentive ÷ 200. Daily Target is Target Hours × Hourly Target, with a maximum of 8 hours."
-        actions={
-          <Button icon={Plus} onClick={onAdd}>
-            Record Daily Target
-          </Button>
-        }
-      />
-      {query.isLoading ? (
-        <LoadingState />
-      ) : query.isError ? (
-        <ErrorState error={query.error} onRetry={() => void query.refetch()} />
-      ) : rows.length ? (
-        <>
-          <TableWrap>
-            <table>
-              <thead>
-                <tr>
-                  <th>Date / reference</th>
-                  <th>Employee</th>
-                  <th>Attendance</th>
-                  <th>In / Out</th>
-                  <th className="numeric">Working hours</th>
-                  <th>Daily activity</th>
-                  <th className="numeric">Target hours</th>
-                  <th className="numeric">Hourly Target</th>
-                  <th className="numeric">Daily Target</th>
-                  <th className="numeric">Target %</th>
-                  <th className="numeric">Target amount</th>
-                  <th>Payroll / status</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => {
-                  const claimed = Boolean(row.claimed_payroll_id || row.claimed_payroll_reference)
-                  return (
-                    <tr key={row.id}>
-                      <td data-label="Date / reference">
-                        <strong className="mono">{row.reference_no}</strong>
-                        <span className="table-subtext">{shortDate(row.work_date)}</span>
-                      </td>
-                      <td data-label="Employee">
-                        <strong>{row.employee_name || row.employee_id.slice(0, 8)}</strong>
-                        <span className="table-subtext">{row.employee_no || 'Employee'}</span>
-                      </td>
-                      <td data-label="Attendance">
-                        <Badge tone={row.is_absent ? 'danger' : row.is_late ? 'warning' : 'success'}>
-                          {row.is_absent ? 'Absent' : row.is_late ? 'Late' : 'Present'}
-                        </Badge>
-                      </td>
-                      <td data-label="In / Out">
-                        {row.is_absent ? '—' : `${timeInputValue(row.in_time)} / ${timeInputValue(row.out_time)}`}
-                      </td>
-                      <td className="numeric" data-label="Working hours">
-                        {quantity(row.total_hours, 2)}h
-                        <span className="table-subtext">
-                          Day {quantity(row.day_hours, 2)}h · OT {quantity(row.night_ot_hours, 2)}h
-                        </span>
-                      </td>
-                      <td data-label="Activity">{row.activity || '—'}</td>
-                      <td className="numeric" data-label="Target hours">{quantity(row.target_hours, 2)}</td>
-                      <td className="numeric" data-label="Hourly target">{money(row.hourly_target)}</td>
-                      <td className="numeric" data-label="Daily target">{money(row.daily_target)}</td>
-                      <td className="numeric" data-label="Target percent">{quantity(row.target_percent, 2)}%</td>
-                      <td className="numeric" data-label="Target amount">
-                        <strong>{money(row.target_amount)}</strong>
-                      </td>
-                      <td data-label="Payroll / status">
-                        {row.claimed_payroll_reference || (claimed ? 'Claimed' : 'Not claimed')}
-                        <span className="table-subtext">
-                          <Badge tone={statusTone(claimed ? 'partial' : row.status)}>
-                            {titleCase(claimed ? 'claimed' : row.status)}
-                          </Badge>
-                        </span>
-                      </td>
-                      <td data-label="Actions">
-                        <ActionMenu>
-                          <Button
-                            size="small"
-                            variant="ghost"
-                            icon={Pencil}
-                            disabled={claimed || row.status === 'reversed'}
-                            onClick={() => onEdit(row)}
-                          >
-                            Correct
-                          </Button>
-                          <Button
-                            size="small"
-                            variant="ghost"
-                            icon={RotateCcw}
-                            disabled={claimed || row.status === 'reversed'}
-                            onClick={() => onReverse(row)}
-                          >
-                            Reverse
-                          </Button>
-                        </ActionMenu>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </TableWrap>
-          <Pagination
-            page={page}
-            pages={query.data?.pages ?? 0}
-            total={query.data?.total ?? 0}
-            onChange={setPage}
-          />
-        </>
-      ) : (
-        <EmptyState
-          message="No Daily Target records exist for this year."
-          action={
-            <Button icon={Plus} onClick={onAdd}>
-              Record first Daily Target
-            </Button>
-          }
-        />
-      )}
-    </Card>
   )
 }
 
@@ -2092,6 +1979,7 @@ interface PayrollListProps {
   search: string
   setSearch: (value: string) => void
   report: boolean
+  canWrite: boolean
   paymentStatus: string
   payModel: string
   onPaymentStatusChange: (value: string) => void
@@ -2114,6 +2002,7 @@ function PayrollList({
   search,
   setSearch,
   report,
+  canWrite,
   paymentStatus, payModel, onPaymentStatusChange, onPayModelChange,
   reportMonth,
   onReportMonthChange,
@@ -2158,7 +2047,7 @@ function PayrollList({
                 </Button>
               </div>
             ) : (
-              <Button icon={Plus} onClick={onAdd}>
+              <Button icon={Plus} disabled={!canWrite} onClick={onAdd}>
                 New payroll
               </Button>
             )
@@ -2277,7 +2166,7 @@ function PayrollList({
                                 size="small"
                                 variant="ghost"
                                 icon={Banknote}
-                                disabled={row.status === 'reversed'}
+                                disabled={!canWrite || row.status === 'reversed'}
                                 onClick={() => onPayment(row)}
                               >
                                 Payments
@@ -2286,7 +2175,7 @@ function PayrollList({
                                 size="small"
                                 variant="ghost"
                                 icon={Pencil}
-                                disabled={row.status === 'reversed'}
+                                disabled={!canWrite || row.status === 'reversed'}
                                 onClick={() => onEdit(row)}
                               >
                                 Correct
@@ -2295,7 +2184,7 @@ function PayrollList({
                                 size="small"
                                 variant="ghost"
                                 icon={RotateCcw}
-                                disabled={row.status === 'reversed'}
+                                disabled={!canWrite || row.status === 'reversed'}
                                 onClick={() => onReverse(row)}
                               >
                                 Reverse
@@ -2968,8 +2857,11 @@ function DailyWorkDialog({
   record,
   attendanceRecord: providedAttendance,
   settings,
+  settingsUnavailable,
   prefill,
   mutation,
+  onAdvance,
+  canReadCompensation,
   onClose,
 }: {
   open: boolean
@@ -2977,11 +2869,15 @@ function DailyWorkDialog({
   record: DailyWork | null
   attendanceRecord: AttendanceDay | null
   settings?: AttendanceSettings | undefined
+  settingsUnavailable: boolean
   prefill?: AttendancePrefill | undefined
   mutation: ReturnType<typeof useMutation<MutationReceipt, Error, { id?: string | undefined; body: DailyWorkValues }>>
+  canReadCompensation: boolean
+  onAdvance?: ((employee: Employee, date: string) => void) | undefined
   onClose: () => void
 }) {
   const [employee, setEmployee] = useState<Employee | null>(null)
+  const [recordAdvance, setRecordAdvance] = useState(false)
   const company = getActiveCompanyId() || ''
   const existingAttendance = useQuery({
     queryKey: ['attendance-days', company, record?.id, 'edit'],
@@ -3023,14 +2919,38 @@ function DailyWorkDialog({
   const activeEmployee = employee ?? recordEmployeeQuery.data ?? null
   const workDate = form.watch('work_date')
   const modern = !!attendanceRecord || (!!settings && settings.mode !== 'off' && workDate >= settings.effective_date)
+  const historicalDate = !!activeEmployee?.pay_effective_from && workDate < activeEmployee.pay_effective_from
+  const compensationQuery = useQuery({
+    queryKey: ['employee-compensation', company, activeEmployee?.id, workDate],
+    queryFn: ({ signal }) => fetchStaffRows<EmployeeCompensationHistory>(
+      '/employees/' + activeEmployee!.id + '/compensation-history', { to_date: workDate }, signal),
+    enabled: open && modern && historicalDate && canReadCompensation && !attendanceRecord,
+    select: (rows) => [...rows].sort((a, b) => b.effective_from.localeCompare(a.effective_from)
+      || (b.changed_at ?? '').localeCompare(a.changed_at ?? ''))[0],
+  })
+  const rules = useAttendanceRules(company, open && modern, workDate)
+  const rule = attendanceRuleForDate(rules.data?.items, workDate)
   const choice = form.watch('attendance_choice') ?? (form.watch('is_absent') ? 'absent' : 'present')
   const roster = activeEmployee?.shift?.trim().toLowerCase()
   const scheduledShift = form.watch('scheduled_shift')
+  const rosterAssignment = useQuery({
+    queryKey: ['attendance-roster', company, activeEmployee?.id, workDate],
+    queryFn: ({signal}) => api.list<{ scheduled_shift: 'day' | 'night' }>('/attendance/roster', {
+      employee_id: activeEmployee!.id, from_date: workDate, to_date: workDate, page_size: 1,
+    }, signal),
+    enabled: open && modern && !!activeEmployee?.id && !record && !prefill,
+  })
+  useEffect(() => {
+    const assigned = rosterAssignment.data?.items[0]?.scheduled_shift
+    if (!record && !prefill && rosterAssignment.isSuccess && !form.formState.dirtyFields.scheduled_shift) form.setValue('scheduled_shift', assigned)
+  }, [rosterAssignment.data, rosterAssignment.isSuccess, form, record, prefill])
+  const requiresShift = modern && (roster === 'rotating' || roster === 'flexible') && choice === 'present'
   const night = (scheduledShift || roster) === 'night'
   const absenceNotice = form.watch('absence_notice')
   useEffect(() => {
     if (!open) return
     setEmployee(null)
+    setRecordAdvance(false)
     form.reset({
       employee_id: record?.employee_id ?? prefill?.employeeId ?? '',
       work_date: record?.work_date ?? prefill?.date ?? dateForFiscalYear(year, localIsoDate()),
@@ -3072,12 +2992,16 @@ function DailyWorkDialog({
     || (clockMinutes(shiftEnd) > clockMinutes(shiftStart) && !!inTime && !!outTime && clockMinutes(outTime) < clockMinutes(inTime))
   )
   const previewOutTime = checkoutOutsideShift || checkingFingerprintShift ? '' : outTime
-  const attendancePreview = calculateAttendance(isAbsent ? '' : inTime, previewOutTime, effectiveShift, night)
+  const attendancePreview = calculateAttendance(isAbsent ? '' : inTime, previewOutTime, effectiveShift, night, rule.rounding_minutes)
   const worked = isAbsent ? { total: 0, day: 0, ot: 0 } : modern ? attendancePreview : workHourBreakdown(inTime, previewOutTime, shift)
-  const previousHourlyRate = attendanceRecord?.scheduled_shift === (night ? 'night' : 'day') ? attendanceRecord.hourly_rate : undefined
+  const previousHourlyRate = attendanceRecord?.outcome === 'present' ? attendanceRecord.hourly_rate : undefined
   const lateDeduction = previousHourlyRate != null
-    ? Math.round(attendancePreview.blocks * numberValue(previousHourlyRate) * 50) / 100
-    : lateAmount(attendancePreview.blocks, activeEmployee)
+    ? Math.round(attendancePreview.blocks * numberValue(previousHourlyRate) * rule.rounding_minutes / 60 * 100) / 100
+    : historicalDate
+      ? compensationQuery.data?.monthly_incentive != null && numberValue(compensationQuery.data.monthly_rate) > 0
+        ? lateAmount(attendancePreview.blocks, { ...activeEmployee, monthly_rate: numberValue(compensationQuery.data.monthly_rate), monthly_incentive: compensationQuery.data.monthly_incentive }, rule.rounding_minutes, rule.salary_divisor)
+        : null
+      : lateAmount(attendancePreview.blocks, activeEmployee, rule.rounding_minutes, rule.salary_divisor)
   useEffect(() => {
     if (isAbsent) {
       form.setValue('target_hours', 0, { shouldValidate: true })
@@ -3087,7 +3011,7 @@ function DailyWorkDialog({
     const maximum = worked.total > 0 ? Math.min(8, worked.total) : 8
     const current = numberValue(form.getValues('target_hours'))
     if (current <= 0 || current > maximum) form.setValue('target_hours', maximum, { shouldValidate: true })
-    if (numberValue(form.getValues('target_percent')) === 0)
+    if (!record && numberValue(form.getValues('target_percent')) === 0)
       form.setValue('target_percent', 100, { shouldValidate: true })
   }, [isAbsent, worked.total])
   const hourlyTarget = numberValue(record?.hourly_target) || numberValue(activeEmployee?.monthly_incentive) / 200
@@ -3096,7 +3020,11 @@ function DailyWorkDialog({
   const targetPercent = numberValue(form.watch('target_percent'))
   const targetAmount = (dailyTarget * targetPercent) / 100
   const submit = () => {
-    if (existingAttendance.isFetching || checkingFingerprintShift || checkoutOutsideShift) return
+    if (settingsUnavailable || existingAttendance.isFetching || checkingFingerprintShift || checkoutOutsideShift || (modern && !rules.isSuccess)) return
+    if (requiresShift && !scheduledShift) {
+      form.setError('scheduled_shift', { message: 'Select the actual shift before saving.' })
+      return
+    }
     if (modern && record && !form.getValues('attendance_reason')?.trim()) {
       form.setError('attendance_reason', { message: 'Enter a reason for the correction.' })
       return
@@ -3119,6 +3047,10 @@ function DailyWorkDialog({
         target_hours: body.is_absent ? 0 : body.target_hours,
         target_percent: body.is_absent ? 0 : body.target_percent,
       },
+    }, {
+      onSuccess: () => {
+        if (recordAdvance && activeEmployee && onAdvance) onAdvance(activeEmployee, body.work_date)
+      },
     }),
     )()
   }
@@ -3127,7 +3059,7 @@ function DailyWorkDialog({
     <Dialog
       open={open}
       title={record ? 'Correct Daily Work' : 'Record Daily Work'}
-      description="Record attendance and In / Out times once. Working hours, Night OT, and Daily Target values are calculated automatically from Shift & OT Settings."
+      description="Record attendance and In / Out times once. Working hours, overtime, and Daily Target values are calculated automatically from Shift & OT Settings."
       size="workspace"
       onClose={onClose}
       closeDisabled={mutation.isPending}
@@ -3136,8 +3068,8 @@ function DailyWorkDialog({
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button loading={mutation.isPending} disabled={existingAttendance.isFetching || checkingFingerprintShift || checkoutOutsideShift} onClick={() => void submit()}>
-            Save Daily Work
+          <Button loading={mutation.isPending} disabled={settingsUnavailable || (modern && !rules.isSuccess) || existingAttendance.isFetching || checkingFingerprintShift || checkoutOutsideShift || (requiresShift && !scheduledShift)} onClick={() => void submit()}>
+            {recordAdvance ? 'Save & record advance' : 'Save Daily Work'}
           </Button>
         </>
       }
@@ -3154,7 +3086,7 @@ function DailyWorkDialog({
             queryKey="daily-work-employee"
             query={{ status: 'active' }}
             value={form.watch('employee_id')}
-            onChange={(value) => form.setValue('employee_id', value, { shouldValidate: true })}
+            onChange={(value) => { form.setValue('employee_id', value, { shouldValidate: true }); form.resetField('scheduled_shift') }}
             onSelectItem={(selected) => setEmployee(selected ?? null)}
             optionValue={(employee) => employee.id}
             optionLabel={(employee) => `${employee.name} · ${employee.employee_no || 'No number'}`}
@@ -3189,10 +3121,10 @@ function DailyWorkDialog({
               <option value="">Select Yes or No</option><option value="true">Yes</option><option value="false">No</option>
             </select>
           </Field>}
-          {modern && !isAbsent && (roster === 'rotating' || roster === 'flexible' || attendanceRecord) && <Field label="Scheduled shift">
-            <select className="input" value={scheduledShift || (night ? 'night' : 'day')}
-              onChange={(event) => form.setValue('scheduled_shift', event.target.value as 'day' | 'night')}>
-              <option value="day">Day</option><option value="night">Night</option>
+          {modern && !isAbsent && (roster === 'rotating' || roster === 'flexible' || attendanceRecord || rosterAssignment.data?.items.length) && <Field label="Scheduled shift" required={requiresShift} error={form.formState.errors.scheduled_shift?.message}>
+            <select className="input" value={scheduledShift || (requiresShift ? '' : night ? 'night' : 'day')}
+              onChange={(event) => form.setValue('scheduled_shift', event.target.value ? event.target.value as 'day' | 'night' : undefined, { shouldDirty: true })}>
+              <option value="">Select actual shift</option><option value="day">Day</option><option value="night">Night</option>
             </select>
           </Field>}
           {!(modern && isAbsent) && <>
@@ -3248,14 +3180,24 @@ function DailyWorkDialog({
             {timeInputValue(shift.night_start)}–{timeInputValue(shift.night_end)} next day
           </p>
         </div>
+        {attendanceRecord?.target_pending && <Card><strong>Daily target review required</strong><p>Enter the actual performance percentage and save the correction.</p></Card>}
+        {settingsUnavailable && <Card>Attendance settings are unavailable. Reload settings before recording work.</Card>}
+        {modern && rules.isError && <ErrorState error={rules.error} onRetry={() => void rules.refetch()} />}
+        {prefill && <Badge tone="success">Fingerprint times</Badge>}
+        {onAdvance && activeEmployee && <Field label="Salary advance">
+          <label className="daily-attendance-toggle">
+            <input type="checkbox" checked={recordAdvance} onChange={(event) => setRecordAdvance(event.target.checked)} />
+            Record a salary advance for this employee and date after saving
+          </label>
+        </Field>}
         {modern && <Card>
           {choice === 'no_pay' || (choice === 'absent' && absenceNotice === false)
-            ? <strong>No Pay · {money(1200)}</strong>
+            ? <strong>No Pay · {money(rule.no_pay_rate)}</strong>
             : choice === 'absent'
               ? <strong>{absenceNotice === undefined ? 'Select notice' : activeEmployee?.employment_type?.trim().toLowerCase() === 'permanent'
                 ? 'Check available annual leave on save' : 'Supervisor covering review on save'}</strong>
-              : <strong>{attendancePreview.late} min late · {attendancePreview.blocks / 2} h deductible
-                {' · '}{attendancePreview.blocks === 0 ? money(0) : lateDeduction === null ? 'Basic salary needs review' : money(lateDeduction)}</strong>}
+              : <strong>{attendancePreview.late} min late · {attendancePreview.blocks * rule.rounding_minutes / 60} h deductible
+                {' · '}{attendancePreview.blocks === 0 ? money(0) : lateDeduction === null ? historicalDate ? 'Historical salary verified on save' : 'Basic salary needs review' : money(lateDeduction)}</strong>}
         </Card>}
         {!(modern && isAbsent) && <div className="daily-target-summary">
           <Card>
@@ -3277,7 +3219,7 @@ function DailyWorkDialog({
             <strong>{quantity(worked.day, 2)}h</strong>
           </Card>
           <Card>
-            <span>Night OT</span>
+            <span>Overtime Hours</span>
             <strong>{quantity(worked.ot, 2)}h</strong>
           </Card>
           <Card>
@@ -3512,6 +3454,7 @@ function PayrollDialog({
       {
         id?: string | undefined
         body: Omit<PayrollValues, 'claim_ids'> & {
+          expected_totals?: VerifiedPayrollTotals
           daily_work_ids: string[]
           conversion_worker_ids: string[]
           manual_piecework_ids: string[]
@@ -3551,6 +3494,9 @@ function PayrollDialog({
   const [payTerms, setPayTerms] = useState<EmployeePayTerms>(() => employeePayTerms(recordEmployee))
   const [editPayTerms, setEditPayTerms] = useState(false)
   const [editorSection, setEditorSection] = useState<PayrollEditorSection>('work')
+  const [verified, setVerified] = useState<{ key: string; totals: VerifiedPayrollTotals } | null>(null)
+  const [verifying, setVerifying] = useState(false)
+  useEffect(() => { setVerified(null) }, [open, record?.id])
 
   const form = useForm<PayrollValues>({
     resolver: zodResolver(payrollSchema) as Resolver<PayrollValues>,
@@ -3672,18 +3618,9 @@ function PayrollDialog({
 
   const salaryAdvancesQuery = useQuery({
     queryKey: ['salary-advances', 'payroll-dialog', employeeId, salaryMonth],
-    queryFn: ({ signal }) =>
-      api.list<SalaryAdvance>(
-        '/salary-advances',
-        {
-          employee_id: employeeId,
-          ...monthRange,
-          page: 1,
-          page_size: 100,
-          descending: false,
-        },
-        signal,
-      ),
+    queryFn: ({ signal }) => fetchStaffRows<SalaryAdvance>('/salary-advances', {
+      employee_id: employeeId, ...monthRange, descending: false,
+    }, signal),
     enabled: open && Boolean(employeeId) && Boolean(monthRange.from_date),
   })
 
@@ -3724,7 +3661,7 @@ function PayrollDialog({
       !claimedElsewhere && item.status !== 'reversed' && (!item.work_date || item.work_date.startsWith(salaryMonth))
     )
   })
-  const salaryAdvanceRows = (salaryAdvancesQuery.data?.items ?? []).filter((item) => {
+  const salaryAdvanceRows = (salaryAdvancesQuery.data ?? []).filter((item) => {
     const claimedByThisPayroll = Boolean(record && item.claimed_payroll_id === record.id)
     return (
       item.status !== 'reversed' &&
@@ -3814,7 +3751,7 @@ function PayrollDialog({
     salaryAdvancesTotal + (postingAttendance ? attendanceDeductionTotal : 0) + watchedDeductions.reduce((sum, item) => sum + numberValue(item.amount), 0)
   const contributionsTotal = watchedContributions.reduce((sum, item) => sum + numberValue(item.amount), 0)
   const grossPreview = manualEarningsTotal + selectedOpenTotal + selectedDailyTargetTotal + selectedOvertimeTotal + (postingAttendance ? attendanceOtTotal : 0)
-  const netPreview = Math.max(0, grossPreview - deductionsTotal)
+  const netPreview = grossPreview - deductionsTotal
   const employerCostPreview = grossPreview + contributionsTotal
 
   const savePayTermsMutation = useMutation({
@@ -3919,8 +3856,20 @@ function PayrollDialog({
       { shouldDirty: true, shouldValidate: true },
     )
 
-  const submit = form.handleSubmit((values) => {
-    if (postingAttendance && (!attendancePayroll.isSuccess || attendanceRows.some((row) => row.outcome === 'pending'))) {
+  const submit = form.handleSubmit(async (values) => {
+    if (!attendanceSettings.isSuccess) {
+      toast.error('Attendance settings unavailable', 'Reload the company settings before verifying payroll.')
+      return
+    }
+    if (values.deductions.some((line) => ['salary_advance', ...attendancePayrollTypes, ...(postingAttendance ? ['no_pay'] : [])].includes(line.type.trim().toLowerCase()))) {
+      toast.error('Automatic deduction', 'Use the attendance or salary advance register for these amounts.')
+      return
+    }
+    if (employeeId && !salaryAdvancesQuery.isSuccess) {
+      toast.error('Salary advances unavailable', 'Load the employee advances before posting payroll.')
+      return
+    }
+    if (postingAttendance && (!attendancePayroll.isSuccess || attendanceRows.some((row) => row.outcome === 'pending' || row.ot_pending || row.target_pending))) {
       toast.error('Review attendance first', 'Resolve pending attendance for this salary month and retry.')
       return
     }
@@ -3945,9 +3894,7 @@ function PayrollDialog({
       account_code: line.account_code || payrollAccounts.contribution[0],
     }))
 
-    mutation.mutate({
-      id: record?.id,
-      body: {
+    const payload = {
         ...base,
         overtime_ids: values.overtime_ids,
         daily_target_ids: values.daily_target_ids,
@@ -3960,8 +3907,26 @@ function PayrollDialog({
           ? retainedConversionWorkerIds
           : ids(['conversion_worker', 'conversion_piecework']),
         manual_piecework_ids: record ? retainedManualPieceworkIds : ids(['manual_piecework', 'daily_work_piecework']),
-      },
-    })
+    }
+    const key = JSON.stringify(payload)
+    if (verified?.key === key) {
+      mutation.mutate({ id: record?.id, body: { ...payload, expected_totals: verified.totals } }, {
+        onError: () => setVerified(null),
+      })
+      return
+    }
+    setVerifying(true)
+    setVerified(null)
+    try {
+      const result = await api.post<{ totals: VerifiedPayrollTotals }, typeof payload & { replace_id?: string }>('/payroll/preview', {
+        ...payload, ...(record ? { replace_id: record.id } : {}),
+      })
+      setVerified({ key, totals: result.totals })
+    } catch (error) {
+      toast.error('Payroll verification failed', error instanceof Error ? error.message : 'Try again.')
+    } finally {
+      setVerifying(false)
+    }
   }, (errors) => {
     if (errors.earnings) setEditorSection('additions')
     else if (errors.deductions) setEditorSection('deductions')
@@ -4004,7 +3969,7 @@ function PayrollDialog({
       description="Select the employee and month, review recorded work and OT, then add only the adjustments that apply."
       size="workspace"
       onClose={onClose}
-      closeDisabled={mutation.isPending || savePayTermsMutation.isPending}
+      closeDisabled={mutation.isPending || savePayTermsMutation.isPending || verifying}
     >
       <style>{`
         .payroll-editor{display:grid;gap:10px;min-width:0;padding-bottom:2px}.payroll-editor__top{display:grid;grid-template-columns:minmax(330px,1.8fr) repeat(4,minmax(145px,.72fr));gap:9px 11px;align-items:end}.payroll-editor__terms{border:1px solid var(--border,#e5e7eb);border-radius:12px;background:#fff;padding:10px 12px}.payroll-editor__terms-head{display:flex;align-items:center;justify-content:space-between;gap:10px}.payroll-editor__terms-values{display:flex;gap:10px 18px;flex-wrap:wrap;margin-top:6px}.payroll-editor__terms-values span{font-size:11.5px;color:var(--text-muted,#64748b)}.payroll-editor__terms-values b{color:var(--text,#111827);margin-left:4px}.payroll-editor__terms-form{display:grid;grid-template-columns:1.1fr repeat(4,minmax(130px,.75fr)) auto;gap:8px 10px;align-items:end;margin-top:9px}.payroll-editor__summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}.payroll-editor__metric{padding:8px 10px;border:1px solid var(--border,#e5e7eb);border-radius:10px;background:#fff}.payroll-editor__metric span{display:block;font-size:10px;color:var(--text-muted,#64748b);margin-bottom:3px}.payroll-editor__metric strong{font-size:14px}.payroll-editor__nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:5px;padding:6px;border:1px solid var(--border,#e5e7eb);border-radius:12px;background:#fff}.payroll-editor__nav button{min-width:0;border:0;background:transparent;color:var(--text-muted,#64748b);font:inherit;font-size:12.5px;font-weight:700;padding:7px 9px;border-radius:8px;cursor:pointer;white-space:normal}.payroll-editor__nav button:hover{background:var(--surface-soft,#f8fafc);color:var(--text,#111827)}.payroll-editor__nav button.active{background:var(--surface-soft,#f1f5f9);color:var(--text,#111827)}.payroll-editor__nav small{margin-left:5px;font-size:9.5px}.payroll-editor__panel{border:1px solid var(--border,#e5e7eb);border-radius:12px;background:#fff;padding:11px 12px;min-width:0}.payroll-work-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.payroll-claim-list{display:grid;gap:6px;padding-right:2px}.payroll-claim{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;border:1px solid var(--border,#e5e7eb);border-radius:9px;padding:7px 9px;background:#fff}.payroll-claim span{min-width:0}.payroll-claim strong,.payroll-claim small{display:block}.payroll-claim small{margin-top:1px;color:var(--text-muted,#64748b);font-size:10.5px}.payroll-editor__footer{position:sticky;bottom:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid var(--border,#e5e7eb);border-radius:11px;background:rgba(255,255,255,.97);backdrop-filter:blur(10px)}.payroll-editor__footer small{display:block;margin-top:1px;color:var(--text-muted,#64748b)}.payroll-editor__actions{display:flex;gap:7px;flex-wrap:wrap}.payroll-line-list{display:grid;gap:7px}.payroll-line-row{display:grid;grid-template-columns:minmax(190px,1.15fr) minmax(220px,1.45fr) minmax(90px,.45fr) minmax(110px,.55fr) minmax(130px,.65fr) 36px;gap:7px 9px;align-items:end;border:1px solid var(--border,#e5e7eb);border-radius:10px;padding:8px 9px}.payroll-line-row--deduction,.payroll-line-row--contribution{grid-template-columns:minmax(200px,1fr) minmax(250px,1.5fr) minmax(140px,.6fr) 36px}.payroll-line-empty{padding:14px;border:1px dashed var(--border,#d1d5db);border-radius:10px;color:var(--text-muted,#64748b);text-align:center}.payroll-panel-actions{display:flex;gap:6px;flex-wrap:wrap}.payroll-subsection-title{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:7px}.payroll-subsection-title h4{margin:0;font-size:13.5px}.payroll-subsection-title span{font-size:10.5px;color:var(--text-muted,#64748b)}@container (max-width:1180px){.payroll-editor__top{grid-template-columns:minmax(260px,1.5fr) repeat(2,minmax(150px,1fr))}.payroll-editor__terms-form{grid-template-columns:repeat(3,minmax(150px,1fr))}.payroll-editor__summary{grid-template-columns:repeat(4,1fr)}.payroll-work-grid{grid-template-columns:1fr 1fr}.payroll-line-row{grid-template-columns:repeat(3,minmax(160px,1fr))}.payroll-line-row--deduction,.payroll-line-row--contribution{grid-template-columns:repeat(3,minmax(160px,1fr))}.payroll-line-row>.icon-button{align-self:end}}@container (max-width:850px){.payroll-editor__top{grid-template-columns:1fr 1fr}.payroll-editor__terms-form{grid-template-columns:1fr 1fr}.payroll-editor__summary{grid-template-columns:1fr 1fr}.payroll-work-grid{grid-template-columns:1fr}.payroll-line-row,.payroll-line-row--deduction,.payroll-line-row--contribution{grid-template-columns:1fr 1fr}.payroll-editor__footer{position:static}}@container (max-width:560px){.payroll-editor__top,.payroll-editor__terms-form,.payroll-editor__summary,.payroll-line-row,.payroll-line-row--deduction,.payroll-line-row--contribution{grid-template-columns:1fr}.payroll-editor__footer{align-items:flex-start;flex-direction:column}.payroll-editor__actions{width:100%}.payroll-editor__actions .button{flex:1}}
@@ -4512,6 +4477,8 @@ function PayrollDialog({
             </div>
             {salaryAdvancesQuery.isLoading ? (
               <LoadingState label="Loading salary advances…" />
+            ) : salaryAdvancesQuery.isError ? (
+              <ErrorState error={salaryAdvancesQuery.error} onRetry={() => void salaryAdvancesQuery.refetch()} />
             ) : salaryAdvanceRows.length ? (
               <div className="payroll-claim-list">
                 {salaryAdvanceRows.map((advance) => (
@@ -4530,7 +4497,7 @@ function PayrollDialog({
             )}
             {showAttendancePayroll && <>
               {attendancePayroll.isError && <ErrorState error={attendancePayroll.error} onRetry={() => void attendancePayroll.refetch()} />}
-              {attendanceRows.some((row) => row.outcome === 'pending') && <p role="status">Pending attendance decisions for this month.</p>}
+              {attendanceRows.some((row) => row.outcome === 'pending' || row.ot_pending || row.target_pending) && <p role="status">Pending attendance decisions for this month.</p>}
               <div className="payroll-subsection-title">
                 <div><h4>Attendance {postingAttendance ? 'deductions' : 'preview'}</h4>
                   <span>{money(attendanceDeductionTotal)} deductions · {money(attendanceOtTotal)} approved OT</span></div>
@@ -4539,7 +4506,7 @@ function PayrollDialog({
                 <div key={name} className="payroll-claim-list">
                   <strong>{name} · {money(rows.reduce((sum, row) => sum + numberValue(row.deduction), 0))}</strong>
                   {rows.map((row) => <div className="payroll-claim" key={row.id}><span aria-hidden>✓</span>
-                    <span>{shortDate(row.work_date)}{name === 'Late' && <small>{row.late_minutes} min late · {row.half_hours / 2} h deductible</small>}</span>
+                    <span>{shortDate(row.work_date)}{name === 'Late' && <small>{row.late_minutes} min late · {deductibleHours(row)} h deductible</small>}</span>
                     <b>{money(row.deduction)}</b></div>)}
                 </div>
               ))}
@@ -4589,7 +4556,15 @@ function PayrollDialog({
 
         {editorSection === 'review' && (
           <section className="payroll-editor__panel staff-payroll-review">
-            <SectionTitle title="Review payroll" description="Confirm the employee, salary month and estimated amounts before posting." />
+            <SectionTitle title="Review payroll" description="Verify the final amounts with the payroll server before posting." />
+            {attendanceSettings.isError && <ErrorState error={attendanceSettings.error} onRetry={() => void attendanceSettings.refetch()} />}
+            {netPreview < 0 && <Card><strong>Deductions exceed estimated gross pay.</strong> Review the deductions before posting.</Card>}
+            {verified && <Card><Badge tone="success">Server verified</Badge>
+              <dl><div><dt>Gross</dt><dd>{money(verified.totals.gross)}</dd></div>
+              <div><dt>Deductions</dt><dd>{money(verified.totals.deductions)}</dd></div>
+              <div><dt>Employer contributions</dt><dd>{money(verified.totals.contributions)}</dd></div>
+              <div><dt>Final net pay</dt><dd><strong>{money(verified.totals.net)}</strong></dd></div></dl>
+            </Card>}
             <dl>
               <div><dt>Employee</dt><dd>{selectedEmployee?.name ?? 'Select an employee'}</dd></div>
               <div><dt>Salary month</dt><dd>{monthLabel(salaryMonth)}</dd></div>
@@ -4613,10 +4588,10 @@ function PayrollDialog({
             <Button type="button" variant="secondary" onClick={onClose}>
               Cancel
             </Button>
-            {currentStep > 0 && <Button type="button" variant="secondary" onClick={() => setEditorSection(sectionItems[currentStep - 1]!.value)}>Back</Button>}
+            {currentStep > 0 && <Button type="button" variant="secondary" onClick={() => { setVerified(null); setEditorSection(sectionItems[currentStep - 1]!.value) }}>Back</Button>}
             {editorSection === 'review' ? (
-              <Button type="button" loading={mutation.isPending} disabled={!employeeId} onClick={() => void submit()}>
-                {record ? 'Save correction' : 'Post payroll'}
+              <Button type="button" loading={mutation.isPending || verifying} disabled={!employeeId || attendanceSettings.isPending || attendanceSettings.isError} onClick={() => void submit()}>
+                {verified ? (record ? 'Save correction' : 'Post payroll') : 'Verify payroll'}
               </Button>
             ) : (
               <Button type="button" disabled={!employeeId} onClick={() => setEditorSection(sectionItems[currentStep + 1]!.value)}>

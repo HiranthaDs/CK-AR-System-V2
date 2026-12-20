@@ -1,0 +1,294 @@
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { api } from '../../lib/api'
+import { attendanceLabel, attendanceRuleForDate, deductibleHours } from '../../lib/attendance'
+import { localIsoDate, money, numberValue, shortDate } from '../../lib/format'
+import type { AttendanceDay, AttendanceRule, AttendanceHistoryEntry, AttendancePunchPair, EmployeeShiftRoster, SalaryAdvance, Employee } from '../../types/api'
+import { useToast } from '../Toast'
+import { Dialog } from '../Dialog'
+import { RemoteSelect } from '../RemoteSelect'
+import { Button, Card, EmptyState, ErrorState, Field, Input, LoadingState, Pagination, SectionTitle, TableWrap } from '../UI'
+import { AttendanceReview } from './AttendanceReview'
+
+export function useAttendanceRules(company: string, enabled = true, date?: string) {
+  return useQuery({
+    queryKey: ['attendance-rules', company, date],
+    queryFn: ({ signal }) => api.list<AttendanceRule>('/attendance/rules', { to_date: date, page_size: date ? 1 : 100 }, signal),
+    enabled,
+  })
+}
+
+export const punchPairLabels: Record<AttendancePunchPair['status'], string> = {
+  ready: 'Ready', incomplete: 'Missing IN or OUT', waiting_out: 'Waiting for OUT', missing_out: 'Missing OUT',
+  missing_in: 'Missing IN', break_review: 'Review breaks', review: 'Review scans', shift_required: 'Select actual shift', recorded: 'Recorded',
+}
+
+export function AttendanceRulesEditor({ company, admin }: { company: string; admin: boolean }) {
+  const rules = useAttendanceRules(company)
+  const current = attendanceRuleForDate(rules.data?.items, localIsoDate())
+  const client = useQueryClient()
+  const toast = useToast()
+  const save = useMutation({
+    mutationFn: (values: object) => api.post('/attendance/rules', values),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['attendance-rules', company] })
+      toast.success('Attendance policy scheduled')
+    },
+  })
+  return <section className="form-stack">
+    <SectionTitle title="Attendance calculation rules" description="New rules apply by work date. Annual leave entitlement applies from January 1 of each year." />
+    {rules.isError && <ErrorState error={rules.error} onRetry={() => void rules.refetch()} />}
+    <div className="daily-target-summary">
+      <Card><span>Late rounding</span><strong>{current.rounding_minutes} minutes</strong></Card>
+      <Card><span>Salary divisor</span><strong>{current.salary_divisor}</strong></Card>
+      <Card><span>No Pay per day</span><strong>{money(current.no_pay_rate)}</strong></Card>
+      <Card><span>Annual leave policy</span><strong>{current.annual_leave} days</strong></Card>
+    </div>
+    {admin && rules.isSuccess && <form className="form-grid" key={JSON.stringify(current)} onSubmit={event => {
+      event.preventDefault()
+      const fields = new FormData(event.currentTarget)
+      save.mutate({
+        effective_date: fields.get('effective_date'),
+        rounding_minutes: Number(fields.get('rounding_minutes')),
+        salary_divisor: Number(fields.get('salary_divisor')),
+        no_pay_rate: Number(fields.get('no_pay_rate')),
+        annual_leave: Number(fields.get('annual_leave')),
+      })
+    }}>
+      <Field label="Effective date"><Input type="date" name="effective_date" required /></Field>
+      <Field label="Late rounding"><select className="input" name="rounding_minutes" defaultValue={current.rounding_minutes}>
+        {[15,30,60].map(value => <option key={value} value={value}>{value} minutes</option>)}
+      </select></Field>
+      <Field label="Salary divisor"><Input name="salary_divisor" type="number" min="1" max="1000" defaultValue={current.salary_divisor} required /></Field>
+      <Field label="No Pay per day (LKR)"><Input name="no_pay_rate" type="number" min="0" max="1000000" step="0.01" defaultValue={current.no_pay_rate} required /></Field>
+      <Field label="Annual leave"><Input name="annual_leave" type="number" min="0" max="366" defaultValue={current.annual_leave} required /></Field>
+      <Button type="submit" loading={save.isPending}>Schedule policy</Button>
+      {save.isError && <ErrorState error={save.error} />}
+    </form>}
+    {!!rules.data?.items.length && <TableWrap><table>
+      <thead><tr><th>Effective date</th><th>Rounding</th><th>Salary divisor</th><th>No Pay</th><th>Annual leave</th></tr></thead>
+      <tbody>{rules.data.items.map(rule => <tr key={rule.effective_date}>
+        <td>{shortDate(rule.effective_date)}</td><td>{rule.rounding_minutes} min</td><td>{rule.salary_divisor}</td><td>{money(rule.no_pay_rate)}</td><td>{rule.annual_leave}</td>
+      </tr>)}</tbody>
+    </table></TableWrap>}
+  </section>
+}
+
+async function readAttendanceRows<T>(endpoint: string, params: Record<string, string | number>, signal: AbortSignal) {
+  const items: T[] = []
+  for (let page = 1; ; page += 1) {
+    const response = await api.list<T>(endpoint, { ...params, page, page_size: 100 }, signal)
+    items.push(...response.items)
+    if (page >= response.pages) return items
+  }
+}
+
+export function AttendanceOverview({ company, year, canWrite }: { company: string; year: number; canWrite: boolean }) {
+  const [date, setDate] = useState(() => year === Number(localIsoDate().slice(0,4)) ? localIsoDate() : year + '-12-31')
+  const toast = useToast()
+  const [exporting, setExporting] = useState(false)
+  const [bulkOpen,setBulkOpen] = useState(false)
+  const client = useQueryClient()
+  async function exportMonth(format: 'xlsx' | 'pdf') {
+    setExporting(true)
+    try {
+      const month = date.slice(0,7)
+      const end = new Date(Number(month.slice(0,4)), Number(month.slice(5,7)), 0).getDate()
+      const range = {from_date: month+'-01',to_date: month+'-'+String(end).padStart(2,'0')}
+      const [attendance, advances] = await Promise.all([
+        readAttendanceRows<AttendanceHistoryEntry>('/attendance/history',range,new AbortController().signal),
+        readAttendanceRows<SalaryAdvance>('/salary-advances',range,new AbortController().signal),
+      ])
+      const headings = ['Date','Employee','Status','IN','OUT','Late min','Deductible h','OT min','Deduction (LKR)','Advance (LKR)']
+      const entries = attendance.map(row => [
+        row.work_date,row.employee_name,row.attendance ? attendanceLabel(row.attendance) : row.fingerprint_status ? punchPairLabels[row.fingerprint_status] : row.is_absent ? 'Absent' : 'Present',
+        row.in_time?.slice(0,5) ?? '',row.out_time?.slice(0,5) ?? '',row.attendance?.late_minutes ?? 0,
+        row.attendance ? deductibleHours(row.attendance) : 0,row.attendance?.ot_minutes ?? 0,numberValue(row.attendance?.deduction),0,
+      ])
+      for (const advance of advances.filter(row=>row.status!=='reversed')) {
+        entries.push([advance.advance_date,advance.employee_name ?? advance.employee_id,'Salary advance','','',0,0,0,0,numberValue(advance.amount)])
+      }
+      entries.sort((a,b)=>String(a[0] ?? '').localeCompare(String(b[0] ?? '')))
+      if (format==='xlsx') {
+        const {default: ExcelJS}=await import('exceljs')
+        const workbook=new ExcelJS.Workbook()
+        const sheet=workbook.addWorksheet('Attendance')
+        sheet.addRow(headings)
+        sheet.getRow(1).font={bold:true,color:{argb:'FFFFFFFF'}}
+        sheet.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF23394D'}}
+        for (const entry of entries) sheet.addRow(entry)
+        sheet.columns.forEach((column,index)=>{column.width=index===1?30:index===2?24:16})
+        sheet.views=[{state:'frozen',ySplit:1}]
+        const bytes=await workbook.xlsx.writeBuffer()
+        const url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}))
+        const link=document.createElement('a')
+        link.href=url
+        link.download='attendance-'+month+'.xlsx'
+        link.click()
+        URL.revokeObjectURL(url)
+      } else {
+        const [{jsPDF},{default:autoTable}]=await Promise.all([import('jspdf'),import('jspdf-autotable')])
+        const pdf=new jsPDF({orientation:'landscape'})
+        pdf.setFontSize(16)
+        pdf.text('Monthly attendance · '+month,14,14)
+        autoTable(pdf,{head:[headings],body:entries,startY:20,styles:{fontSize:8},headStyles:{fillColor:[35,57,77]}})
+        pdf.save('attendance-'+month+'.pdf')
+      }
+    } catch(error) {
+      toast.error('Attendance report failed',error instanceof Error ? error.message : 'Try again.')
+    } finally {setExporting(false)}
+  }
+  const overview = useQuery({
+    queryKey: ['attendance-overview', company, date],
+    queryFn: async ({ signal }) => {
+      const range = { from_date: date, to_date: date }
+      const [history, staff, advances] = await Promise.all([
+        readAttendanceRows<AttendanceHistoryEntry>('/attendance/history', range, signal),
+        readAttendanceRows<Employee>('/employees', { status: 'active' }, signal),
+        readAttendanceRows<SalaryAdvance>('/salary-advances', range, signal),
+      ])
+      return { history, staff, advances: advances.filter(row => row.status !== 'reversed') }
+    },
+    refetchInterval: 15000,
+  })
+  const rows = overview.data?.history ?? []
+  const present = rows.filter(row => !row.is_absent && !row.fingerprint_status)
+  const provisional = rows.filter(row => !!row.fingerprint_status)
+  const metrics = [
+    ['Recorded present', present.length], ['Late arrivals', present.filter(row => row.is_late).length],
+    ['Recorded absent', rows.filter(row => row.is_absent).length], ['No Pay', rows.filter(row => row.attendance?.outcome === 'no_pay').length],
+    ['Fingerprint review', provisional.length], ['Pending OT', rows.filter(row => row.attendance?.ot_pending).length],
+    ['OT hours', (rows.reduce((sum,row) => sum + (row.attendance?.ot_minutes ?? 0), 0)/60).toFixed(2)],
+    ['Advances', money((overview.data?.advances ?? []).reduce((sum,row) => sum+numberValue(row.amount),0))],
+  ]
+  return <>
+    <SectionTitle title="Attendance overview" actions={<div className="row-actions">
+      <Input aria-label="Attendance overview date" type="date" min={year+'-01-01'} max={year+'-12-31'} value={date} onChange={event => {if(event.target.value)setDate(event.target.value)}} />
+      {canWrite && <Button size="small" onClick={()=>setBulkOpen(true)}>Bulk absence</Button>}
+      <Button size="small" variant="secondary" loading={exporting} onClick={()=>void exportMonth('xlsx')}>Monthly Excel</Button>
+      <Button size="small" variant="secondary" loading={exporting} onClick={()=>void exportMonth('pdf')}>Monthly PDF</Button>
+    </div>} />
+    {overview.isLoading ? <LoadingState /> : overview.isError ? <ErrorState error={overview.error} onRetry={() => void overview.refetch()} /> : <>
+      <div className="daily-target-summary">{metrics.map(([label,value]) => <Card key={String(label)}><span>{label}</span><strong>{value}</strong></Card>)}</div>
+      <SectionTitle title="Attendance activity" description={overview.data?.staff.length + ' currently active employees'} />
+      <TableWrap><table><thead><tr><th>Employee</th><th>IN</th><th>OUT</th><th>Outcome</th><th>Deduction</th></tr></thead>
+        <tbody>{rows.map(row => <tr key={row.id}><td>{row.employee_name}</td><td>{row.in_time?.slice(0,5) ?? '—'}</td><td>{row.out_time?.slice(0,5) ?? '—'}</td>
+          <td>{row.attendance ? attendanceLabel(row.attendance) : row.fingerprint_status ? punchPairLabels[row.fingerprint_status] : row.is_absent ? 'Absent' : 'Present'}</td>
+          <td>{row.attendance ? money(row.attendance.deduction) : '—'}</td></tr>)}</tbody></table></TableWrap>
+      {!rows.length && <EmptyState title="No attendance recorded" message="Select another date or review incoming fingerprint scans." />}
+    </>}
+    {bulkOpen && <BulkAbsence date={date} employees={(overview.data?.staff ?? []).filter(employee=>!rows.some(row=>row.employee_id===employee.id))} onClose={()=>setBulkOpen(false)} onSaved={async()=>{
+      setBulkOpen(false)
+      await Promise.all(['attendance-overview','attendance-days','attendance-history','daily-work','employee-daily-log'].map(key=>client.invalidateQueries({queryKey:[key]})))
+    }} />}
+  </>
+}
+
+export function AttendanceApprovals({ company, year, supervisor, canWrite, onEdit }: {
+  company: string; year: number; supervisor: boolean; canWrite: boolean; onEdit: (day: AttendanceDay) => void
+}) {
+  const [kind,setKind] = useState('ot_pending')
+  const [page,setPage] = useState(1)
+  const [selected,setSelected] = useState<string[]>([])
+  const [reason,setReason] = useState('')
+  const [reviewing,setReviewing] = useState<AttendanceDay | null>(null)
+  const client = useQueryClient()
+  const toast = useToast()
+  const rows = useQuery({
+    queryKey: ['attendance-days', company, year, 'approvals', kind, page],
+    queryFn: ({signal}) => api.list<AttendanceDay>('/attendance/days', { kind, from_date: year+'-01-01', to_date: year+'-12-31', claimed: false, page, page_size: 25 }, signal),
+  })
+  const bulk = useMutation({
+    mutationFn: async (approved: boolean) => {
+      const results = await Promise.allSettled((rows.data?.items ?? []).filter(row => selected.includes(row.id)).map(row =>
+        api.post('/attendance/days/'+row.id+'/review', { ot_approved: approved, expected_updated_at: row.updated_at, reason })))
+      return results
+    },
+    onSuccess: async results => {
+      const failed = results.filter(result => result.status === 'rejected').length
+      await Promise.all(['attendance-days','attendance-history','attendance-overview','employee-daily-log'].map(key => client.invalidateQueries({queryKey:[key]})))
+      setSelected([])
+      if (failed) toast.error('Some decisions need review', failed + ' of ' + results.length + ' failed. Review the refreshed records.')
+      else toast.success('Overtime decisions saved')
+    },
+  })
+  return <>
+    <SectionTitle title="Pending approvals" />
+    <Field label="Review queue"><select className="input" value={kind} onChange={event => {setKind(event.target.value);setPage(1);setSelected([])}}>
+      <option value="ot_pending">Overtime</option><option value="pending">Attendance and covering</option><option value="target_pending">Daily target performance</option>
+    </select></Field>
+    {supervisor && kind === 'ot_pending' && <div className="row-actions">
+      <Input aria-label="Bulk decision reason" placeholder="Reason for selected decisions" value={reason} onChange={event => setReason(event.target.value)} />
+      <Button disabled={!selected.length || !reason.trim()} loading={bulk.isPending} onClick={() => bulk.mutate(true)}>Approve selected</Button>
+      <Button variant="secondary" disabled={!selected.length || !reason.trim()} loading={bulk.isPending} onClick={() => bulk.mutate(false)}>Reject selected</Button>
+    </div>}
+    {rows.isLoading ? <LoadingState /> : rows.isError ? <ErrorState error={rows.error} onRetry={() => void rows.refetch()} />
+      : !rows.data?.items.length ? <EmptyState title="No pending items" message="New items requiring a decision will appear here." />
+      : <TableWrap><table><thead><tr><th>Employee</th><th>Date</th><th>Status</th><th>OT</th><th>Actions</th></tr></thead>
+        <tbody>{rows.data.items.map(row => <tr key={row.id}><td>{supervisor && kind === 'ot_pending' && <input type="checkbox" aria-label={'Select '+row.employee_name+' '+row.work_date}
+          checked={selected.includes(row.id)} onChange={event => setSelected(current => event.target.checked ? [...current,row.id] : current.filter(id => id!==row.id))} />} {row.employee_name}</td>
+          <td>{shortDate(row.work_date)}</td><td>{row.target_pending ? 'Target review' : row.ot_pending ? 'OT decision required' : attendanceLabel(row)}</td>
+          <td>{row.ot_minutes} min</td><td>{supervisor && (kind === 'target_pending' && canWrite ? <Button size="small" onClick={() => onEdit(row)}>Confirm daily target</Button>
+            : <Button size="small" onClick={() => setReviewing(row)}>Review</Button>)}</td></tr>)}</tbody></table></TableWrap>}
+    {rows.data && <Pagination page={page} pages={rows.data.pages} total={rows.data.total} onChange={next => {setPage(next);setSelected([])}} />}
+    {reviewing && <AttendanceReview key={reviewing.id} row={reviewing} onClose={() => setReviewing(null)} />}
+  </>
+}
+
+export function ShiftRoster({ company, year, supervisor }: { company: string; year: number; supervisor: boolean }) {
+  const [employee,setEmployee] = useState('')
+  const [date,setDate] = useState(() => year === Number(localIsoDate().slice(0,4)) ? localIsoDate() : year+'-01-01')
+  const [shift,setShift] = useState<'day'|'night'>('day')
+  const client = useQueryClient()
+  const toast = useToast()
+  const query = useQuery({
+    queryKey:['attendance-roster',company,employee,year],
+    queryFn:({signal}) => readAttendanceRows<EmployeeShiftRoster>('/attendance/roster',{ employee_id:employee,from_date:year+'-01-01',to_date:year+'-12-31' },signal),
+    enabled:!!employee,
+  })
+  const save = useMutation({
+    mutationFn:() => api.post('/attendance/roster',{employee_id:employee,work_date:date,scheduled_shift:shift}),
+    onSuccess:async () => {
+      await Promise.all(['attendance-roster','attendance-punch-pairs','attendance-history'].map(key => client.invalidateQueries({queryKey:[key]})))
+      toast.success('Employee shift assigned')
+    },
+  })
+  return <section className="form-stack">
+    <SectionTitle title="Employee shift roster" description="Assign a day or night shift for a specific work date, including rotating employees." />
+    <RemoteSelect<Employee> label="Employee" endpoint="/employees" queryKey="shift-roster-employee" query={{status:'active'}}
+      value={employee} onChange={setEmployee} optionValue={row=>row.id} optionLabel={row=>row.name} />
+    {supervisor && <form className="form-grid" onSubmit={event=>{event.preventDefault();save.mutate()}}>
+      <Field label="Work date"><Input type="date" min={year+'-01-01'} max={year+'-12-31'} value={date} onChange={event=>setDate(event.target.value)} required /></Field>
+      <Field label="Scheduled shift"><select className="input" value={shift} onChange={event=>setShift(event.target.value as 'day'|'night')}><option value="day">Day</option><option value="night">Night</option></select></Field>
+      <Button type="submit" disabled={!employee} loading={save.isPending}>Assign shift</Button>
+      {save.isError && <ErrorState error={save.error} />}
+    </form>}
+    {query.isError ? <ErrorState error={query.error} onRetry={()=>void query.refetch()} /> : query.isLoading ? <LoadingState /> : !!query.data?.length && <TableWrap><table>
+      <thead><tr><th>Date</th><th>Assigned shift</th></tr></thead><tbody>{query.data.map(row=><tr key={row.work_date}><td>{shortDate(row.work_date)}</td><td>{row.scheduled_shift === 'night' ? 'Night' : 'Day'}</td></tr>)}</tbody>
+    </table></TableWrap>}
+  </section>
+}
+
+function BulkAbsence({date,employees,onClose,onSaved}:{date:string;employees:Employee[];onClose:()=>void;onSaved:()=>Promise<void>}) {
+  const [selected,setSelected]=useState<string[]>([])
+  const [choice,setChoice]=useState<'absent'|'no_pay'>('absent')
+  const [notice,setNotice]=useState('')
+  const [search,setSearch]=useState('')
+  const toast=useToast()
+  const save=useMutation({
+    mutationFn:()=>api.post('/attendance/bulk-absence',{employee_ids:selected,work_date:date,attendance_choice:choice,absence_notice:choice==='absent'?notice==='yes':null}),
+    onSuccess:async()=>{toast.success('Attendance saved for '+selected.length+' employees');await onSaved()},
+  })
+  const visible=employees.filter(employee=>employee.name.toLowerCase().includes(search.toLowerCase()))
+  return <Dialog open title="Record bulk absence" description={shortDate(date)} onClose={onClose} closeDisabled={save.isPending}>
+    <div className="form-stack">
+      <Field label="Attendance"><select className="input" value={choice} onChange={event=>setChoice(event.target.value as 'absent'|'no_pay')}><option value="absent">Absent</option><option value="no_pay">No Pay</option></select></Field>
+      {choice==='absent' && <Field label="Was the absence reported?"><select className="input" value={notice} onChange={event=>setNotice(event.target.value)}><option value="">Select Yes or No</option><option value="yes">Yes</option><option value="no">No</option></select></Field>}
+      <Input aria-label="Filter employees" placeholder="Search employees" value={search} onChange={event=>setSearch(event.target.value)}/>
+      <div style={{maxHeight:280,overflow:'auto'}}>{visible.map(employee=><label className="row-actions" key={employee.id}><input type="checkbox" checked={selected.includes(employee.id)}
+        onChange={event=>setSelected(current=>event.target.checked?[...current,employee.id]:current.filter(id=>id!==employee.id))}/>{employee.name}</label>)}</div>
+      {save.isError&&<ErrorState error={save.error}/>}
+      <Button loading={save.isPending} disabled={!selected.length||selected.length>100||(choice==='absent'&&!notice)} onClick={()=>save.mutate()}>Save {selected.length} employees</Button>
+    </div>
+  </Dialog>
+}
