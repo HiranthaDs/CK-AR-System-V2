@@ -55,6 +55,7 @@ import type {
   DailyWork,
   Employee,
   FingerprintAssignment,
+  FingerprintDeviceManagement,
   FingerprintSyncJob,
   FingerprintSyncSettings,
   MutationReceipt,
@@ -390,7 +391,7 @@ function employeePayload(values: EmployeeValues) {
     epf_no: values.epf_no || undefined,
     etf_ref: values.etf_ref || undefined,
     joined_date: values.joined_date,
-    left_date: values.left_date || undefined,
+    left_date: values.left_date || (values.status === 'inactive' ? localIsoDate() : undefined),
     job_role: values.job_role || undefined,
     department: values.department || undefined,
     employment_type: values.employment_type || undefined,
@@ -440,6 +441,7 @@ export function EmployeesPage() {
   const [employeeOpen, setEmployeeOpen] = useState(false)
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null)
   const [deleteEmployee, setDeleteEmployee] = useState<Employee | null>(null)
+  const [reactivatingEmployee, setReactivatingEmployee] = useState(false)
   const [workOpen, setWorkOpen] = useState(false)
   const [editingWork, setEditingWork] = useState<DailyWork | null>(null)
   const [workPrefill, setWorkPrefill] = useState<AttendancePrefill | undefined>()
@@ -518,6 +520,12 @@ export function EmployeesPage() {
     }, signal),
     enabled: tab === 'employees' && attendanceAccess && !!fingerprintDevice && !!pageEmployees,
     refetchInterval: 5000,
+  })
+  const fingerprintManagement = useQuery({
+    queryKey: ['fingerprint-device-management', me.active_company_id],
+    queryFn: ({ signal }) => api.get<FingerprintDeviceManagement>('/attendance/device-management', undefined, signal),
+    enabled: tab === 'employees' && me.is_super_admin && !!fingerprintDevice,
+    refetchInterval: 30_000,
   })
   const syncFingerprint = useMutation({
     mutationFn: (employee: Employee) => api.post('/attendance/fingerprint/jobs', { employee_id: employee.id }),
@@ -652,6 +660,7 @@ export function EmployeesPage() {
       queryClient.invalidateQueries({ queryKey: ['attendance-history'] }),
       queryClient.invalidateQueries({ queryKey: ['attendance-punch-pairs'] }),
       queryClient.invalidateQueries({ queryKey: ['fingerprint-jobs'] }),
+      queryClient.invalidateQueries({ queryKey: ['fingerprint-device-management'] }),
       queryClient.invalidateQueries({ queryKey: ['employee-daily-log'] }),
       queryClient.invalidateQueries({ queryKey: ['overtime'] }),
       queryClient.invalidateQueries({ queryKey: ['salary-advances'] }),
@@ -671,11 +680,15 @@ export function EmployeesPage() {
         ? api.patch<MutationReceipt, typeof body>(`/employees/${id}`, body)
         : api.post<MutationReceipt, typeof body>('/employees', body)
     },
-    onSuccess: async () => {
+    onSuccess: async (_result, { values }) => {
+      const reactivated = editingEmployee?.status === 'inactive' && values.status === 'active'
       setEmployeeOpen(false)
       setEditingEmployee(null)
+      setReactivatingEmployee(false)
       await invalidate()
-      toast.success('Employee saved', 'The staff master is current.')
+      toast.success(reactivated ? 'Employee reactivated' : 'Employee saved',
+        fingerprintDevice && (reactivated || values.status === 'inactive')
+          ? 'Review the linked fingerprint UID on the machine.' : 'The staff master is current.')
     },
     onError: (error) => toast.error('Employee was not saved', error instanceof Error ? error.message : 'Try again.'),
   })
@@ -684,7 +697,7 @@ export function EmployeesPage() {
     onSuccess: async () => {
       setDeleteEmployee(null)
       await invalidate()
-      toast.success('Employee deactivated')
+      toast.success('Employee deactivated', fingerprintDevice ? 'Disable or remove the linked UID at the machine and refresh device inventory.' : 'Historical attendance and payroll records are retained.')
     },
     onError: (error) =>
       toast.error('Employee could not be deactivated', error instanceof Error ? error.message : 'Try again.'),
@@ -950,6 +963,7 @@ export function EmployeesPage() {
           onShiftChange={(value) => { setEmployeeShift(value); setPage(1) }}
           onPayModelChange={(value) => { setEmployeePayModel(value); setPage(1) }}
           onAdd={() => {
+            setReactivatingEmployee(false)
             setEditingEmployee(null)
             setEmployeeOpen(true)
           }}
@@ -961,16 +975,23 @@ export function EmployeesPage() {
           }}
           onOvertime={setOvertimeEmployee}
           onEdit={(row) => {
+            setReactivatingEmployee(false)
             setEditingEmployee(row)
             setEmployeeOpen(true)
           }}
-          onDelete={setDeleteEmployee}
+          onDelete={canWriteWork ? setDeleteEmployee : undefined}
+          onReactivate={canWriteWork ? row => {
+            setReactivatingEmployee(true)
+            setEditingEmployee(row)
+            setEmployeeOpen(true)
+          } : undefined}
           fingerprintJobs={fingerprintJobs.data?.items ?? []}
           fingerprintConfigured={!!fingerprintDevice}
           fingerprintLoading={fingerprintJobs.isPending && !!fingerprintDevice}
           fingerprintError={fingerprintJobs.isError}
           fingerprintSubmitting={syncFingerprint.isPending ? syncFingerprint.variables?.id : undefined}
           fingerprintAssignments={fingerprintAssignments.data?.items}
+          fingerprintManagement={fingerprintManagement.data}
           onFingerprintSync={canWriteWork && fingerprintSettings.data ? (employee) => syncFingerprint.mutate(employee) : undefined}
         />
       ) : null}
@@ -1088,10 +1109,13 @@ export function EmployeesPage() {
       <EmployeeDialog
         open={employeeOpen}
         record={editingEmployee}
+        reactivating={reactivatingEmployee}
+        fingerprintConfigured={!!fingerprintDevice}
         mutation={employeeMutation}
         onClose={() => {
           setEmployeeOpen(false)
           setEditingEmployee(null)
+          setReactivatingEmployee(false)
         }}
       />
       <EmployeeDailyLogDialog
@@ -1215,8 +1239,8 @@ export function EmployeesPage() {
       />
       <ConfirmDialog
         open={Boolean(deleteEmployee)}
-        title="Deactivate this employee?"
-        message={`${deleteEmployee?.name ?? 'This employee'} will no longer appear in active staff selections. Only this employee is deactivated; historical records and every other employee remain unchanged.`}
+        title="Remove employee from active staff?"
+        message={`${deleteEmployee?.name ?? 'This employee'} will be marked inactive in ERP. Attendance and payroll history are retained.${fingerprintDevice ? ' If a fingerprint UID is linked, disable or delete that UID using the machine menu, then refresh device inventory in Attendance.' : ''}`}
         destructive
         confirmLabel="Deactivate"
         busy={employeeDeleteMutation.isPending}
@@ -1315,6 +1339,7 @@ function EmployeeList({
   onOvertime,
   onEdit,
   onDelete,
+  onReactivate,
   onFingerprintSync,
   fingerprintJobs,
   fingerprintConfigured,
@@ -1322,6 +1347,7 @@ function EmployeeList({
   fingerprintError,
   fingerprintSubmitting,
   fingerprintAssignments,
+  fingerprintManagement,
 }: {
   query: ReturnType<typeof useQuery<StaffPage<Employee>>>
   page: number
@@ -1340,7 +1366,8 @@ function EmployeeList({
   onAdvance: (employee: Employee) => void
   onOvertime: (employee: Employee) => void
   onEdit: (employee: Employee) => void
-  onDelete: (employee: Employee) => void
+  onDelete?: ((employee: Employee) => void) | undefined
+  onReactivate?: ((employee: Employee) => void) | undefined
   onFingerprintSync?: ((employee: Employee) => void) | undefined
   fingerprintConfigured: boolean
   fingerprintLoading: boolean
@@ -1348,6 +1375,7 @@ function EmployeeList({
   fingerprintSubmitting?: string | undefined
   fingerprintJobs: FingerprintSyncJob[]
   fingerprintAssignments?: FingerprintAssignment[] | undefined
+  fingerprintManagement?: FingerprintDeviceManagement | undefined
 }) {
   const rows = query.data?.items ?? []
   return (
@@ -1404,7 +1432,14 @@ function EmployeeList({
                   )
                   const inProgress = sync && ['checking', 'creating'].includes(sync.status)
                   const synced = sync?.status === 'verified' && uid != null
-                  const syncLabel = !fingerprintConfigured ? 'Not configured' : fingerprintError ? 'Status unavailable' : fingerprintLoading ? 'Checking…' : synced ? 'Synced' : sync?.status === 'failed' ? 'Sync failed' : inProgress ? 'Syncing…' : sync?.status === 'queued' ? 'Queued' : assignment ? 'Linked · unverified' : 'Not synced'
+                  const inactiveLinked = row.status === 'inactive' && uid != null
+                  const inactiveAccount = fingerprintManagement?.employeeSync.inactiveDeviceUsers?.find(item => item.employee_id === row.id && item.uid === uid)
+                  const deviceRemoved = inactiveAccount?.present === false
+                  const deviceDisabled = inactiveAccount?.enabled === false
+                  const activeDeviceDisabled = row.status === 'active' && fingerprintManagement?.employeeSync.enrollment?.find(item => item.uid === uid)?.enabled === false
+                  const deviceMissing = row.status === 'active' && !!fingerprintManagement?.employeeSync.inventoryCheckedAt &&
+                    !!fingerprintManagement.employeeSync.missingDeviceUsers.includes(row.id)
+                  const syncLabel = !fingerprintConfigured ? 'Not configured' : fingerprintError ? 'Status unavailable' : fingerprintLoading ? 'Checking…' : inactiveLinked ? deviceRemoved ? 'Removed from machine' : deviceDisabled ? 'Disabled on machine' : 'Review machine account' : row.status === 'inactive' ? 'Inactive in ERP' : activeDeviceDisabled ? 'Enable at machine' : deviceMissing ? 'Missing on machine' : synced ? 'Synced'  : sync?.status === 'failed' ? 'Sync failed' : inProgress ? 'Syncing…' : sync?.status === 'queued' ? 'Queued' : assignment ? 'Linked · unverified' : 'Not synced'
                   return (
                   <tr key={row.id}>
                     <td data-label="Employee">
@@ -1432,10 +1467,12 @@ function EmployeeList({
                     </td>
                     <td data-label="Machine sync">
                       <div>
-                        <Badge tone={synced ? 'success' : sync?.status === 'failed' ? 'danger' : 'neutral'}>{syncLabel}</Badge>
+                        <Badge tone={inactiveLinked ? deviceRemoved || deviceDisabled ? 'success' : 'warning' : activeDeviceDisabled || deviceMissing ? 'warning' : synced && row.status === 'active' ? 'success' : sync?.status === 'failed' ? 'danger' : 'neutral'}>{syncLabel}</Badge>
                         {uid != null && <span className="table-subtext">UID {formatFingerprintUid(uid)}</span>}
+                        {inactiveLinked && !deviceRemoved && !deviceDisabled && <span className="table-subtext">Check removal in Attendance → Device management.</span>}
+                        {activeDeviceDisabled && <span className="table-subtext">Enable the linked UID at the machine.</span>}
                         {sync?.status === 'failed' && sync.detail && <span className="table-subtext" title={sync.detail}>{sync.detail}</span>}
-                        {onFingerprintSync && !synced && row.status === 'active' && !fingerprintLoading && !fingerprintError && (
+                        {onFingerprintSync && (!synced || deviceMissing) && !activeDeviceDisabled && row.status === 'active' && !fingerprintLoading && !fingerprintError && (
                           <Button size="small" variant="ghost" disabled={!!inProgress || fingerprintSubmitting === row.id} onClick={() => onFingerprintSync(row)}>
                             {fingerprintSubmitting === row.id ? 'Requesting…' : inProgress ? 'Syncing…' : sync?.status === 'failed' ? 'Retry sync' : 'Sync now'}
                           </Button>
@@ -1465,15 +1502,10 @@ function EmployeeList({
                         <Button size="small" variant="ghost" icon={Pencil} onClick={() => onEdit(row)}>
                           Edit
                         </Button>
-                        <Button
-                          size="small"
-                          variant="ghost"
-                          icon={Trash2}
-                          disabled={row.status === 'inactive'}
-                          onClick={() => onDelete(row)}
-                        >
-                          Deactivate
-                        </Button>
+                        {row.status === 'active' && onDelete && <Button size="small" variant="ghost" icon={Trash2}
+                          onClick={() => onDelete(row)}>Deactivate / remove</Button>}
+                        {row.status === 'inactive' && onReactivate && <Button size="small" variant="ghost" icon={RotateCcw}
+                          onClick={() => onReactivate(row)}>Reactivate employee</Button>}
                       </ActionMenu>
                     </td>
                   </tr>
@@ -2434,11 +2466,15 @@ async function uploadEmployeePhoto(file: File) {
 function EmployeeDialog({
   open,
   record,
+  reactivating,
+  fingerprintConfigured,
   mutation,
   onClose,
 }: {
   open: boolean
   record: Employee | null
+  reactivating: boolean
+  fingerprintConfigured: boolean
   mutation: ReturnType<typeof useMutation<MutationReceipt, Error, { id?: string | undefined; values: EmployeeValues }>>
   onClose: () => void
 }) {
@@ -2461,7 +2497,7 @@ function EmployeeDialog({
       epf_no: record?.epf_no ?? '',
       etf_ref: record?.etf_ref ?? '',
       joined_date: record?.joined_date ?? localIsoDate(),
-      left_date: record?.left_date ?? '',
+      left_date: reactivating ? '' : record?.left_date ?? '',
       job_role: record?.job_role ?? '',
       department: record?.department ?? '',
       employment_type: record?.employment_type ?? '',
@@ -2481,7 +2517,7 @@ function EmployeeDialog({
       bank_branch: bank?.branch ?? '',
       bank_account_name: bank?.account_name ?? '',
       bank_account_number: bank?.account_number ?? '',
-      status: record?.status === 'inactive' ? 'inactive' : 'active',
+      status: reactivating ? 'active' : record?.status === 'inactive' ? 'inactive' : 'active',
     },
   })
   useEffect(() => {
@@ -2506,7 +2542,7 @@ function EmployeeDialog({
       epf_no: record?.epf_no ?? '',
       etf_ref: record?.etf_ref ?? '',
       joined_date: record?.joined_date ?? localIsoDate(),
-      left_date: record?.left_date ?? '',
+      left_date: reactivating ? '' : record?.left_date ?? '',
       job_role: record?.job_role ?? '',
       department: record?.department ?? '',
       employment_type: record?.employment_type ?? '',
@@ -2526,9 +2562,9 @@ function EmployeeDialog({
       bank_branch: currentBank?.branch ?? '',
       bank_account_name: currentBank?.account_name ?? '',
       bank_account_number: currentBank?.account_number ?? '',
-      status: record?.status === 'inactive' ? 'inactive' : 'active',
+      status: reactivating ? 'active' : record?.status === 'inactive' ? 'inactive' : 'active',
     })
-  }, [open, record?.id])
+  }, [open, record?.id, reactivating])
   useEffect(
     () => () => {
       if (imagePreview) URL.revokeObjectURL(imagePreview)
@@ -2562,7 +2598,7 @@ function EmployeeDialog({
   return (
     <Dialog
       open={open}
-      title={record ? 'Edit employee' : 'Add employee'}
+      title={reactivating ? 'Reactivate employee' : record ? 'Edit employee' : 'Add employee'}
       description="Employee terms are saved once and reused automatically by daily work and payroll."
       size="workspace"
       onClose={onClose}
@@ -2573,7 +2609,7 @@ function EmployeeDialog({
             Cancel
           </Button>
           <Button loading={mutation.isPending || saving} onClick={() => void submit()}>
-            Save employee
+            {reactivating ? 'Reactivate employee' : 'Save employee'}
           </Button>
         </>
       }
@@ -2668,6 +2704,7 @@ function EmployeeDialog({
           </Field>
         </div>
         <SectionTitle title="Employment details" />
+        {fingerprintConfigured && record && <p className="table-subtext">ERP status changes retain attendance and payroll history. Any linked fingerprint account must be enabled, disabled or removed on the machine. Check its UID in Attendance → Device management.</p>}
         <div className="employee-editor-grid">
           <Field label="Joined date" required>
             <Input type="date" {...form.register('joined_date')} />
@@ -2746,7 +2783,11 @@ function EmployeeDialog({
                 <PopupSelect
                   label="Employee status"
                   value={field.value}
-                  onChange={field.onChange}
+                  onChange={(value) => {
+                    field.onChange(value)
+                    if (value === 'active') form.setValue('left_date', '', { shouldValidate: true })
+                    else if (!form.getValues('left_date')) form.setValue('left_date', localIsoDate(), { shouldValidate: true })
+                  }}
                   options={[
                     {
                       value: 'active',
@@ -2756,7 +2797,7 @@ function EmployeeDialog({
                     {
                       value: 'inactive',
                       label: 'Inactive',
-                      description: 'Hidden from active employee choices',
+                      description: 'Hidden from active employee choices; history retained',
                     },
                   ]}
                 />

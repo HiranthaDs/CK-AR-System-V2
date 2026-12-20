@@ -59,6 +59,15 @@ describe('RS9n profile sync', () => {
       expect(sync.diagnostics().inventory.users).toEqual([
         { uid: 502, fingerprints: 1, face: false, card: false, pin: false, enabled: true, privilege: 'user' },
       ])
+      sync.requestInventory()
+      expect(sync.diagnostics().inventoryRefreshing).toBe(true)
+      const refresh = sync.drain()
+      const second = sync.take(deviceId)
+      expect(second.code).toBe('GET_USER_ID_LIST')
+      sync.receive({ dev_id: deviceId, trans_id: second.transaction, cmd_return_code: 'OK' }, roster([]))
+      await refresh
+      expect(sync.diagnostics().inventory.users).toEqual([])
+      expect(sync.diagnostics().inventoryRefreshing).toBe(false)
     } finally { sync.close() }
   })
 

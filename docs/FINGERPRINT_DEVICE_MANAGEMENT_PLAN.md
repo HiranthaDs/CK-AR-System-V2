@@ -26,3 +26,12 @@ The ERP owns employee identities and employment status. The terminal owns scan e
 - Phase 3 was tested with authorized test UID 1001, outside both company ranges and without enrollment data. The terminal ignored changes to user_enabled in SET_USER_INFO and refused SET_USER_VALIDITY and SET_USER_PROFILE (ERROR_NOT_SUPPORTED for the latter). The test UID remains enabled and must be removed or disabled through the terminal menu. Lifecycle writes remain unavailable for this firmware. The dashboard identifies inactive ERP employees still enabled on the device for manual review.
 - Phase 4 requires physical verification of the photo and privilege commands without changing an existing user's fingerprint enrollment.
 - Phase 5 requires a migration out of the current shared single-device configuration before a second collector is connected.
+
+
+## ERP employee lifecycle
+
+The staff directory removes an employee from active staff through the existing deactivation operation. Historical attendance and payroll records remain available. Reactivation opens the employee editor with active status and the previous left date cleared. The reactivation migration queues employee profile synchronization in the same transaction when shared auto-sync is enabled. Individual synchronization can also requeue a previously verified job.
+
+The device management screen tracks each linked inactive employee. A device inventory acquired after the employee change confirms whether the UID is still present, disabled or removed. Group administrators can request a fresh inventory using the existing authenticated monitor command. Remote validity and deletion writes remain unsupported by the tested firmware. After removing an inactive UID on the machine, refresh inventory before marking the work complete. A restored employee whose machine account is disabled needs manual enablement, and a removed account may require re-enrollment after synchronization.
+
+Apply the reactivation migration before deploying the updated API and frontend. The LAN collector uses existing environment flags for profile, clock, inventory and historical synchronization. No new deletion environment flag is required.

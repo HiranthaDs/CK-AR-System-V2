@@ -552,13 +552,15 @@ export interface FingerprintDeviceManagement {
     recoveryNextDay?: string | null
     recoveryError?: string | null
     inventoryError?: string | null
+    inventorySync?: boolean | null
+    inventoryRefreshing?: boolean | null
   }
   employeeSync: {
     erpCount: number
     employees: Array<{ id: Id; name: string; employee_no: string | null; device_user_id?: number | null }>
     deviceUserCount: number | null
     inventoryCheckedAt?: string | null
-    inactiveDeviceUsers?: Array<{ employee_id: Id; name: string; uid: number; enabled: boolean | null }> | null
+    inactiveDeviceUsers?: Array<{ employee_id: Id; name: string; uid: number; present?: boolean | null; enabled: boolean | null }> | null
     enrollment?: Array<{ uid: number; fingerprints: number; face: boolean; card: boolean; pin: boolean; enabled?: boolean | null; privilege?: string }> | null
     matchedCount: number
     missingDeviceUsers: Id[]

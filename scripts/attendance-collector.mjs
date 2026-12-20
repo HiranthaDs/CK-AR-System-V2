@@ -136,7 +136,10 @@ export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enab
             return post('/attendance/heartbeat', { health: health(false) })
           })
           if (typeof paused !== 'boolean') throw new Error()
-          if (command && command !== control().command) nextAttempt = 0
+          if (command && command !== control().command) {
+            nextAttempt = 0
+            provisioning?.requestInventory()
+          }
           queue.prepare('update control set paused=?,command=?').run(Number(paused), command ?? null)
           lastHeartbeat = new Date().toISOString()
           if (lastError === 'Heartbeat failed') lastError = null

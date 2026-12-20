@@ -99,10 +99,10 @@ describe('Node API handler', () => {
     gateway.selectPage = vi.fn(async () => ({ items: [{ device_id: device, auto_sync: true }] }))
     gateway.selectAll = vi.fn(async (table, options) => {
       if (table === 'employees') return options.companyId === COMPANY_ID
-        ? [{ id: 'emp-1', name: 'Active CK', status: 'active' }, { id: 'emp-2', name: 'Inactive CK', status: 'inactive' }]
+        ? [{ id: 'emp-1', name: 'Active CK', status: 'active' }, { id: 'emp-2', name: 'Inactive CK', status: 'inactive' }, { id: 'emp-3', name: 'Removed CK', status: 'inactive' }, { id: 'emp-4', name: 'Recent CK', status: 'inactive', updated_at: '2026-12-20T09:01:00.000Z' }]
         : [{ id: 'emp-ar', name: 'Active AR', status: 'active' }]
       if (table === 'attendance_assignments') return options.companyId === COMPANY_ID
-        ? [{ employee_id: 'emp-1', device_id: device, device_user_id: 1 }, { employee_id: 'emp-2', device_id: device, device_user_id: 2 }]
+        ? [{ employee_id: 'emp-1', device_id: device, device_user_id: 1 }, { employee_id: 'emp-2', device_id: device, device_user_id: 2 }, { employee_id: 'emp-3', device_id: device, device_user_id: 4 }, { employee_id: 'emp-4', device_id: device, device_user_id: 5 }]
         : [{ employee_id: 'emp-ar', device_id: device, device_user_id: 501 }]
       return []
     })
@@ -111,7 +111,7 @@ describe('Node API handler', () => {
     const ckData = await ck.json()
     expect(ckData.employeeSync).toMatchObject({
       erpCount: 1, deviceUserCount: 3, matchedCount: 1, unmatchedDeviceUsers: [3],
-      inactiveDeviceUsers: [{ employee_id: 'emp-2', name: 'Inactive CK', uid: 2, enabled: true }],
+      inactiveDeviceUsers: [{ employee_id: 'emp-2', name: 'Inactive CK', uid: 2, present: true, enabled: true }, { employee_id: 'emp-3', name: 'Removed CK', uid: 4, present: false, enabled: null }, { employee_id: 'emp-4', name: 'Recent CK', uid: 5, present: null, enabled: null }],
       enrollment: [summary(1, 1), summary(2)],
     })
     const ar = await fetch(origin + '/api/v1/attendance/device-management', { headers: auth({ 'X-Company-ID': OTHER_COMPANY_ID }) })

@@ -173,8 +173,8 @@ export function readDeviceProfile(buffer, complete = false) {
     : buffer
   const metadata = readMetadata(decoded)
   if (!metadata) return null
-  const { user_id, user_name, user_privilege } = metadata.value
-  if (!complete) return { user_id, user_name, user_privilege }
+  const { user_id, user_name, user_privilege, user_enabled } = metadata.value
+  if (!complete) return { user_id, user_name, user_privilege, ...(user_enabled != null ? { user_enabled } : {}) }
   // SDK profiles contain BIN_N references to length-prefixed enrollment blocks.
   // Preserve the entire original binary tail when changing a linked user's name.
   const refs = JSON.stringify(metadata.value).match(/"BIN_\d+"/g) ?? []
@@ -227,9 +227,16 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
   let inventory = null
   let inventoryError = null
   let inventoryResults = []
+  let inventoryStartedAt = null
+  let inventoryRefreshRequested = false
+
+  function requestInventory() {
+    if (inventorySync) inventoryRefreshRequested = true
+  }
 
   function diagnostics() {
-    return { clockSync, lastClockSync, clockError, inventory, inventoryError }
+    return { clockSync, lastClockSync, clockError, inventory, inventoryError,
+      inventorySync, inventoryRefreshing: inventorySync && (inventoryRefreshRequested || inventoryPending.length > 0) }
   }
 
   async function synchronizeClock() {
@@ -249,9 +256,15 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
   }
 
   async function scanInventory() {
+    if (inventoryRefreshRequested) {
+      inventoryRefreshRequested = false
+      inventoryPending = []
+      nextInventory = 0
+    }
     if (!inventorySync || Date.now() < nextInventory) return
     try {
       if (!inventoryPending.length) {
+        inventoryStartedAt = new Date().toISOString()
         inventoryPending = await send('GET_USER_ID_LIST', Buffer.alloc(0), readDeviceUsers)
         inventoryResults = []
       }
@@ -265,7 +278,7 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
         inventoryPending.shift()
       }
       if (!inventoryPending.length) {
-        inventory = { checkedAt: new Date().toISOString(), users: inventoryResults }
+        inventory = { startedAt: inventoryStartedAt, checkedAt: new Date().toISOString(), users: inventoryResults }
         nextInventory = Date.now() + 1800000
       }
       inventoryError = null
@@ -379,6 +392,8 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
         const profile = await send('GET_USER_INFO', encodeDeviceJson({ user_id: id }), readDeviceProfile)
         if (String(profile.user_id).padStart(8, '0') !== id)
           throw new Error('Linked terminal user ID differs from assignment')
+        if (['0', 'false', 'disable', 'disabled'].includes(String(profile.user_enabled).toLowerCase()))
+          throw new Error('Enable this UID on the machine before retrying synchronization')
         if (profile.user_name !== job.name) {
           const full = await send('GET_USER_INFO', encodeDeviceJson({ user_id: id }), bytes => readDeviceProfile(bytes, true))
           if (String(full.user_id).padStart(8, '0') !== id || full.user_name !== profile.user_name)
@@ -401,7 +416,8 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
         }
         const profile = await send('GET_USER_INFO', encodeDeviceJson({ user_id: id }), readDeviceProfile)
         if (String(profile.user_id).padStart(8, '0') !== id || profile.user_name !== job.name ||
-            String(profile.user_privilege).toLowerCase() !== 'user')
+            String(profile.user_privilege).toLowerCase() !== 'user' ||
+            ['0', 'false', 'disable', 'disabled'].includes(String(profile.user_enabled).toLowerCase()))
           throw new Error('The terminal profile differs from the requested name or user ID')
       }
       await call('verify', { ...lease, device_user_id: reservation.device_user_id })
@@ -445,5 +461,5 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
     }), bytes => readHistoricalLogBlock(bytes, deviceId, day))
   }
 
-  return { take, receive, drain, retrieveHistoricalAttendance, retrieveDay, diagnostics, close }
+  return { take, receive, drain, retrieveHistoricalAttendance, retrieveDay, diagnostics, requestInventory, close }
 }

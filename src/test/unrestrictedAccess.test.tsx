@@ -164,6 +164,34 @@ describe('permission-scoped workspace access', () => {
     expect(list.mock.calls.some(([path]) => path === '/attendance/fingerprint/settings')).toBe(false)
   })
 
+  it('reactivates an inactive employee through the existing editor and clears the previous left date', async () => {
+    const user = userEvent.setup()
+    const employee = { id: 'employee-1', employee_no: 'CK001', name: 'Returning Employee', joined_date: '2026-01-01',
+      left_date: '2026-12-19', status: 'inactive', pay_model: 'monthly', monthly_rate: 50000, daily_rate: 0, ot_rate: 0 }
+    vi.spyOn(api, 'get').mockResolvedValue({
+      user_id: 'authenticated-user', active_company_id: '00000000-0000-4000-8000-000000000001',
+      active_company_code: 'CK', active_company_name: 'CK Plastics', is_super_admin: false,
+      role_codes: ['staff'], permission_codes: ['employees.read', 'employees.write'],
+    })
+    vi.spyOn(api, 'list').mockImplementation(path => Promise.resolve({
+      items: path === '/employees' ? [employee] : [], page: 1, page_size: 25, total: path === '/employees' ? 1 : 0, pages: 1,
+    }))
+    const patch = vi.spyOn(api, 'patch').mockResolvedValue({ ok: true, id: employee.id })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={['/ck/employees']}><ToastProvider>
+      <Routes><Route path="/:companyCode" element={<AppShell />}><Route path="employees" element={<EmployeesPage />} /></Route></Routes>
+    </ToastProvider></MemoryRouter></QueryClientProvider>)
+    const row = await screen.findByRole('row', { name: /Returning Employee/ })
+    await user.click(within(row).getByRole('button', { name: 'Actions' }))
+    await user.click(await screen.findByRole('button', { name: 'Reactivate employee' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByLabelText('Left date')).toHaveValue('')
+    await user.click(within(dialog).getByRole('button', { name: 'Reactivate employee' }))
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/employees/employee-1', expect.objectContaining({
+      name: 'Returning Employee', status: 'active', left_date: undefined, monthly_rate: 50000,
+    })))
+  })
+
   it('shows equivalent CK device management and keeps historical recovery disabled', async () => {
     const user = userEvent.setup()
     vi.spyOn(api, 'get').mockImplementation((path) => Promise.resolve(path === '/attendance/device-management' ? {
@@ -180,6 +208,7 @@ describe('permission-scoped workspace access', () => {
         erpCount: 3, deviceUserCount: 2, matchedCount: 2, missingDeviceUsers: ['emp-3'],
         inventoryCheckedAt: '2026-12-20T01:00:00.000Z',
         enrollment: [{ uid: 89, fingerprints: 1, face: false, card: true, pin: false }],
+        inactiveDeviceUsers: [{ employee_id: 'emp-4', name: 'Former employee', uid: 91, present: true, enabled: true }, { employee_id: 'emp-5', name: 'Removed employee', uid: 92, present: false, enabled: null }],
         unmatchedDeviceUsers: null, conflictingMappings: [],
         employees: [{ id: 'emp-1', name: 'CK Employee', employee_no: 'CKP 001' }],
         jobs: [{ id: 'job-1', employee_id: 'emp-1', device_user_id: 89, status: 'verified', detail: null, updated_at: '2026-12-20T01:00:00.000Z' }],
@@ -204,6 +233,11 @@ describe('permission-scoped workspace access', () => {
     expect(screen.getByText(/ERP employees 3/)).toBeInTheDocument()
     expect(screen.getByText('1 fingerprint')).toBeInTheDocument()
     expect(screen.getByText('Automatic clock sync')).toBeInTheDocument()
+    expect(screen.getByText('Enabled on device')).toBeInTheDocument()
+    expect(screen.getByText('Removed from device')).toBeInTheDocument()
+    const refresh = vi.spyOn(api, 'post').mockResolvedValue({})
+    await user.click(screen.getByRole('button', { name: 'Refresh device inventory' }))
+    await waitFor(() => expect(refresh).toHaveBeenCalledWith('/attendance/monitor', { device_id: 'TEST-RS9N', action: 'sync' }))
     expect(screen.getByText(/Pending 2/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Replay previously rejected records' })).toBeDisabled()
     expect(screen.getByText(/Historical GET_LOG_DATA recovery is disabled/)).toBeInTheDocument()

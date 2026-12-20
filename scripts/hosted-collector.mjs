@@ -34,6 +34,7 @@ export function createHostedCollector({ env = process.env, port, gateway = new S
   let lastError = null
   let busy = false
   let reportAt = 0
+  let lastCommand = null
   let closed = false
   let nextDrainAttempt = 0
   let deliveryDelay = 2000
@@ -57,11 +58,15 @@ export function createHostedCollector({ env = process.env, port, gateway = new S
       }
       if (Date.now() >= reportAt) {
         const { paused, ...stats } = await queue('status')
-        await rpc('erp_collector_health', {
+        const report = await rpc('erp_collector_health', {
           p_device: deviceId, p_hash: hash,
           p_health: { ...stats, enabled: enabled && !paused, configured: enabled, lastTraffic,
             lastPunch, lastAttempt, lastHeartbeat, lastError, failed: 0, ...provisioning?.diagnostics() },
         })
+        if (report?.command && report.command !== lastCommand) {
+          lastCommand = report.command
+          provisioning?.requestInventory()
+        }
         lastHeartbeat = new Date().toISOString()
         reportAt = Date.now() + 15000
       }

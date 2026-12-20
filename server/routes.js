@@ -375,8 +375,9 @@ const collectorHealth = z.object({
   clockSync: z.boolean().optional(), lastClockSync: instant.optional(), clockError: z.string().max(300).nullable().optional(),
   historicalRecovery: z.boolean().optional(), lastRecovery: instant.optional(),
   recoveryError: z.string().max(300).nullable().optional(), recoveryNextDay: z.iso.date().nullable().optional(),
-  inventory: z.object({ checkedAt: z.iso.datetime(), users: z.array(enrollmentSummary).max(5000) }).strict().nullable().optional(),
+  inventory: z.object({ checkedAt: z.iso.datetime(), startedAt: z.iso.datetime().optional(), users: z.array(enrollmentSummary).max(5000) }).strict().nullable().optional(),
   inventoryError: z.string().max(300).nullable().optional(),
+  inventorySync: z.boolean().optional(), inventoryRefreshing: z.boolean().optional(),
 }).strict()
 add('POST', '/attendance/heartbeat', { public: true }, async (ctx) => {
   const token = /^Bearer ([a-f0-9]{64})$/i.exec(ctx.headers.authorization || '')?.[1]
@@ -487,7 +488,7 @@ add('GET', '/attendance/device-management', {
     }),
     ctx.gateway.selectAll('employees', {
       ...common, order: 'name.asc', maxRows: 5000,
-      select: 'id,name,employee_no,status',
+      select: 'id,name,employee_no,status,updated_at',
       filters: [],
     }),
     ctx.gateway.selectAll('attendance_assignments', {
@@ -541,10 +542,15 @@ add('GET', '/attendance/device-management', {
     return range && row.device_id === setting?.device_id && row.device_user_id >= range[0] && row.device_user_id <= range[1]
   })
   const assignedUids = new Set(validAssignments.map(row => row.device_user_id))
+  // An inventory taken before an employee status change cannot confirm removal.
+  const accountPresence = (employee, uid) => deviceUsers === null ||
+    (employee.updated_at && Date.parse(inventory.startedAt ?? inventory.checkedAt) < Date.parse(employee.updated_at))
+    ? null : enrollmentByUid.has(uid)
   const inactiveDeviceUsers = allEmployees.filter(row => row.status === 'inactive').flatMap(employee =>
-    validAssignments.filter(row => row.employee_id === employee.id && enrollmentByUid.has(row.device_user_id)).map(row => ({
+    validAssignments.filter(row => row.employee_id === employee.id).map(row => ({
       employee_id: employee.id, name: employee.name, uid: row.device_user_id,
-      enabled: enrollmentByUid.get(row.device_user_id)?.enabled ?? null,
+      present: accountPresence(employee, row.device_user_id),
+      enabled: accountPresence(employee, row.device_user_id) === true ? enrollmentByUid.get(row.device_user_id)?.enabled ?? null : null,
     })))
   const missingDeviceUsers = employees.filter(row => !validAssignments.some(assignment =>
     assignment.employee_id === row.id &&
@@ -576,6 +582,7 @@ add('GET', '/attendance/device-management', {
       historicalRecovery: health?.historicalRecovery ?? null, lastRecovery: health?.lastRecovery ?? null,
       recoveryNextDay: health?.recoveryNextDay ?? null, recoveryError: health?.recoveryError ?? null,
       inventoryError: health?.inventoryError ?? null,
+      inventorySync: health?.inventorySync ?? null, inventoryRefreshing: health?.inventoryRefreshing ?? null,
     } : {
       status: 'unavailable',
       reportedAt: null, collectorPaused: null, lastTraffic: null, lastPunch: null,
@@ -591,7 +598,7 @@ add('GET', '/attendance/device-management', {
       deviceUserCount: deviceUsers?.length ?? null,
       inventoryCheckedAt: inventory?.checkedAt ?? null,
       enrollment: deviceUsers?.filter(row => assignedUids.has(row.uid)) ?? null,
-      inactiveDeviceUsers: deviceUsers === null ? null : inactiveDeviceUsers,
+      inactiveDeviceUsers,
       matchedCount: validAssignments.filter(row => activeEmployeeIds.has(row.employee_id) &&
         (deviceUsers === null || enrollmentByUid.has(row.device_user_id))).length,
       missingDeviceUsers,

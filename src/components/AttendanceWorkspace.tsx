@@ -84,7 +84,7 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
           </Button>
         ))}
       </div>
-      {section === 'device-management' && <FingerprintDeviceManagement company={company} admin={admin} supervisor={supervisor} />}
+      {section === 'device-management' && <FingerprintDeviceManagement company={company} admin={admin} supervisor={supervisor} groupAdmin={groupAdmin} />}
       {section === 'setup' && <AttendanceSetup company={company} companyCode={companyCode} year={year} admin={admin} supervisor={supervisor}
         groupAdmin={groupAdmin} settings={settings} />}
       {section === 'days' && (
@@ -154,15 +154,17 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
   )
 }
 
-function FingerprintDeviceManagement({ company, admin, supervisor }: {
+function FingerprintDeviceManagement({ company, admin, supervisor, groupAdmin }: {
   company: string
   admin: boolean
   supervisor: boolean
+  groupAdmin: boolean
 }) {
   const toast = useToast()
   const client = useQueryClient()
   const [confirmBulk, setConfirmBulk] = useState(false)
   const [confirmRetry, setConfirmRetry] = useState(false)
+  const [inventoryBeforeRequest, setInventoryBeforeRequest] = useState<string | null>(null)
   const [fromDate, setFromDate] = useState(() => localIsoDate().slice(0, 7) + '-01')
   const [toDate, setToDate] = useState(() => localIsoDate())
   const [preview, setPreview] = useState<AttendanceReconciliationPreview | null>(null)
@@ -214,6 +216,17 @@ function FingerprintDeviceManagement({ company, admin, supervisor }: {
     },
     onError: (error) => toast.error('Attendance retry could not start', error instanceof Error ? error.message : 'Try again.'),
   })
+  const refreshInventory = useMutation({
+    mutationFn: () => api.post<unknown, { device_id: string; action: 'sync' }>('/attendance/monitor', {
+      device_id: dashboard.data?.device ?? '', action: 'sync',
+    }),
+    onSuccess: async () => {
+      setInventoryBeforeRequest(dashboard.data?.employeeSync.inventoryCheckedAt ?? '')
+      await client.invalidateQueries({ queryKey: ['fingerprint-device-management', company] })
+      toast.success('Device inventory refresh requested', 'The collector will check the machine when connected.')
+    },
+    onError: error => toast.error('Inventory refresh failed', error instanceof Error ? error.message : 'Try again.'),
+  })
   if (dashboard.isLoading) return <LoadingState label="Loading fingerprint device management..." />
   if (dashboard.isError) return <ErrorState error={dashboard.error} onRetry={() => void dashboard.refetch()} />
   const data = dashboard.data
@@ -223,6 +236,10 @@ function FingerprintDeviceManagement({ company, admin, supervisor }: {
     : 'neutral'
   const employeeNames = new Map(data.employeeSync.employees.map(employee => [employee.id, employee.name]))
   const enrollment = new Map((data.employeeSync.enrollment ?? []).map(row => [row.uid, row]))
+  const inventoryPending = data.connection.inventoryRefreshing || (inventoryBeforeRequest != null &&
+    (data.employeeSync.inventoryCheckedAt ?? '') === inventoryBeforeRequest)
+  const manualRemovals = data.employeeSync.inactiveDeviceUsers ?? []
+  const requiresRemoval = manualRemovals.filter(row => row.present !== false && row.enabled !== false).length
   const physicalStatus = fingerprintConnection({ device: data.device ?? '', reported: data.connection.reportedAt, health: { lastTraffic: data.connection.lastTraffic } }, dashboard.dataUpdatedAt)
   const failedJobs = data.employeeSync.jobs.filter(job => job.status === 'failed')
 
@@ -264,16 +281,28 @@ function FingerprintDeviceManagement({ company, admin, supervisor }: {
         <Badge tone="danger">Conflicts {data.employeeSync.conflictingMappings.length}</Badge>
       </div>
       {data.employeeSync.unmatchedDeviceUsers?.length ? <div className="row-actions"><Badge tone="warning">Unmapped device UIDs {data.employeeSync.unmatchedDeviceUsers.map(formatFingerprintUid).join(', ')}</Badge></div> : null}
-      {data.employeeSync.inactiveDeviceUsers?.length ? <div className="form-stack">
-        <SectionTitle title="Inactive employees still on device" />
-        <TableWrap><table><thead><tr><th>Employee</th><th>UID</th><th>Device status</th></tr></thead>
-          <tbody>{data.employeeSync.inactiveDeviceUsers.map(row => <tr key={row.employee_id + ':' + row.uid}>
+      <SectionTitle title="Machine account lifecycle" description="Deactivate or reactivate employees in the staff directory. For this RS9n firmware, disable, enable or remove the matching UID at the machine, then refresh the inventory."
+        actions={groupAdmin ? <Button variant="secondary" size="small" loading={refreshInventory.isPending}
+          disabled={!data.device || data.connection.inventorySync === false}
+          onClick={() => refreshInventory.mutate()}>Refresh device inventory</Button> : undefined} />
+      <div className="row-actions" role="status">
+        <Badge tone={requiresRemoval ? 'warning' : 'neutral'}>Removal review {requiresRemoval}</Badge>
+        {inventoryPending && <Badge tone="warning">Inventory refresh pending</Badge>}
+        {data.connection.inventorySync === false && <Badge tone="warning">Inventory sync disabled</Badge>}
+      </div>
+      <p className="table-subtext">Last completed inventory {data.employeeSync.inventoryCheckedAt ? new Date(data.employeeSync.inventoryCheckedAt).toLocaleString() : 'Unverified'}{data.connection.inventoryError ? ' · ' + data.connection.inventoryError : ''}</p>
+      {manualRemovals.length ? <TableWrap><table>
+        <thead><tr><th>Inactive employee</th><th>UID</th><th>Machine account</th><th>Next action</th></tr></thead>
+        <tbody>{manualRemovals.map(row => {
+          const removed = row.present === false
+          const disabled = row.present !== false && row.enabled === false
+          return <tr key={row.employee_id + ':' + row.uid}>
             <td>{row.name}</td><td className="mono">{formatFingerprintUid(row.uid)}</td>
-            <td><Badge tone={row.enabled === false ? 'success' : 'warning'}>{row.enabled == null ? 'Unverified' : row.enabled ? 'Enabled — review on device' : 'Disabled'}</Badge></td>
-          </tr>)}</tbody></table></TableWrap>
-        <p className="table-subtext">This firmware does not support remote changes to employee validity. Review enabled inactive profiles on the machine.</p>
-      </div> : null}
-      <p className="table-subtext">Enrollment inventory {data.employeeSync.inventoryCheckedAt ? new Date(data.employeeSync.inventoryCheckedAt).toLocaleString() : 'Unverified'}{data.connection.inventoryError ? ' · ' + data.connection.inventoryError : ''}</p>
+            <td><Badge tone={removed || disabled ? 'success' : 'warning'}>{removed ? 'Removed from device' : disabled ? 'Disabled on device' : row.enabled === true ? 'Enabled on device' : 'Awaiting verification'}</Badge></td>
+            <td>{removed || disabled ? 'No further action' : row.enabled === true ? 'Disable or remove this UID manually' : 'Refresh inventory to confirm'}</td>
+          </tr>
+        })}</tbody>
+      </table></TableWrap> : <p className="table-subtext">No inactive employees with a linked device UID.</p>}
       {admin && <div className="row-actions">
         <Button disabled={!data.device || bulkSync.isPending} onClick={() => setConfirmBulk(true)}>Sync eligible employees</Button>
         <Button variant="secondary" disabled={!failedJobs.length || bulkSync.isPending} onClick={() => bulkSync.mutate(true)}>
@@ -288,14 +317,15 @@ function FingerprintDeviceManagement({ company, admin, supervisor }: {
             const job = data.employeeSync.jobs.find(row => row.employee_id === employee.id)
             const uid = employee.device_user_id === undefined ? job?.device_user_id : employee.device_user_id
             const summary = uid == null ? undefined : enrollment.get(uid)
+            const missing = data.employeeSync.inventoryCheckedAt && uid != null && data.employeeSync.missingDeviceUsers.includes(employee.id)
             return <tr key={employee.id}>
               <td>{employee.name}{employee.employee_no ? <small className="table-subtext">{employee.employee_no}</small> : null}</td>
               <td className="mono">{uid == null ? 'Unverified' : formatFingerprintUid(uid)}</td>
-              <td><Badge tone={job?.status === 'verified' ? 'success' : job?.status === 'failed' ? 'danger' : job ? 'warning' : 'neutral'}>
-                {job?.status ?? 'Not queued'}
+              <td><Badge tone={missing || summary?.enabled === false ? 'warning' : job?.status === 'verified' ? 'success' : job?.status === 'failed' ? 'danger' : job ? 'warning' : 'neutral'}>
+                {missing ? 'Missing on device' : summary?.enabled === false ? 'Disabled on device' : job?.status ?? 'Not queued'}
               </Badge>{job?.detail && <small className="table-subtext">{job.detail}</small>}</td>
               <td>{summary ? <><Badge tone={summary.fingerprints ? 'success' : 'warning'}>{summary.fingerprints} {summary.fingerprints === 1 ? 'fingerprint' : 'fingerprints'}</Badge><small className="table-subtext">{[summary.face && 'Face', summary.card && 'Card', summary.pin && 'PIN'].filter(Boolean).join(' · ') || 'No other enrollment'}</small>{summary.enabled != null && <small className="table-subtext">{summary.enabled ? 'Enabled' : 'Disabled'}{summary.privilege ? ' · ' + summary.privilege : ''}</small>}</> : 'Unverified'}</td>
-              <td>{admin && <Button size="small" variant="secondary" disabled={!data.device || individualSync.isPending}
+              <td>{summary?.enabled === false ? <small className="table-subtext">Enable this UID manually on the machine</small> : admin && <Button size="small" variant="secondary" disabled={!data.device || individualSync.isPending}
                 onClick={() => individualSync.mutate({ employeeId: employee.id })}>Synchronize</Button>}</td>
             </tr>
           })}</tbody>
@@ -309,7 +339,7 @@ function FingerprintDeviceManagement({ company, admin, supervisor }: {
         <Badge tone="danger">Identity conflicts {data.attendance.identityConflicts}</Badge>
         <Badge tone="neutral">Duplicate deliveries {data.attendance.duplicate}</Badge>
       </div>
-      {admin && <div className="row-actions">
+      {groupAdmin && <div className="row-actions">
         <Button variant="secondary" disabled={!data.device || retryDelivery.isPending} onClick={() => setConfirmRetry(true)}>
           Resume attendance delivery
         </Button>
