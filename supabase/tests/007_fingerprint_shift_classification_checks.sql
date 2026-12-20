@@ -32,6 +32,7 @@ begin
       (today + day_offset + scan_time) at time zone 'Asia/Colombo', 1, true
     from (values
       (1, time '08:30'),
+      (-7, time '08:35'),(-7,time '12:00'),(-7,time '18:00'),
       (-6, time '08:30'),
       (-5, time '17:45'), (-5, time '08:25:20'), (-5, time '08:25'),
       (-4, time '08:30'), (-4, time '12:00'), (-4, time '12:30'), (-4, time '17:30'),
@@ -71,13 +72,17 @@ begin
     raise exception 'Manual Daily Work must also reject same-minute IN/OUT pairs';
   end if;
   select * into strict pair from public.attendance_punch_pairs where employee_id = day_employee and work_date = today - 4;
-  if pair.status <> 'break_review' or pair.break_minutes <> 30 or pair.worked_minutes <> 510 or pair.pair_ids is not null or
-    pair.scan_sequence->1->>'direction' <> 'break_out' or pair.scan_sequence->2->>'direction' <> 'break_in' then
-    raise exception 'Break interval must be classified and reviewed before posting';
+  if pair.status <> 'ready' or pair.break_minutes is not null or pair.worked_minutes <> 540 or
+    pair.pair_ids is null or pair.scan_sequence->1->>'direction' <> 'unclassified' then
+    raise exception 'Intermediate scans must not reduce working time or require break review';
+  end if;
+  if not exists(select 1 from public.attendance_punch_pairs where employee_id=day_employee and work_date=today-7
+    and status='ready' and worked_minutes=565 and late_minutes=5 and ot_minutes=30 and cardinality(pair_ids)=2) then
+    raise exception 'Odd scan count must still produce first/last pair and shift-based calculations';
   end if;
   if not exists (select 1 from public.attendance_punch_pairs where employee_id = day_employee and work_date = today - 3
-    and status = 'missing_out' and out_at is null and break_minutes = 30 and worked_minutes is null) then
-    raise exception 'Open break sequence should still require final OUT';
+    and status = 'review' and out_at is not null and break_minutes is null) then
+    raise exception 'An early last scan should require checkout review';
   end if;
   if not exists (select 1 from public.attendance_punch_pairs where employee_id = day_employee and work_date = today - 2
     and status = 'missing_in' and in_at is null and out_at is not null) then
@@ -98,7 +103,7 @@ begin
   if exists (select 1 from public.attendance_days where employee_id in (day_employee, night_employee)) then
     raise exception 'Punch classification must not create payroll attendance decisions';
   end if;
-  raise notice 'Fingerprint direction, duplicate, break and shift checks passed';
+  raise notice 'Fingerprint first/last, duplicates, intermediate scans and shift checks passed';
 end;
 $$;
 rollback;

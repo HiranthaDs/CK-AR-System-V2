@@ -560,6 +560,8 @@ export interface AttendanceHistoryEntry {
   is_late: boolean
   attendance: AttendanceDay | null
   fingerprint_status?: AttendancePunchPair['status'] | null
+  preview_late_minutes?: number | null
+  preview_ot_minutes?: number | null
   first_scan_at?: string | null
   last_scan_at?: string | null
   scan_sequence?: AttendanceFingerprintScan[] | null
@@ -673,6 +675,10 @@ export interface AttendancePunchPair {
   scan_sequence?: AttendanceFingerprintScan[] | null
   break_minutes?: number | null
   worked_minutes?: number | null
+  shift_start?: string | null
+  shift_end?: string | null
+  late_minutes?: number | null
+  ot_minutes?: number | null
 }
 
 export interface DailyWork extends JsonRecord {

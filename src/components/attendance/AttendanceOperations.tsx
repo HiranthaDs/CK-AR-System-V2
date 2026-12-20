@@ -20,7 +20,7 @@ export function useAttendanceRules(company: string, enabled = true, date?: strin
 
 export const punchPairLabels: Record<AttendancePunchPair['status'], string> = {
   ready: 'Ready', incomplete: 'Missing IN or OUT', waiting_out: 'Waiting for OUT', missing_out: 'Missing OUT',
-  missing_in: 'Missing IN', break_review: 'Review breaks', review: 'Review scans', shift_required: 'Select actual shift', recorded: 'Recorded',
+  missing_in: 'Missing IN', break_review: 'Review scans', review: 'Review scans', shift_required: 'Select actual shift', recorded: 'Recorded',
 }
 
 export function AttendanceRulesEditor({ company, admin }: { company: string; admin: boolean }) {

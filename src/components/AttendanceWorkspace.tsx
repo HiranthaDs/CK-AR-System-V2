@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
 import { attendanceLabel, deductibleHours, fingerprintConnection, fingerprintUidRange, formatFingerprintUid, localPunchTime, parseFingerprintUid } from '../lib/attendance'
 import { localIsoDate, money, numberValue, shortDate } from '../lib/format'
-import type { AttendanceDay, AttendanceFingerprintScan, AttendanceHistoryEntry, AttendancePunch, AttendancePunchPair, AttendanceReconciliationPreview, AttendanceSettings, Employee, FingerprintAssignment, FingerprintDeviceManagement, FingerprintSyncSettings, MutationReceipt } from '../types/api'
+import type { AttendanceDay, AttendanceHistoryEntry, AttendancePunch, AttendancePunchPair, AttendanceReconciliationPreview, AttendanceSettings, Employee, FingerprintAssignment, FingerprintDeviceManagement, FingerprintSyncSettings, MutationReceipt } from '../types/api'
 import { useToast } from './Toast'
 import { Dialog } from './Dialog'
 import { FingerprintConnectionStatus } from './FingerprintConnectionStatus'
@@ -116,12 +116,12 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
             <tbody>{days.data.items.map((row) => {
               const entry = row.attendance
               const fingerprintPending = !!row.fingerprint_status
-              const outcome = entry ? attendanceLabel(entry) : fingerprintPending ? 'Present · Pending review' : row.is_absent ? 'Absent' : row.is_late ? 'Late' : 'Present'
+              const outcome = entry ? attendanceLabel(entry) : fingerprintPending ? (row.preview_late_minutes ? 'Late · Pending' : row.in_time ? 'Present · Pending review' : 'Pending review') : row.is_absent ? 'Absent' : row.is_late ? 'Late' : 'Present'
               return (
                 <tr key={row.id}>
                   <td>{shortDate(row.work_date)}</td><td>{row.employee_name}</td>
-                  <td>{row.in_time?.slice(0, 5) ?? '—'} / {row.out_time?.slice(0, 5) ?? '—'}</td>
-                  <td><Badge tone={fingerprintPending || entry?.outcome === 'pending' ? 'warning' : entry?.outcome === 'no_pay' ? 'danger' : 'neutral'}>
+                  <td><div className="attendance-time-pair"><PunchTime direction="in" time={row.in_time?.slice(0,5)} /><PunchTime direction="out" time={row.out_time?.slice(0,5)} pending={fingerprintPending && row.fingerprint_status !== 'ready'} /></div></td>
+                  <td><Badge tone={entry?.outcome === 'no_pay' || (entry?.late_minutes ?? row.preview_late_minutes ?? 0) > 0 ? 'danger' : fingerprintPending || entry?.outcome === 'pending' ? 'warning' : 'neutral'}>
                     {outcome}</Badge>
                     {row.fingerprint_status && <small className="table-subtext">{punchPairLabels[row.fingerprint_status]}</small>}
                     {fingerprintPending && <FingerprintScanDetails row={row} />}
@@ -132,8 +132,8 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
                     {entry?.target_pending && <small className="table-subtext">Daily target review required</small>}
                     {entry?.reason && <small className="table-subtext">{entry.reason}</small>}
                   </td>
-                  <td>{entry ? `${entry.late_minutes} min · ${deductibleHours(entry)} h deductible` : '—'}</td>
-                  <td>{entry ? `${entry.ot_minutes} min${entry.ot_approved ? ' · approved' : entry.ot_reviewed ? ' · rejected' : entry.ot_pending ? ' · pending' : ''}` : '—'}</td>
+                  <td>{entry || row.preview_late_minutes != null ? <Badge tone={(entry?.late_minutes ?? row.preview_late_minutes ?? 0) > 0 ? 'danger' : 'success'}>{entry?.late_minutes ?? row.preview_late_minutes} min</Badge> : '—'}{entry && <small className="table-subtext">{deductibleHours(entry)} h deductible</small>}</td>
+                  <td>{entry ? `${entry.ot_minutes} min${entry.ot_approved ? ' · approved' : entry.ot_reviewed ? ' · rejected' : entry.ot_pending ? ' · pending' : ''}` : row.preview_ot_minutes != null ? `${row.preview_ot_minutes} min · preview` : '—'}</td>
                   <td>{entry ? money(entry.deduction) : '—'}{entry?.claimed_payroll_id && <small className="table-subtext">Claimed by payroll</small>}</td>
                   <td>{entry && !entry.claimed_payroll_id && <>
                     {canWrite && supervisor && <Button size="small" variant="secondary" onClick={() => onEdit(entry)}>Edit</Button>}
@@ -422,20 +422,25 @@ function FingerprintDeviceManagement({ company, admin, supervisor, groupAdmin }:
   )
 }
 
-const scanDirectionLabels: Record<AttendanceFingerprintScan['direction'], string> = {
-  in: 'IN', out: 'OUT', break_out: 'Break OUT', break_in: 'Break IN', unclassified: 'Scan',
+function PunchTime({ direction, time, date, pending = false }: { direction: 'in' | 'out'; time?: string | null | undefined; date?: string | undefined; pending?: boolean }) {
+  return <span className={'attendance-punch-chip ' + (time && !pending ? 'attendance-punch-chip--' + direction : 'attendance-punch-chip--pending')}>
+    <small>{direction === 'in' ? 'IN' : 'OUT'}</small><strong>{time ?? '—'}</strong>
+    {date && <small>{shortDate(date)}</small>}
+  </span>
 }
 
-function FingerprintScanDetails({ row }: { row: Pick<AttendancePunchPair, 'scan_sequence' | 'break_minutes' | 'worked_minutes' | 'work_date'> }) {
+function FingerprintScanDetails({ row }: { row: Pick<AttendancePunchPair, 'scan_sequence' | 'worked_minutes' | 'work_date'> }) {
   const sequence = row.scan_sequence ?? []
+  const intermediate = sequence.filter(scan => scan.direction !== 'in' && scan.direction !== 'out')
   return <>
-    {(sequence.length > 2 || sequence.some(scan => scan.direction === 'unclassified')) && sequence.map(scan => {
-      const local = localPunchTime(scan.at)
-      return <small className="table-subtext" key={scan.id}>{scanDirectionLabels[scan.direction]} {local.time}
-        {local.date !== row.work_date ? ` · ${shortDate(local.date)}` : ''}</small>
-    })}
-    {row.break_minutes != null && row.break_minutes > 0 && <small className="table-subtext">Breaks: {row.break_minutes} min</small>}
-    {row.worked_minutes != null && sequence.length > 2 && <small className="table-subtext">Paired work: {row.worked_minutes} min</small>}
+    {intermediate.length > 0 && <details className="attendance-extra-scans">
+      <summary>{intermediate.length} additional scan{intermediate.length === 1 ? '' : 's'}</summary>
+      {intermediate.map(scan => {
+        const local = localPunchTime(scan.at)
+        return <small className="table-subtext" key={scan.id}>Scan {local.time}{local.date !== row.work_date ? ' · ' + shortDate(local.date) : ''}</small>
+      })}
+    </details>}
+    {row.worked_minutes != null && <small className="table-subtext">{row.worked_minutes} min elapsed</small>}
   </>
 }
 
@@ -537,16 +542,18 @@ export function FingerprintPunchSuggestions({ company, year, canWrite, onOpen, u
     {pairs.isLoading ? <LoadingState /> : pairs.isError ? <ErrorState error={pairs.error} onRetry={() => void pairs.refetch()} />
       : !pairs.data?.items.length ? <EmptyState title="No fingerprint shifts" message="Assigned scans appear here when the collector delivers them." />
       : <TableWrap><table>
-        <thead><tr><th>Shift date</th><th>Employee</th><th>IN</th><th>OUT</th><th>Status</th><th>Actions</th></tr></thead>
+        <thead><tr><th>Shift date</th><th>Employee</th><th>IN</th><th>OUT</th><th>Late / OT</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody>{pairs.data.items.map((row) => {
           const arrival = row.in_at ? localPunchTime(row.in_at) : null
           const departure = row.out_at ? localPunchTime(row.out_at) : null
           const punchIds = row.pair_ids
           return <tr key={row.id}>
             <td>{shortDate(row.work_date)}</td>
-            <td>{row.employee_name}</td>
-            <td>{arrival?.time ?? '—'}</td>
-            <td>{departure ? `${departure.time}${departure.date !== row.work_date ? ` · ${shortDate(departure.date)}` : ''}` : '—'}</td>
+            <td>{row.employee_name}<small className="table-subtext">{row.scheduled_shift ? row.scheduled_shift === 'day' ? 'Day shift' : 'Night shift' : 'Shift required'}{row.shift_start && row.shift_end ? ' · ' + row.shift_start.slice(0,5) + '–' + row.shift_end.slice(0,5) : ''}</small></td>
+            <td><PunchTime direction="in" time={arrival?.time} /></td>
+            <td><PunchTime direction="out" time={departure?.time} pending={row.status !== 'ready' && row.status !== 'recorded'} date={departure && departure.date !== row.work_date ? departure.date : undefined} /></td>
+            <td>{row.late_minutes != null && <Badge tone={row.late_minutes > 0 ? 'danger' : 'success'}>{row.late_minutes ? row.late_minutes + ' min late' : 'On time'}</Badge>}
+              {row.ot_minutes != null && <small className="table-subtext">OT {row.ot_minutes} min</small>}</td>
             <td><Badge tone={row.status === 'ready' ? 'success' : row.status === 'recorded' ? 'neutral' : 'warning'}>{punchPairLabels[row.status]}</Badge>
               <FingerprintScanDetails row={row} />
               {!arrival && !departure && !row.scan_sequence?.length && row.first_scan_at && <small className="table-subtext">

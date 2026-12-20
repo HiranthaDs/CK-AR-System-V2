@@ -301,11 +301,12 @@ describe('permission-scoped workspace access', () => {
 
     const row = await screen.findByRole('row', { name: /On-time Employee/ })
     expect(within(row).getByText('Present')).toBeInTheDocument()
-    expect(within(row).getByText('08:25 / 17:30')).toBeInTheDocument()
+    expect(within(row).getByText('08:25')).toBeInTheDocument()
+    expect(within(row).getByText('17:30')).toBeInTheDocument()
     expect(within(row).queryByRole('button', { name: 'Review' })).not.toBeInTheDocument()
     const checkedIn = screen.getByRole('row', { name: /Checked-in Employee/ })
     expect(within(checkedIn).getByText('Present · Pending review')).toBeInTheDocument()
-    expect(within(checkedIn).getByText('08:25 / —')).toBeInTheDocument()
+    expect(within(checkedIn).getByText('08:25')).toBeInTheDocument()
     expect(within(checkedIn).getByText('Waiting for OUT')).toBeInTheDocument()
     expect(list).toHaveBeenCalledWith('/attendance/history', expect.objectContaining({ kind: 'all' }), expect.any(AbortSignal))
 
@@ -323,13 +324,13 @@ describe('permission-scoped workspace access', () => {
           out_at: '2026-12-14T08:30:00+05:30', pair_ids: ['in', 'out'] },
         { id: 'missing', employee_id: 'emp-2', employee_name: 'Missing Checkout', work_date: '2026-12-13',
           scheduled_shift: 'day', status: 'missing_out', in_at: '2026-12-13T08:30:00+05:30', out_at: null, pair_ids: null },
-        { id: 'break', employee_id: 'emp-3', employee_name: 'Break Worker', work_date: '2026-12-13',
-          scheduled_shift: 'day', status: 'break_review', in_at: '2026-12-13T08:30:00+05:30',
-          out_at: '2026-12-13T17:30:00+05:30', pair_ids: null, break_minutes: 30, worked_minutes: 510,
+        { id: 'break', employee_id: 'emp-3', employee_name: 'Multiple Scans Worker', work_date: '2026-12-13',
+          scheduled_shift: 'day', status: 'ready', in_at: '2026-12-13T08:30:00+05:30',
+          out_at: '2026-12-13T17:30:00+05:30', pair_ids: ['b1','b4'], break_minutes: null, worked_minutes: 540,
           scan_sequence: [
             { id: 'b1', at: '2026-12-13T08:30:00+05:30', direction: 'in' },
-            { id: 'b2', at: '2026-12-13T12:00:00+05:30', direction: 'break_out' },
-            { id: 'b3', at: '2026-12-13T12:30:00+05:30', direction: 'break_in' },
+            { id: 'b2', at: '2026-12-13T12:00:00+05:30', direction: 'unclassified' },
+            { id: 'b3', at: '2026-12-13T12:30:00+05:30', direction: 'unclassified' },
             { id: 'b4', at: '2026-12-13T17:30:00+05:30', direction: 'out' },
           ] },
       ] : [],
@@ -348,14 +349,11 @@ describe('permission-scoped workspace access', () => {
     expect(within(missing).getByText('Missing OUT')).toBeInTheDocument()
     expect(within(missing).getByText('08:30')).toBeInTheDocument()
     expect(within(missing).queryByRole('button', { name: 'Open Daily Work' })).not.toBeInTheDocument()
-    const breakWorker = screen.getByRole('row', { name: /Break Worker/ })
-    expect(within(breakWorker).getByText('Review breaks')).toBeInTheDocument()
-    expect(within(breakWorker).getByText('Break OUT 12:00')).toBeInTheDocument()
-    expect(within(breakWorker).getByText('Break IN 12:30')).toBeInTheDocument()
-    expect(within(breakWorker).getByText('Breaks: 30 min')).toBeInTheDocument()
-    expect(within(breakWorker).getByText('Paired work: 510 min')).toBeInTheDocument()
-    expect(within(breakWorker).queryByRole('button', { name: 'Open Daily Work' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Open Daily Work' }))
+    const multiWorker = screen.getByRole('row', { name: /Multiple Scans Worker/ })
+    expect(within(multiWorker).getByText('2 additional scans')).toBeInTheDocument()
+    expect(within(multiWorker).getByText('540 min elapsed')).toBeInTheDocument()
+    expect(within(multiWorker).getByRole('button', { name: 'Open Daily Work' })).toBeInTheDocument()
+    await user.click(within(screen.getByRole('row', { name: /Night Worker/ })).getByRole('button', { name: 'Open Daily Work' }))
     expect(onCreate).toHaveBeenCalledWith({
       employeeId: 'emp-1', date: '2026-12-13', inTime: '17:30', outDate: '2026-12-14', outTime: '08:30',
       punchIds: ['in', 'out'], scheduledShift: 'night',
