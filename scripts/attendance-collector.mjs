@@ -13,7 +13,7 @@ function hostAddress(request) {
   return request.socket.localAddress?.replace(/^::ffff:/, '')
 }
 
-export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enabled, monitor = false, profileSync = false, fetcher = fetch }) {
+export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enabled, monitor = false, profileSync = false, historicalRecovery = false, recoveryStart = null, fetcher = fetch }) {
   const queue = new DatabaseSync(file)
   queue.exec(`pragma busy_timeout=3000; pragma journal_mode=wal; pragma synchronous=full;
     create table if not exists pending (id text primary key,json text not null,queued integer not null);
@@ -52,9 +52,46 @@ export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enab
   const expireClaims = () => {
     transaction(() => queue.prepare('delete from worker_claim where claimed_at<?').run(Date.now() - 120000))
   }
-  const provisioning = profileSync ? createRs9nProfileSync({ deviceId, apiUrl: baseUrl, token, fetcher }) : null
+  queue.exec('create table if not exists historical_checkpoint (device text primary key, next_day text not null)')
+  const localDay = (time) => new Date(time + 19800000).toISOString().slice(0, 10)
+  const nextDay = (day) => new Date(Date.parse(day + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10)
+  const readCheckpoint = queue.prepare('select next_day from historical_checkpoint where device=?')
+  const writeCheckpoint = queue.prepare('insert or replace into historical_checkpoint values (?,?)')
+  if (historicalRecovery && !readCheckpoint.get(deviceId))
+    writeCheckpoint.run(deviceId, recoveryStart ?? localDay(Date.now() - 86400000))
+  let nextRecovery = 0
+  let lastRecovery = null
+  let recoveryError = null
+  async function recoverHistory(retrieveDay) {
+    if (!enabled || control().paused || Date.now() < nextRecovery) return
+    nextRecovery = Date.now() + 60000
+    const today = localDay(Date.now())
+    const day = readCheckpoint.get(deviceId)?.next_day ?? recoveryStart ?? localDay(Date.now() - 86400000)
+    if (day > today) return
+    try {
+      const events = await retrieveDay(day.replaceAll('-', ''))
+      if (closed) return
+      transaction(() => {
+        for (const event of events) enqueue.run(event.event_id, JSON.stringify(event), Date.now(), event.event_id)
+        // Keep the current day open for later punches. Only a complete historical
+        // response and durable queue write can advance a completed calendar day.
+        writeCheckpoint.run(deviceId, day < today ? nextDay(day) : day)
+      })
+      lastRecovery = new Date().toISOString()
+      recoveryError = null
+      nextRecovery = Date.now() + (day < today ? 4000 : 300000)
+      void drain()
+    } catch (error) {
+      recoveryError = error.message
+      throw error
+    }
+  }
+  const provisioning = profileSync || historicalRecovery ? createRs9nProfileSync({
+    deviceId, apiUrl: baseUrl, token, fetcher, profileSync,
+    historicalRecoveryEnabled: historicalRecovery, recoverHistory: historicalRecovery ? recoverHistory : null,
+  }) : null
   const control = () => queue.prepare('select * from control').get()
-  function health() {
+  function health(includeRecovery = true) {
     const counts = Object.fromEntries(queue.prepare('select status,count(*) n from delivery group by status').all().map(r => [r.status,r.n]))
     const { total, oldest } = queue.prepare(`select count(*) total,min(p.queued) oldest
       from pending p left join delivery d on d.id=p.id
@@ -63,6 +100,7 @@ export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enab
     const synced = (counts.saved || 0) + (counts.duplicate || 0) + (counts.unmapped || 0)
     return { enabled: !!enabled && !control().paused, configured: !!enabled, lastTraffic, lastPunch, lastAttempt, lastHeartbeat,
       lastUpload: saved ? new Date(saved).toISOString() : null, lastError: storageError ? 'SQLite write failed' : lastError,
+      ...(includeRecovery ? { historicalRecovery, lastRecovery, recoveryError, recoveryNextDay: readCheckpoint.get(deviceId)?.next_day ?? null } : {}),
       received: total + synced, synced, pending: total, oldest: oldest ? new Date(oldest).toISOString() : null,
       failed: counts.failed || 0, duplicate: counts.duplicate || 0, skipped: counts.skipped || 0,
       unmapped: counts.unmapped || 0, rejected: counts.rejected || 0, needs_review: counts.needs_review || 0 }
@@ -90,7 +128,7 @@ export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enab
       if (monitor && Date.now() >= reportAt) {
         reportAt = Date.now() + 15000
         try {
-          const { paused, command } = await post('/attendance/heartbeat', { health: health() })
+          const { paused, command } = await post('/attendance/heartbeat', { health: health(false) })
           if (typeof paused !== 'boolean') throw new Error()
           if (command && command !== control().command) nextAttempt = 0
           queue.prepare('update control set paused=?,command=?').run(Number(paused), command ?? null)
@@ -202,6 +240,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const port = resolveListenPort(env.RS9N_COLLECTOR_PORT || 8080, 8080)
   const enabled = env.ATTENDANCE_IMPORT_ENABLED === 'true'
   const profileSync = env.FINGERPRINT_PROFILE_SYNC_ENABLED === 'true'
+  const historicalRecovery = env.ATTENDANCE_HISTORICAL_RECOVERY === 'true'
+  const recoveryStart = env.ATTENDANCE_RECOVERY_START || null
+  if (recoveryStart && (!/^\d{4}-\d{2}-\d{2}$/.test(recoveryStart) || !Number.isFinite(Date.parse(recoveryStart)) || new Date(recoveryStart).toISOString().slice(0, 10) !== recoveryStart))
+    throw new Error('Invalid ATTENDANCE_RECOVERY_START')
   const baseUrl = env.ATTENDANCE_ERP_BASE_URL?.replace(/\/$/, '')
   const token = env.ATTENDANCE_IMPORT_TOKEN
   if (!/^[A-Za-z0-9._-]{1,80}$/.test(deviceId ?? '') || !deviceIp || !Number.isInteger(port) || port < 1 || port > 65535)
@@ -209,7 +251,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (env.RS9N_TIMEZONE && env.RS9N_TIMEZONE !== 'Asia/Colombo') throw new Error('Set the RS9n clock to Asia/Colombo')
   if ((enabled || profileSync || (baseUrl && token)) && (!baseUrl || !/^[a-f0-9]{64}$/.test(token ?? '') || !/^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(baseUrl)))
     throw new Error('ERP delivery requires a collector token and HTTPS or a loopback API URL')
-  const { server } = createCollector({ file: env.ATTENDANCE_QUEUE_FILE || './attendance-queue.sqlite', deviceId, deviceIp, baseUrl, token, enabled, monitor: !!baseUrl && !!token, profileSync })
+  const { server } = createCollector({ file: env.ATTENDANCE_QUEUE_FILE || './attendance-queue.sqlite', deviceId, deviceIp, baseUrl, token, enabled, monitor: !!baseUrl && !!token, profileSync, historicalRecovery, recoveryStart })
   attachListenError(server, { host, port, service: 'Attendance collector' })
   server.listen(port, host, () => console.log('Attendance collector listening on ' + host + ':' + port))
   process.on('SIGTERM', () => server.close())

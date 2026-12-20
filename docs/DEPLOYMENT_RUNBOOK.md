@@ -6,7 +6,7 @@
 - Verify the target project URL and publishable key in a non-secret environment file.
 - Verify CK and AR employee UID ranges and active attendance assignments.
 - Confirm `RS9N_DEVICE_ID`, terminal IP, terminal clock, and the production push destination.
-- Keep historical `GET_LOG_DATA` and replay disabled until physical firmware verification.
+- Enable LAN historical recovery only for the verified RS9n 32-byte log format, after confirming the machine clock and employee mappings.
 - Preserve the existing local SQLite queue file until pending entries are reconciled.
 
 ## 2. Environment matrix
@@ -153,7 +153,11 @@ Verify:
 - `Asia/Colombo` clock.
 - CK UID `1–500` and AR UID `501–1000`.
 - One known mapped employee punch for CK and one for AR.
-- No replay or `GET_LOG_DATA` until the response framing and recovery checkpoints are physically verified.
+- The LAN collector supports `ATTENDANCE_HISTORICAL_RECOVERY=true` for the verified RS9n 32-byte format. The collector downloads complete calendar-day log arrays and commits the queue and next recovery date together. It revisits the current day every five minutes.
+- Set `ATTENDANCE_RECOVERY_START=YYYY-MM-DD` before first activation to cover the required offline interval. The default is yesterday in Sri Lanka. Subsequent restarts use the persisted checkpoint.
+- Verify the device clock and compare known scans before activation. A terminal with an incorrect clock can return incorrect historical timestamps. Existing held records require separate review.
+- On Linux, run the LAN collector as a systemd user service with the project working directory, an absolute Node executable path, restart on failure, and user lingering enabled if it must start before login.
+- Check local `/health` for `lastRecovery`, `recoveryNextDay`, and `recoveryError`. Employee profile sync uses the existing claim queue and readback verification.
 
 ## 9. Rollback
 

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import { setTimeout } from 'node:timers/promises'
-import { compareFingerprintEmployees, createRs9nProfileSync, encodeDeviceJson, readDeviceProfile, readDeviceUsers, readHistoricalAttendance, RS9N_SAFE_COMMANDS } from '../../scripts/rs9n-profile-sync.mjs'
+import { compareFingerprintEmployees, createRs9nProfileSync, encodeDeviceJson, readDeviceProfile, readDeviceUsers, readHistoricalAttendance, readHistoricalLogBlock, RS9N_SAFE_COMMANDS } from '../../scripts/rs9n-profile-sync.mjs'
 
 const deviceId = 'RS9N-PROFILE-TEST'
 const replyJson = (data) => ({ ok: true, json: async () => data })
@@ -52,6 +52,58 @@ describe('RS9n profile sync', () => {
     expect(readHistoricalAttendance(Buffer.concat([
       Buffer.from(valid), Buffer.from([0xff]), Buffer.from(malformed),
     ]), deviceId, '20261219000000', '20261219235959')).toHaveLength(1)
+  })
+
+  it('waits for the complete physical RS9n log array and deduplicates with realtime parsing', () => {
+    const metadata = encodeDeviceJson({ log_count: 1, one_log_size: 32, log_array: 'BIN_1' })
+    const row = Buffer.from('3030303030353034000000000000000000000000000000000001021df9c114a2', 'hex')
+    const length = Buffer.alloc(4)
+    length.writeUInt32LE(row.length)
+    const payload = Buffer.concat([metadata, length, row])
+    expect(readHistoricalLogBlock(payload.subarray(0, -1), deviceId, '20261220')).toBeNull()
+    expect(readHistoricalLogBlock(payload, deviceId, '20261220')).toEqual(
+      readHistoricalAttendance(Buffer.from(JSON.stringify({
+        user_id: '504', io_time: '20261220164029', io_mode: 1, verify_mode: 2,
+      })), deviceId),
+    )
+    expect(() => readHistoricalLogBlock(payload, deviceId, '20261219')).toThrow('outside')
+    const empty = Buffer.concat([
+      encodeDeviceJson({ log_count: 0, one_log_size: 32, log_array: 'BIN_1' }),
+      Buffer.alloc(4),
+    ])
+    expect(readHistoricalLogBlock(empty.subarray(0, -1), deviceId, '20261218')).toBeNull()
+    expect(readHistoricalLogBlock(empty, deviceId, '20261218')).toEqual([])
+  })
+
+  it('recovers logs and then claims pending employee changes through the same command poll', async () => {
+    const calls = []
+    const sync = createRs9nProfileSync({
+      deviceId, apiUrl: 'http://localhost', token: 'test', historicalRecoveryEnabled: true,
+      recoverHistory: async retrieveDay => {
+        const events = await retrieveDay('20261220')
+        calls.push(events.length)
+      },
+      fetcher: async (_url, { body }) => {
+        calls.push(JSON.parse(body).action)
+        return replyJson({})
+      },
+    })
+    try {
+      sync.take(deviceId)
+      const work = sync.drain()
+      const cmd = sync.take(deviceId)
+      expect(cmd.code).toBe('GET_LOG_DATA')
+      const header = { dev_id: deviceId, trans_id: cmd.transaction, cmd_return_code: 'OK' }
+      const metadata = encodeDeviceJson({ log_count: 0, one_log_size: 32, log_array: 'BIN_1' })
+      sync.receive(header, metadata.subarray(0, 4))
+      sync.receive(header, metadata.subarray(4))
+      expect(calls).toEqual([])
+      sync.receive(header, Buffer.alloc(4))
+      await work
+      expect(calls).toEqual([0, 'claim'])
+    } finally {
+      sync.close()
+    }
   })
 
   it('allows only the safe RS9n command set and correlates command responses', async () => {

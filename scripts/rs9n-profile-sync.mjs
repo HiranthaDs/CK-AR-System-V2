@@ -126,6 +126,46 @@ export function readHistoricalAttendance(buffer, deviceId, beginTime = '', endTi
   return [...events.values()]
 }
 
+// RS9n firmware returns a length-prefixed metadata block followed by a
+// length-prefixed array of fixed 32-byte attendance records.
+export function readHistoricalLogBlock(buffer, deviceId, day) {
+  const metadata = readMetadata(buffer)
+  if (!metadata) return null
+  const { value, end } = metadata
+  const count = value.log_count
+  if (!Number.isInteger(count) || count < 0 || count > Math.floor(maxResponse / 32) ||
+      value.one_log_size !== 32 || !Object.hasOwn(value, 'log_array'))
+    throw new Error('Invalid historical log metadata')
+  if (buffer.length < end + 4) return null
+  const length = buffer.readUInt32LE(end)
+  if (length !== count * 32 || buffer.length > end + 4 + length)
+    throw new Error('Historical log size does not match its record count')
+  if (buffer.length < end + 4 + length) return null
+  const events = []
+  for (let offset = end + 4; offset < buffer.length; offset += 32) {
+    const row = buffer.subarray(offset, offset + 32)
+    const uid = row.toString('ascii', 0, 8)
+    if (!/^\d{8}$/.test(uid)) throw new Error('Invalid historical employee ID')
+    const packed = row.readUIntLE(27, 5)
+    const field = (shift, bits) => Math.floor(packed / 2 ** shift) % 2 ** bits
+    const month = field(20, 4)
+    const date = field(24, 5)
+    // This firmware returned a year field of 2020 for confirmed 2026 scans.
+    // Use the requested single calendar day and reject out-of-range records.
+    if (month !== Number(day.slice(4, 6)) || date !== Number(day.slice(6, 8)))
+      throw new Error('Terminal returned logs outside the requested day')
+    const time = [field(29, 5), field(34, 6), field(0, 6)]
+    if (time[0] > 23 || time[1] > 59 || time[2] > 59)
+      throw new Error('Invalid historical log time')
+    const event = parsePunch(Buffer.from(JSON.stringify({
+      user_id: uid, io_time: day + time.map(n => String(n).padStart(2, '0')).join(''),
+      io_mode: row[25], verify_mode: row[26],
+    })), deviceId)
+    events.push(event)
+  }
+  return events
+}
+
 export function readDeviceProfile(buffer, complete = false) {
   const decoded = buffer.length >= 2 && buffer[0] === 31 && buffer[1] === 139
     ? gunzipSync(buffer, { finishFlush: constants.Z_SYNC_FLUSH, maxOutputLength: maxResponse })
@@ -150,7 +190,7 @@ export function readDeviceProfile(buffer, complete = false) {
   return { user_id, user_name, user_privilege, metadata: metadata.value, tail: decoded.subarray(metadata.end) }
 }
 
-export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch, commandTimeout = 20000, historicalRecoveryEnabled = false }) {
+export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch, commandTimeout = 20000, historicalRecoveryEnabled = false, recoverHistory = null, profileSync = true }) {
   let command = null
   let busy = false
   let closed = false
@@ -232,10 +272,14 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
   }
 
   async function drain() {
-    if (closed || busy || Date.now() - lastPoll > 30000) return
+    if (closed || busy || command || Date.now() - lastPoll > 30000) return
     busy = true
     let lease
     try {
+      if (recoverHistory) await recoverHistory(retrieveDay).catch(error => {
+        if (!closed) console.error('Historical attendance sync:', error.message)
+      })
+      if (!profileSync || closed || Date.now() - lastPoll > 30000) return
       const job = await call('claim')
       if (!job.id) return
       lease = { id: job.id, lease_id: job.lease_id }
@@ -300,5 +344,13 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
     )
   }
 
-  return { take, receive, drain, retrieveHistoricalAttendance, close }
+  function retrieveDay(day) {
+    if (!historicalRecoveryEnabled || !/^\d{8}$/.test(day))
+      throw new Error('Historical attendance recovery is disabled or date is invalid')
+    return send('GET_LOG_DATA', encodeDeviceJson({
+      begin_time: day + '000000', end_time: day + '235959',
+    }), bytes => readHistoricalLogBlock(bytes, deviceId, day))
+  }
+
+  return { take, receive, drain, retrieveHistoricalAttendance, retrieveDay, close }
 }
