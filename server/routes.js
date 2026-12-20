@@ -361,12 +361,22 @@ add('POST', '/attendance/import', { public: true }, async (ctx) => {
 
 const count = z.number().int().nonnegative()
 const instant = z.iso.datetime().nullable()
+const enrollmentSummary = z.object({
+  uid: z.number().int().min(0).max(99999999), fingerprints: z.number().int().min(0).max(10),
+  face: z.boolean(), card: z.boolean(), pin: z.boolean(),
+  enabled: z.boolean().nullable().optional(), privilege: z.enum(['user', 'manager', 'administrator']).optional(),
+}).strict()
 const collectorHealth = z.object({
   enabled: z.boolean(), configured: z.boolean(), lastTraffic: instant, lastPunch: instant,
   lastAttempt: instant, lastHeartbeat: instant, lastUpload: instant, oldest: instant,
   lastError: z.string().regex(/^(ERP HTTP \d{3}|Incomplete ERP receipts|Delivery failed|Heartbeat failed|SQLite write failed)$/).nullable(),
   received: count, synced: count, pending: count, failed: count, duplicate: count, skipped: count,
   unmapped: count, rejected: count, needs_review: count,
+  clockSync: z.boolean().optional(), lastClockSync: instant.optional(), clockError: z.string().max(300).nullable().optional(),
+  historicalRecovery: z.boolean().optional(), lastRecovery: instant.optional(),
+  recoveryError: z.string().max(300).nullable().optional(), recoveryNextDay: z.iso.date().nullable().optional(),
+  inventory: z.object({ checkedAt: z.iso.datetime(), users: z.array(enrollmentSummary).max(5000) }).strict().nullable().optional(),
+  inventoryError: z.string().max(300).nullable().optional(),
 }).strict()
 add('POST', '/attendance/heartbeat', { public: true }, async (ctx) => {
   const token = /^Bearer ([a-f0-9]{64})$/i.exec(ctx.headers.authorization || '')?.[1]
@@ -470,7 +480,7 @@ add('GET', '/attendance/device-management', {
     requestId: ctx.requestId,
     companyId: ctx.principal.companyId,
   }
-  const [settings, employees, assignments, jobs, punches] = await Promise.all([
+  const [settings, allEmployees, assignments, jobs, punches] = await Promise.all([
     ctx.gateway.selectPage('fingerprint_sync_settings', {
       ...common, page: 1, pageSize: 1, select: 'company_id,device_id,auto_sync',
       order: 'company_id.asc', filters: [],
@@ -478,7 +488,7 @@ add('GET', '/attendance/device-management', {
     ctx.gateway.selectAll('employees', {
       ...common, order: 'name.asc', maxRows: 5000,
       select: 'id,name,employee_no,status',
-      filters: [f('status', 'eq', 'active')],
+      filters: [],
     }),
     ctx.gateway.selectAll('attendance_assignments', {
       ...common, order: 'starts_at.desc', maxRows: 5000,
@@ -498,7 +508,8 @@ add('GET', '/attendance/device-management', {
   ])
   const setting = settings.items[0] ?? null
   const activeAssignments = assignments.filter(row => row.ends_at == null)
-  const assignedEmployeeIds = new Set(activeAssignments.map(row => row.employee_id))
+  const employees = allEmployees.filter(row => row.status === 'active')
+  const activeEmployeeIds = new Set(employees.map(row => row.id))
   const uidRanges = {
     CK: [1, 500], AR: [501, 1000],
   }
@@ -519,6 +530,25 @@ add('GET', '/attendance/device-management', {
   }
   const report = Array.isArray(monitor) ? monitor.find(row => row.device === setting?.device_id) ?? null : null
   const health = report?.health ?? null
+  const inventory = health?.inventory
+  const deviceUsers = Array.isArray(inventory?.users) ? inventory.users.filter(row => {
+    const range = uidRanges[companyCode]
+    return range && row.uid >= range[0] && row.uid <= range[1]
+  }) : null
+  const enrollmentByUid = new Map((deviceUsers ?? []).map(row => [row.uid, row]))
+  const validAssignments = activeAssignments.filter(row => {
+    const range = uidRanges[companyCode]
+    return range && row.device_id === setting?.device_id && row.device_user_id >= range[0] && row.device_user_id <= range[1]
+  })
+  const assignedUids = new Set(validAssignments.map(row => row.device_user_id))
+  const inactiveDeviceUsers = allEmployees.filter(row => row.status === 'inactive').flatMap(employee =>
+    validAssignments.filter(row => row.employee_id === employee.id && enrollmentByUid.has(row.device_user_id)).map(row => ({
+      employee_id: employee.id, name: employee.name, uid: row.device_user_id,
+      enabled: enrollmentByUid.get(row.device_user_id)?.enabled ?? null,
+    })))
+  const missingDeviceUsers = employees.filter(row => !validAssignments.some(assignment =>
+    assignment.employee_id === row.id &&
+    (deviceUsers === null || enrollmentByUid.has(assignment.device_user_id)))).map(row => row.id)
   const unmapped = punches.filter(row => row.employee_id == null).length
   return { body: {
     device: setting?.device_id ?? null,
@@ -542,6 +572,10 @@ add('GET', '/attendance/device-management', {
       needsReview: health?.needs_review ?? null,
       duplicate: health?.duplicate ?? null,
       lastError: health?.lastError ?? null,
+      clockSync: health?.clockSync ?? null, lastClockSync: health?.lastClockSync ?? null, clockError: health?.clockError ?? null,
+      historicalRecovery: health?.historicalRecovery ?? null, lastRecovery: health?.lastRecovery ?? null,
+      recoveryNextDay: health?.recoveryNextDay ?? null, recoveryError: health?.recoveryError ?? null,
+      inventoryError: health?.inventoryError ?? null,
     } : {
       status: 'unavailable',
       reportedAt: null, collectorPaused: null, lastTraffic: null, lastPunch: null,
@@ -550,15 +584,18 @@ add('GET', '/attendance/device-management', {
     },
     employeeSync: {
       erpCount: employees.length,
-      employees: employees.map(row => ({ id: row.id, name: row.name, employee_no: row.employee_no ?? null })),
-      deviceUserCount: null,
-      matchedCount: activeAssignments.filter(row => {
-        if (!assignedEmployeeIds.has(row.employee_id)) return false
-        const range = uidRanges[companyCode]
-        return range && row.device_user_id >= range[0] && row.device_user_id <= range[1]
-      }).length,
-      missingDeviceUsers: employees.filter(row => !assignedEmployeeIds.has(row.id)).map(row => row.id),
-      unmatchedDeviceUsers: null,
+      employees: employees.map(row => ({
+        id: row.id, name: row.name, employee_no: row.employee_no ?? null,
+        device_user_id: validAssignments.find(assignment => assignment.employee_id === row.id)?.device_user_id ?? null,
+      })),
+      deviceUserCount: deviceUsers?.length ?? null,
+      inventoryCheckedAt: inventory?.checkedAt ?? null,
+      enrollment: deviceUsers?.filter(row => assignedUids.has(row.uid)) ?? null,
+      inactiveDeviceUsers: deviceUsers === null ? null : inactiveDeviceUsers,
+      matchedCount: validAssignments.filter(row => activeEmployeeIds.has(row.employee_id) &&
+        (deviceUsers === null || enrollmentByUid.has(row.device_user_id))).length,
+      missingDeviceUsers,
+      unmatchedDeviceUsers: deviceUsers?.filter(row => !assignedUids.has(row.uid)).map(row => row.uid) ?? null,
       conflictingMappings: conflicts.map(row => ({ employee_id: row.employee_id, device_user_id: row.device_user_id })),
       jobs: jobs.map(row => ({
         id: row.id, employee_id: row.employee_id, device_user_id: row.device_user_id,

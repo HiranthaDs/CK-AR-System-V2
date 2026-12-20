@@ -544,11 +544,22 @@ export interface FingerprintDeviceManagement {
     needsReview: number | null
     duplicate: number | null
     lastError: string | null
+    clockSync?: boolean | null
+    lastClockSync?: string | null
+    clockError?: string | null
+    historicalRecovery?: boolean | null
+    lastRecovery?: string | null
+    recoveryNextDay?: string | null
+    recoveryError?: string | null
+    inventoryError?: string | null
   }
   employeeSync: {
     erpCount: number
-    employees: Array<{ id: Id; name: string; employee_no: string | null }>
+    employees: Array<{ id: Id; name: string; employee_no: string | null; device_user_id?: number | null }>
     deviceUserCount: number | null
+    inventoryCheckedAt?: string | null
+    inactiveDeviceUsers?: Array<{ employee_id: Id; name: string; uid: number; enabled: boolean | null }> | null
+    enrollment?: Array<{ uid: number; fingerprints: number; face: boolean; card: boolean; pin: boolean; enabled?: boolean | null; privilege?: string }> | null
     matchedCount: number
     missingDeviceUsers: Id[]
     unmatchedDeviceUsers: number[] | null

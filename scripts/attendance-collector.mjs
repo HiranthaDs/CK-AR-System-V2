@@ -13,7 +13,7 @@ function hostAddress(request) {
   return request.socket.localAddress?.replace(/^::ffff:/, '')
 }
 
-export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enabled, monitor = false, profileSync = false, historicalRecovery = false, recoveryStart = null, fetcher = fetch }) {
+export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enabled, monitor = false, profileSync = false, historicalRecovery = false, recoveryStart = null, clockSync = false, inventorySync = false, fetcher = fetch }) {
   const queue = new DatabaseSync(file)
   queue.exec(`pragma busy_timeout=3000; pragma journal_mode=wal; pragma synchronous=full;
     create table if not exists pending (id text primary key,json text not null,queued integer not null);
@@ -82,12 +82,12 @@ export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enab
       nextRecovery = Date.now() + (day < today ? 4000 : 300000)
       void drain()
     } catch (error) {
-      recoveryError = error.message
+      recoveryError = error.message.slice(0, 300)
       throw error
     }
   }
-  const provisioning = profileSync || historicalRecovery ? createRs9nProfileSync({
-    deviceId, apiUrl: baseUrl, token, fetcher, profileSync,
+  const provisioning = profileSync || historicalRecovery || clockSync || inventorySync ? createRs9nProfileSync({
+    deviceId, apiUrl: baseUrl, token, fetcher, profileSync, clockSync, inventorySync,
     historicalRecoveryEnabled: historicalRecovery, recoverHistory: historicalRecovery ? recoverHistory : null,
   }) : null
   const control = () => queue.prepare('select * from control').get()
@@ -100,7 +100,7 @@ export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enab
     const synced = (counts.saved || 0) + (counts.duplicate || 0) + (counts.unmapped || 0)
     return { enabled: !!enabled && !control().paused, configured: !!enabled, lastTraffic, lastPunch, lastAttempt, lastHeartbeat,
       lastUpload: saved ? new Date(saved).toISOString() : null, lastError: storageError ? 'SQLite write failed' : lastError,
-      ...(includeRecovery ? { historicalRecovery, lastRecovery, recoveryError, recoveryNextDay: readCheckpoint.get(deviceId)?.next_day ?? null } : {}),
+      ...(includeRecovery ? { ...provisioning?.diagnostics(), historicalRecovery, lastRecovery, recoveryError, recoveryNextDay: readCheckpoint.get(deviceId)?.next_day ?? null } : {}),
       received: total + synced, synced, pending: total, oldest: oldest ? new Date(oldest).toISOString() : null,
       failed: counts.failed || 0, duplicate: counts.duplicate || 0, skipped: counts.skipped || 0,
       unmapped: counts.unmapped || 0, rejected: counts.rejected || 0, needs_review: counts.needs_review || 0 }
@@ -120,6 +120,7 @@ export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enab
     return response.json()
   }
   let reportAt = 0
+  let retryExtendedHeartbeatAt = 0
   async function drain() {
     if (closed || busy) return
     busy = true
@@ -128,11 +129,17 @@ export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enab
       if (monitor && Date.now() >= reportAt) {
         reportAt = Date.now() + 15000
         try {
-          const { paused, command } = await post('/attendance/heartbeat', { health: health(false) })
+          const extendedHeartbeat = Date.now() >= retryExtendedHeartbeatAt
+          const { paused, command } = await post('/attendance/heartbeat', { health: health(extendedHeartbeat) }).catch(error => {
+            if (!extendedHeartbeat || error.message !== 'ERP HTTP 422') throw error
+            retryExtendedHeartbeatAt = Date.now() + 300000
+            return post('/attendance/heartbeat', { health: health(false) })
+          })
           if (typeof paused !== 'boolean') throw new Error()
           if (command && command !== control().command) nextAttempt = 0
           queue.prepare('update control set paused=?,command=?').run(Number(paused), command ?? null)
           lastHeartbeat = new Date().toISOString()
+          if (lastError === 'Heartbeat failed') lastError = null
         } catch { lastError = 'Heartbeat failed' }
       }
       if (!enabled || control().paused || Date.now() < nextAttempt) return
@@ -241,6 +248,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const enabled = env.ATTENDANCE_IMPORT_ENABLED === 'true'
   const profileSync = env.FINGERPRINT_PROFILE_SYNC_ENABLED === 'true'
   const historicalRecovery = env.ATTENDANCE_HISTORICAL_RECOVERY === 'true'
+  const clockSync = env.RS9N_CLOCK_SYNC_ENABLED === 'true'
+  const inventorySync = env.RS9N_INVENTORY_SYNC_ENABLED === 'true'
   const recoveryStart = env.ATTENDANCE_RECOVERY_START || null
   if (recoveryStart && (!/^\d{4}-\d{2}-\d{2}$/.test(recoveryStart) || !Number.isFinite(Date.parse(recoveryStart)) || new Date(recoveryStart).toISOString().slice(0, 10) !== recoveryStart))
     throw new Error('Invalid ATTENDANCE_RECOVERY_START')
@@ -251,7 +260,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (env.RS9N_TIMEZONE && env.RS9N_TIMEZONE !== 'Asia/Colombo') throw new Error('Set the RS9n clock to Asia/Colombo')
   if ((enabled || profileSync || (baseUrl && token)) && (!baseUrl || !/^[a-f0-9]{64}$/.test(token ?? '') || !/^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(baseUrl)))
     throw new Error('ERP delivery requires a collector token and HTTPS or a loopback API URL')
-  const { server } = createCollector({ file: env.ATTENDANCE_QUEUE_FILE || './attendance-queue.sqlite', deviceId, deviceIp, baseUrl, token, enabled, monitor: !!baseUrl && !!token, profileSync, historicalRecovery, recoveryStart })
+  const { server } = createCollector({ file: env.ATTENDANCE_QUEUE_FILE || './attendance-queue.sqlite', deviceId, deviceIp, baseUrl, token, enabled, monitor: !!baseUrl && !!token, profileSync, historicalRecovery, recoveryStart, clockSync, inventorySync })
   attachListenError(server, { host, port, service: 'Attendance collector' })
   server.listen(port, host, () => console.log('Attendance collector listening on ' + host + ':' + port))
   process.on('SIGTERM', () => server.close())

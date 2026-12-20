@@ -174,9 +174,12 @@ describe('permission-scoped workspace access', () => {
         lastTraffic: '2026-12-20T01:00:00.000Z', lastPunch: '2026-12-20T00:55:00.000Z',
         lastAttempt: null, lastHeartbeat: '2026-12-20T01:00:00.000Z', lastUpload: null,
         pending: 2, failed: 1, unmapped: 1, needsReview: 1, duplicate: 0, lastError: null,
+        clockSync: true, lastClockSync: '2026-12-20T01:00:00.000Z', historicalRecovery: false,
       },
       employeeSync: {
-        erpCount: 3, deviceUserCount: null, matchedCount: 2, missingDeviceUsers: ['emp-3'],
+        erpCount: 3, deviceUserCount: 2, matchedCount: 2, missingDeviceUsers: ['emp-3'],
+        inventoryCheckedAt: '2026-12-20T01:00:00.000Z',
+        enrollment: [{ uid: 89, fingerprints: 1, face: false, card: true, pin: false }],
         unmatchedDeviceUsers: null, conflictingMappings: [],
         employees: [{ id: 'emp-1', name: 'CK Employee', employee_no: 'CKP 001' }],
         jobs: [{ id: 'job-1', employee_id: 'emp-1', device_user_id: 89, status: 'verified', detail: null, updated_at: '2026-12-20T01:00:00.000Z' }],
@@ -199,6 +202,8 @@ describe('permission-scoped workspace access', () => {
     await user.click(await screen.findByRole('button', { name: 'Device management' }))
     expect(await screen.findByText('TEST-RS9N')).toBeInTheDocument()
     expect(screen.getByText(/ERP employees 3/)).toBeInTheDocument()
+    expect(screen.getByText('1 fingerprint')).toBeInTheDocument()
+    expect(screen.getByText('Automatic clock sync')).toBeInTheDocument()
     expect(screen.getByText(/Pending 2/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Replay previously rejected records' })).toBeDisabled()
     expect(screen.getByText(/Historical GET_LOG_DATA recovery is disabled/)).toBeInTheDocument()

@@ -14,6 +14,7 @@ export const RS9N_SAFE_COMMANDS = Object.freeze([
   'GET_USER_INFO',
   'SET_USER_INFO',
   'GET_LOG_DATA',
+  'SET_TIME',
 ])
 const safeCommands = new Set(RS9N_SAFE_COMMANDS)
 
@@ -190,11 +191,90 @@ export function readDeviceProfile(buffer, complete = false) {
   return { user_id, user_name, user_privilege, metadata: metadata.value, tail: decoded.subarray(metadata.end) }
 }
 
-export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch, commandTimeout = 20000, historicalRecoveryEnabled = false, recoverHistory = null, profileSync = true }) {
+export function readEnrollmentSummary(buffer) {
+  const decoded = buffer.length >= 2 && buffer[0] === 31 && buffer[1] === 139
+    ? gunzipSync(buffer, { finishFlush: constants.Z_SYNC_FLUSH, maxOutputLength: maxResponse })
+    : buffer
+  const metadata = readMetadata(decoded)
+  if (!metadata) return null
+  const { user_id, enroll_data_array } = metadata.value
+  if (!/^\d{1,8}$/.test(String(user_id)) || !Array.isArray(enroll_data_array))
+    throw new Error('Invalid enrollment metadata')
+  const slots = new Set(enroll_data_array.filter(entry => entry?.backup_number != null).map(entry => Number(entry.backup_number)))
+  return {
+    uid: Number(user_id),
+    fingerprints: [...slots].filter(slot => Number.isInteger(slot) && slot >= 0 && slot <= 9).length,
+    face: slots.has(12), card: slots.has(11), pin: slots.has(10),
+    ...(metadata.value.user_enabled != null ? {
+      enabled: ['1', 'true', 'enable', 'enabled'].includes(String(metadata.value.user_enabled).toLowerCase()) ? true
+        : ['0', 'false', 'disable', 'disabled'].includes(String(metadata.value.user_enabled).toLowerCase()) ? false : null,
+    } : {}),
+    ...(['user', 'manager', 'administrator'].includes(String(metadata.value.user_privilege).toLowerCase())
+      ? { privilege: String(metadata.value.user_privilege).toLowerCase() } : {}),
+  }
+}
+
+export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch, commandTimeout = 20000, historicalRecoveryEnabled = false, recoverHistory = null, profileSync = true, clockSync = false, inventorySync = false }) {
   let command = null
   let busy = false
   let closed = false
   let lastPoll = 0
+  let nextClockSync = 0
+  let lastClockSync = null
+  let clockError = null
+  let nextInventory = 0
+  let inventoryPending = []
+  let inventory = null
+  let inventoryError = null
+  let inventoryResults = []
+
+  function diagnostics() {
+    return { clockSync, lastClockSync, clockError, inventory, inventoryError }
+  }
+
+  async function synchronizeClock() {
+    if (!clockSync || Date.now() < nextClockSync) return
+    nextClockSync = Date.now() + 60000
+    try {
+      // Generate wall time at dispatch, so a delayed command poll cannot use stale time.
+      await send('SET_TIME', () => encodeDeviceJson({
+        time: new Date(Date.now() + 19800000).toISOString().slice(0, 19).replace(/[-T:]/g, ''),
+      }), null)
+      lastClockSync = new Date().toISOString()
+      clockError = null
+      nextClockSync = Date.now() + 86400000
+    } catch (error) {
+      clockError = error.message.slice(0, 300)
+    }
+  }
+
+  async function scanInventory() {
+    if (!inventorySync || Date.now() < nextInventory) return
+    try {
+      if (!inventoryPending.length) {
+        inventoryPending = await send('GET_USER_ID_LIST', Buffer.alloc(0), readDeviceUsers)
+        inventoryResults = []
+      }
+      if (inventoryPending.length) {
+        const uid = inventoryPending[0]
+        const profile = await send('GET_USER_INFO', encodeDeviceJson({
+          user_id: String(uid).padStart(8, '0'),
+        }), readEnrollmentSummary)
+        if (profile.uid !== uid) throw new Error('Inventory profile ID mismatch')
+        inventoryResults.push(profile)
+        inventoryPending.shift()
+      }
+      if (!inventoryPending.length) {
+        inventory = { checkedAt: new Date().toISOString(), users: inventoryResults }
+        nextInventory = Date.now() + 1800000
+      }
+      inventoryError = null
+    } catch (error) {
+      inventoryError = error.message.slice(0, 300)
+      nextInventory = Date.now() + 60000
+      inventoryPending = []
+    }
+  }
 
   async function call(action, payload = {}) {
     let response
@@ -236,10 +316,15 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
 
   function take(suppliedId) {
     if (suppliedId !== deviceId) return null
-    lastPoll = Date.now()
+    const now = Date.now()
+    if (lastPoll && now - lastPoll > 30000) {
+      if (!lastClockSync || now - Date.parse(lastClockSync) > 900000) nextClockSync = 0
+      if (inventorySync && !busy) { nextInventory = 0; inventoryPending = [] }
+    }
+    lastPoll = now
     if (!command || command.transaction) return null
     command.transaction = String(randomInt(100000000, 1000000000))
-    return { code: command.code, body: command.body, transaction: command.transaction }
+    return { code: command.code, body: typeof command.body === 'function' ? command.body() : command.body, transaction: command.transaction }
   }
 
   function finish(error, result) {
@@ -276,12 +361,16 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
     busy = true
     let lease
     try {
-      if (recoverHistory) await recoverHistory(retrieveDay).catch(error => {
+      if (clockSync) await synchronizeClock()
+      if (recoverHistory && (!clockSync || lastClockSync)) await recoverHistory(retrieveDay).catch(error => {
         if (!closed) console.error('Historical attendance sync:', error.message)
       })
-      if (!profileSync || closed || Date.now() - lastPoll > 30000) return
-      const job = await call('claim')
-      if (!job.id) return
+      if (closed || Date.now() - lastPoll > 30000) return
+      const job = profileSync ? await call('claim').catch(async error => {
+        await scanInventory()
+        throw error
+      }) : {}
+      if (!job.id) { await scanInventory(); return }
       lease = { id: job.id, lease_id: job.lease_id }
       const occupied = await send('GET_USER_ID_LIST', Buffer.alloc(0), readDeviceUsers)
       const reservation = await call('prepare', { ...lease, occupied })
@@ -294,10 +383,13 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
           const full = await send('GET_USER_INFO', encodeDeviceJson({ user_id: id }), bytes => readDeviceProfile(bytes, true))
           if (String(full.user_id).padStart(8, '0') !== id || full.user_name !== profile.user_name)
             throw new Error('Terminal profile changed during readback')
+          if (['0', 'false', 'disable', 'disabled'].includes(String(full.metadata.user_enabled).toLowerCase()))
+            throw new Error('Disabled device profile requires manual review before rename')
           await send('SET_USER_INFO', Buffer.concat([encodeDeviceJson({ ...full.metadata, user_name: job.name }), full.tail]), null).catch(() => {})
           const verified = await send('GET_USER_INFO', encodeDeviceJson({ user_id: id }), bytes => readDeviceProfile(bytes, true))
           if (String(verified.user_id).padStart(8, '0') !== id || verified.user_name !== job.name ||
-              verified.user_privilege !== full.user_privilege || !verified.tail.equals(full.tail))
+              verified.user_privilege !== full.user_privilege || verified.metadata.user_enabled !== full.metadata.user_enabled ||
+              verified.metadata.user_depart_id !== full.metadata.user_depart_id || !verified.tail.equals(full.tail))
             throw new Error('Updated terminal profile could not be verified')
         }
       } else {
@@ -313,6 +405,7 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
           throw new Error('The terminal profile differs from the requested name or user ID')
       }
       await call('verify', { ...lease, device_user_id: reservation.device_user_id })
+      if (inventorySync) { nextInventory = 0; inventoryPending = [] }
     } catch (error) {
       // Leave a timed-out lease to expire. The database will reclaim it after
       // reconnect, preserving any reserved ID and the readback-before-retry rule.
@@ -352,5 +445,5 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
     }), bytes => readHistoricalLogBlock(bytes, deviceId, day))
   }
 
-  return { take, receive, drain, retrieveHistoricalAttendance, retrieveDay, close }
+  return { take, receive, drain, retrieveHistoricalAttendance, retrieveDay, diagnostics, close }
 }

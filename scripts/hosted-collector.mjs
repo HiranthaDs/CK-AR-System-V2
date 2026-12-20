@@ -22,8 +22,11 @@ export function createHostedCollector({ env = process.env, port, gateway = new S
   const queue = (action, event = null) => rpc('erp_hosted_collector_queue', {
     p_device: deviceId, p_hash: hash, p_action: action, p_event: event,
   })
-  const provisioning = env.FINGERPRINT_PROFILE_SYNC_ENABLED === 'true'
-    ? createRs9nProfileSync({ deviceId, token, apiUrl: `http://127.0.0.1:${port}/api/v1` }) : null
+  const profileSync = env.FINGERPRINT_PROFILE_SYNC_ENABLED === 'true'
+  const clockSync = env.RS9N_CLOCK_SYNC_ENABLED === 'true'
+  const inventorySync = env.RS9N_INVENTORY_SYNC_ENABLED === 'true'
+  const provisioning = profileSync || clockSync || inventorySync
+    ? createRs9nProfileSync({ deviceId, token, apiUrl: `http://127.0.0.1:${port}/api/v1`, profileSync, clockSync, inventorySync }) : null
   let lastTraffic = null
   let lastPunch = null
   let lastAttempt = null
@@ -57,7 +60,7 @@ export function createHostedCollector({ env = process.env, port, gateway = new S
         await rpc('erp_collector_health', {
           p_device: deviceId, p_hash: hash,
           p_health: { ...stats, enabled: enabled && !paused, configured: enabled, lastTraffic,
-            lastPunch, lastAttempt, lastHeartbeat, lastError, failed: 0 },
+            lastPunch, lastAttempt, lastHeartbeat, lastError, failed: 0, ...provisioning?.diagnostics() },
         })
         lastHeartbeat = new Date().toISOString()
         reportAt = Date.now() + 15000

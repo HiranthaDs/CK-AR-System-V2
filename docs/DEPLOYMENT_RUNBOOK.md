@@ -158,6 +158,8 @@ Verify:
 - Verify the device clock and compare known scans before activation. A terminal with an incorrect clock can return incorrect historical timestamps. Existing held records require separate review.
 - On Linux, run the LAN collector as a systemd user service with the project working directory, an absolute Node executable path, restart on failure, and user lingering enabled if it must start before login.
 - Check local `/health` for `lastRecovery`, `recoveryNextDay`, and `recoveryError`. Employee profile sync uses the existing claim queue and readback verification.
+- Set `RS9N_CLOCK_SYNC_ENABLED=true` to synchronize the Sri Lanka wall clock on startup and periodically. Confirm a real scan after the first acknowledgement.
+- Set `RS9N_INVENTORY_SYNC_ENABLED=true` for periodic read-only roster and enrollment summaries. The updated API accepts these status fields through the existing authenticated heartbeat. Older API versions receive the original heartbeat and the local health endpoint retains the extended details. Refer to [the device management plan](FINGERPRINT_DEVICE_MANAGEMENT_PLAN.md) for the verified lifecycle command limitation.
 
 ## 9. Rollback
 

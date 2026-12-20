@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import { setTimeout } from 'node:timers/promises'
-import { compareFingerprintEmployees, createRs9nProfileSync, encodeDeviceJson, readDeviceProfile, readDeviceUsers, readHistoricalAttendance, readHistoricalLogBlock, RS9N_SAFE_COMMANDS } from '../../scripts/rs9n-profile-sync.mjs'
+import { compareFingerprintEmployees, createRs9nProfileSync, encodeDeviceJson, readDeviceProfile, readEnrollmentSummary, readDeviceUsers, readHistoricalAttendance, readHistoricalLogBlock, RS9N_SAFE_COMMANDS } from '../../scripts/rs9n-profile-sync.mjs'
 
 const deviceId = 'RS9N-PROFILE-TEST'
 const replyJson = (data) => ({ ok: true, json: async () => data })
@@ -13,6 +13,55 @@ function roster(ids) {
 }
 
 describe('RS9n profile sync', () => {
+  it('sets the clock at the command poll using Sri Lanka wall time', async () => {
+    const sync = createRs9nProfileSync({ deviceId, apiUrl: 'http://localhost', token: 'test',
+      clockSync: true, profileSync: false })
+    try {
+      sync.take(deviceId)
+      const work = sync.drain()
+      const cmd = sync.take(deviceId)
+      expect(cmd.code).toBe('SET_TIME')
+      expect(JSON.parse(cmd.body.subarray(4).toString().replace(/\0$/, '')).time)
+        .toBe(new Date(Date.now() + 19800000).toISOString().slice(0, 19).replace(/[-T:]/g, ''))
+      sync.receive({ dev_id: deviceId, trans_id: cmd.transaction, cmd_return_code: 'OK' }, Buffer.alloc(0))
+      await work
+      expect(sync.diagnostics().lastClockSync).toBeTruthy()
+    } finally { sync.close() }
+  })
+
+  it('summarizes enrollment without retaining templates, card numbers or PINs', () => {
+    const metadata = encodeDeviceJson({ user_id: '00000502', enroll_data_array: [
+      { backup_number: 0, enroll_data: 'BIN_1' }, { backup_number: 0 },
+      { backup_number: 1 }, { backup_number: 10, enroll_data: 'PIN' },
+      { backup_number: 11, enroll_data: 'CARD' }, { backup_number: 12 },
+    ] })
+    expect(readEnrollmentSummary(metadata)).toEqual({ uid: 502, fingerprints: 2, pin: true, card: true, face: true })
+  })
+
+  it('publishes a completed inventory after correlated read-only commands', async () => {
+    const sync = createRs9nProfileSync({ deviceId, apiUrl: 'http://localhost', token: 'test',
+      inventorySync: true, profileSync: false })
+    try {
+      sync.take(deviceId)
+      const work = sync.drain()
+      const inventory = sync.take(deviceId)
+      expect(inventory.code).toBe('GET_USER_ID_LIST')
+      sync.receive({ dev_id: deviceId, trans_id: inventory.transaction, cmd_return_code: 'OK' }, roster([502]))
+      await setTimeout(0)
+      const profile = sync.take(deviceId)
+      expect(profile.code).toBe('GET_USER_INFO')
+      expect(sync.diagnostics().inventory).toBeNull()
+      sync.receive({ dev_id: deviceId, trans_id: profile.transaction, cmd_return_code: 'OK' }, encodeDeviceJson({
+        user_id: '00000502', user_privilege: 'User', user_enabled: '1',
+        enroll_data_array: [{ backup_number: 0, enroll_data: 'BIN_1' }],
+      }))
+      await work
+      expect(sync.diagnostics().inventory.users).toEqual([
+        { uid: 502, fingerprints: 1, face: false, card: false, pin: false, enabled: true, privilege: 'user' },
+      ])
+    } finally { sync.close() }
+  })
+
   it('compares device inventory with ERP mappings without guessing conflicts', () => {
     expect(compareFingerprintEmployees({
       deviceUsers: [1, 502],
@@ -108,7 +157,7 @@ describe('RS9n profile sync', () => {
 
   it('allows only the safe RS9n command set and correlates command responses', async () => {
     expect(RS9N_SAFE_COMMANDS).toEqual([
-      'GET_USER_ID_LIST', 'GET_USER_INFO', 'SET_USER_INFO', 'GET_LOG_DATA',
+      'GET_USER_ID_LIST', 'GET_USER_INFO', 'SET_USER_INFO', 'GET_LOG_DATA', 'SET_TIME',
     ])
     const sync = createRs9nProfileSync({ deviceId, apiUrl: 'http://localhost', token: 'test',
       fetcher: async () => replyJson({}), commandTimeout: 20, historicalRecoveryEnabled: true,

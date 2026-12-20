@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
-import { attendanceLabel, fingerprintUidRange, formatFingerprintUid, localPunchTime, parseFingerprintUid } from '../lib/attendance'
+import { attendanceLabel, fingerprintConnection, fingerprintUidRange, formatFingerprintUid, localPunchTime, parseFingerprintUid } from '../lib/attendance'
 import { localIsoDate, money, shortDate } from '../lib/format'
 import type { AttendanceDay, AttendanceHistoryEntry, AttendancePunch, AttendancePunchPair, AttendanceReconciliationPreview, AttendanceSettings, Employee, FingerprintAssignment, FingerprintDeviceManagement, FingerprintSyncSettings, MutationReceipt } from '../types/api'
 import { useToast } from './Toast'
@@ -222,6 +222,8 @@ function FingerprintDeviceManagement({ company, admin, supervisor }: {
     ? (data.connection.lastError ? 'warning' : data.connection.collectorPaused ? 'warning' : 'success')
     : 'neutral'
   const employeeNames = new Map(data.employeeSync.employees.map(employee => [employee.id, employee.name]))
+  const enrollment = new Map((data.employeeSync.enrollment ?? []).map(row => [row.uid, row]))
+  const physicalStatus = fingerprintConnection({ device: data.device ?? '', reported: data.connection.reportedAt, health: { lastTraffic: data.connection.lastTraffic } }, dashboard.dataUpdatedAt)
   const failedJobs = data.employeeSync.jobs.filter(job => job.status === 'failed')
 
   return (
@@ -238,7 +240,7 @@ function FingerprintDeviceManagement({ company, admin, supervisor }: {
       <TableWrap><table>
         <tbody>
           <tr><th>Device identity</th><td>{data.device ?? 'Unverified'}</td></tr>
-          <tr><th>Physical connectivity</th><td>{data.connection.status === 'reported' ? 'Shared device reported recently' : 'Unverified / unavailable'}</td></tr>
+          <tr><th>Physical connectivity</th><td>{physicalStatus.label}</td></tr>
           <tr><th>Last collector heartbeat</th><td>{data.connection.lastHeartbeat ? new Date(data.connection.lastHeartbeat).toLocaleString() : 'Unverified'}</td></tr>
           <tr><th>Last traffic</th><td>{data.connection.lastTraffic ? new Date(data.connection.lastTraffic).toLocaleString() : 'Unverified'}</td></tr>
           <tr><th>Last received punch</th><td>{data.connection.lastPunch ? new Date(data.connection.lastPunch).toLocaleString() : 'Unverified'}</td></tr>
@@ -246,6 +248,10 @@ function FingerprintDeviceManagement({ company, admin, supervisor }: {
           <tr><th>Pending / failed attendance</th><td>{data.connection.pending ?? 'Unverified'} / {data.connection.failed ?? 'Unverified'}</td></tr>
           <tr><th>Unmapped / identity conflicts</th><td>{data.attendance.unmapped} / {data.attendance.identityConflicts}</td></tr>
           <tr><th>Collector error</th><td>{data.connection.lastError ?? 'None reported'}</td></tr>
+          <tr><th>Automatic clock sync</th><td>{data.connection.clockSync == null ? 'Unverified' : data.connection.clockSync ? 'Enabled' : 'Disabled'}{data.connection.clockError && <small className="table-subtext">{data.connection.clockError}</small>}</td></tr>
+          <tr><th>Last clock acknowledgement</th><td>{data.connection.lastClockSync ? new Date(data.connection.lastClockSync).toLocaleString() : 'Unverified'}</td></tr>
+          <tr><th>Historical recovery</th><td>{data.connection.historicalRecovery == null ? 'Unverified' : data.connection.historicalRecovery ? 'Enabled' : 'Disabled'}{data.connection.recoveryError && <small className="table-subtext">{data.connection.recoveryError}</small>}</td></tr>
+          <tr><th>Last recovery / next date</th><td>{data.connection.lastRecovery ? new Date(data.connection.lastRecovery).toLocaleString() : 'Unverified'} / {data.connection.recoveryNextDay ?? 'Unverified'}</td></tr>
         </tbody>
       </table></TableWrap>
 
@@ -257,6 +263,17 @@ function FingerprintDeviceManagement({ company, admin, supervisor }: {
         <Badge tone="warning">Missing in device {data.employeeSync.missingDeviceUsers.length}</Badge>
         <Badge tone="danger">Conflicts {data.employeeSync.conflictingMappings.length}</Badge>
       </div>
+      {data.employeeSync.unmatchedDeviceUsers?.length ? <div className="row-actions"><Badge tone="warning">Unmapped device UIDs {data.employeeSync.unmatchedDeviceUsers.map(formatFingerprintUid).join(', ')}</Badge></div> : null}
+      {data.employeeSync.inactiveDeviceUsers?.length ? <div className="form-stack">
+        <SectionTitle title="Inactive employees still on device" />
+        <TableWrap><table><thead><tr><th>Employee</th><th>UID</th><th>Device status</th></tr></thead>
+          <tbody>{data.employeeSync.inactiveDeviceUsers.map(row => <tr key={row.employee_id + ':' + row.uid}>
+            <td>{row.name}</td><td className="mono">{formatFingerprintUid(row.uid)}</td>
+            <td><Badge tone={row.enabled === false ? 'success' : 'warning'}>{row.enabled == null ? 'Unverified' : row.enabled ? 'Enabled — review on device' : 'Disabled'}</Badge></td>
+          </tr>)}</tbody></table></TableWrap>
+        <p className="table-subtext">This firmware does not support remote changes to employee validity. Review enabled inactive profiles on the machine.</p>
+      </div> : null}
+      <p className="table-subtext">Enrollment inventory {data.employeeSync.inventoryCheckedAt ? new Date(data.employeeSync.inventoryCheckedAt).toLocaleString() : 'Unverified'}{data.connection.inventoryError ? ' · ' + data.connection.inventoryError : ''}</p>
       {admin && <div className="row-actions">
         <Button disabled={!data.device || bulkSync.isPending} onClick={() => setConfirmBulk(true)}>Sync eligible employees</Button>
         <Button variant="secondary" disabled={!failedJobs.length || bulkSync.isPending} onClick={() => bulkSync.mutate(true)}>
@@ -266,15 +283,18 @@ function FingerprintDeviceManagement({ company, admin, supervisor }: {
       {!data.employeeSync.employees.length
         ? <EmptyState title="No active employees" message="Active ERP employees for this company will appear here." />
         : <TableWrap><table>
-          <thead><tr><th>Employee</th><th>UID</th><th>Sync status</th><th>Action</th></tr></thead>
+          <thead><tr><th>Employee</th><th>UID</th><th>Sync status</th><th>Enrollment</th><th>Action</th></tr></thead>
           <tbody>{data.employeeSync.employees.map(employee => {
             const job = data.employeeSync.jobs.find(row => row.employee_id === employee.id)
+            const uid = employee.device_user_id === undefined ? job?.device_user_id : employee.device_user_id
+            const summary = uid == null ? undefined : enrollment.get(uid)
             return <tr key={employee.id}>
               <td>{employee.name}{employee.employee_no ? <small className="table-subtext">{employee.employee_no}</small> : null}</td>
-              <td className="mono">{job?.device_user_id == null ? 'Unverified' : formatFingerprintUid(job.device_user_id)}</td>
+              <td className="mono">{uid == null ? 'Unverified' : formatFingerprintUid(uid)}</td>
               <td><Badge tone={job?.status === 'verified' ? 'success' : job?.status === 'failed' ? 'danger' : job ? 'warning' : 'neutral'}>
                 {job?.status ?? 'Not queued'}
               </Badge>{job?.detail && <small className="table-subtext">{job.detail}</small>}</td>
+              <td>{summary ? <><Badge tone={summary.fingerprints ? 'success' : 'warning'}>{summary.fingerprints} {summary.fingerprints === 1 ? 'fingerprint' : 'fingerprints'}</Badge><small className="table-subtext">{[summary.face && 'Face', summary.card && 'Card', summary.pin && 'PIN'].filter(Boolean).join(' · ') || 'No other enrollment'}</small>{summary.enabled != null && <small className="table-subtext">{summary.enabled ? 'Enabled' : 'Disabled'}{summary.privilege ? ' · ' + summary.privilege : ''}</small>}</> : 'Unverified'}</td>
               <td>{admin && <Button size="small" variant="secondary" disabled={!data.device || individualSync.isPending}
                 onClick={() => individualSync.mutate({ employeeId: employee.id })}>Synchronize</Button>}</td>
             </tr>
@@ -318,7 +338,7 @@ function FingerprintDeviceManagement({ company, admin, supervisor }: {
             Preview reconciliation
           </Button>
         </div>
-        <Badge tone="warning">Historical GET_LOG_DATA recovery is disabled until physical firmware verification.</Badge>
+        <Badge tone="warning">{data.connection.historicalRecovery ? 'Automatic historical recovery is enabled on the collector.' : 'Historical GET_LOG_DATA recovery is disabled or unverified.'}</Badge>
         {preview && <TableWrap><table>
           <tbody>
             <tr><th>Existing records</th><td>{preview.existingRecords}</td></tr>

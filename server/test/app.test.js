@@ -71,6 +71,56 @@ describe('Node API handler', () => {
     expect((await forged.json()).code).toBe('company_access_denied')
   })
 
+  it('accepts extended collector health and keeps enrollment reports within the selected UID range', async () => {
+    const device = 'TEST-RS9N'
+    const checkedAt = '2026-12-20T09:00:00.000Z'
+    const summary = (uid, fingerprints = 0) => ({ uid, fingerprints, face: false, card: false, pin: false, enabled: true })
+    const health = {
+      enabled: true, configured: true, lastTraffic: checkedAt, lastPunch: null,
+      lastAttempt: null, lastHeartbeat: checkedAt, lastUpload: null, oldest: null, lastError: null,
+      received: 0, synced: 0, pending: 0, failed: 0, duplicate: 0, skipped: 0, unmapped: 0, rejected: 0, needs_review: 0,
+      clockSync: true, lastClockSync: checkedAt, clockError: null,
+      historicalRecovery: true, lastRecovery: checkedAt, recoveryNextDay: '2026-12-20', recoveryError: null,
+      inventory: { checkedAt, users: [summary(1, 1), summary(2), summary(3), summary(501, 2), summary(1001)] },
+      inventoryError: null,
+    }
+    gateway.serviceRpc = vi.fn(async name => name === 'erp_collector_health'
+      ? { paused: false, command: null } : [{ device, reported: checkedAt, paused: false, health }])
+    const response = await fetch(origin + '/api/v1/attendance/heartbeat', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + 'a'.repeat(64), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ device_id: device, health }),
+    })
+    expect(response.status).toBe(200)
+    expect(gateway.serviceRpc).toHaveBeenCalledWith('erp_collector_health', expect.objectContaining({ p_health: expect.objectContaining({ inventory: health.inventory, lastClockSync: checkedAt, historicalRecovery: true }) }), expect.anything())
+    const allowed = profile()
+    allowed.companies[0].permission_codes.push('employees.read')
+    allowed.companies[1].permission_codes.push('employees.read')
+    gateway.fetchProfile.mockResolvedValue(allowed)
+    gateway.selectPage = vi.fn(async () => ({ items: [{ device_id: device, auto_sync: true }] }))
+    gateway.selectAll = vi.fn(async (table, options) => {
+      if (table === 'employees') return options.companyId === COMPANY_ID
+        ? [{ id: 'emp-1', name: 'Active CK', status: 'active' }, { id: 'emp-2', name: 'Inactive CK', status: 'inactive' }]
+        : [{ id: 'emp-ar', name: 'Active AR', status: 'active' }]
+      if (table === 'attendance_assignments') return options.companyId === COMPANY_ID
+        ? [{ employee_id: 'emp-1', device_id: device, device_user_id: 1 }, { employee_id: 'emp-2', device_id: device, device_user_id: 2 }]
+        : [{ employee_id: 'emp-ar', device_id: device, device_user_id: 501 }]
+      return []
+    })
+    const ck = await fetch(origin + '/api/v1/attendance/device-management', { headers: auth({ 'X-Company-ID': COMPANY_ID }) })
+    expect(ck.status).toBe(200)
+    const ckData = await ck.json()
+    expect(ckData.employeeSync).toMatchObject({
+      erpCount: 1, deviceUserCount: 3, matchedCount: 1, unmatchedDeviceUsers: [3],
+      inactiveDeviceUsers: [{ employee_id: 'emp-2', name: 'Inactive CK', uid: 2, enabled: true }],
+      enrollment: [summary(1, 1), summary(2)],
+    })
+    const ar = await fetch(origin + '/api/v1/attendance/device-management', { headers: auth({ 'X-Company-ID': OTHER_COMPANY_ID }) })
+    expect(ar.status).toBe(200)
+    expect((await ar.json()).employeeSync).toMatchObject({
+      deviceUserCount: 1, enrollment: [summary(501, 2)], unmatchedDeviceUsers: [], inactiveDeviceUsers: [],
+    })
+  })
+
   it('accepts a padded machine UID and preserves numeric assignment clients', async () => {
     const assign = (uid, company) => fetch(`${origin}/api/v1/attendance/assignments`, {
       method: 'POST',
