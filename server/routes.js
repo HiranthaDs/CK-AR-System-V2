@@ -425,6 +425,7 @@ for (const source of ['settings', 'jobs']) {
 }
 
 add('POST', '/attendance/fingerprint/settings', { permissions: ['system.admin'] }, async (ctx) => {
+  if (!ctx.principal.isSuperAdmin) throw new ApiError(403, 'Group administrator access required', { code: 'permission_denied' })
   const payload = body(ctx, z.object({ device_id: attendanceDevice, auto_sync: z.boolean() }).strict())
   return { body: await execute(ctx, 'fingerprint.settings', payload) }
 })

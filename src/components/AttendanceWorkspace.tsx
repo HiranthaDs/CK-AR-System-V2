@@ -475,7 +475,13 @@ function AttendanceSetup({ company, companyCode, year, admin, supervisor, groupA
       api.post<MutationReceipt & { token?: string }, object>('/attendance/' + url, body),
     onSuccess: async (receipt, { url }) => {
       if (url === 'devices') setToken(receipt.token || '')
-      await Promise.all(['attendance-settings', 'attendance-days', 'attendance-punch-pairs', 'attendance-assignments', 'fingerprint-settings', 'fingerprint-jobs'].map((key) =>
+      if (url === 'fingerprint/settings') {
+        setDevice('')
+        setAutoSync(undefined)
+        await Promise.all(['fingerprint-settings', 'fingerprint-jobs', 'fingerprint-device-management', 'attendance-assignments'].map((key) =>
+          client.invalidateQueries({ queryKey: [key] })))
+      }
+      await Promise.all(['attendance-settings', 'attendance-days', 'attendance-punch-pairs', 'attendance-assignments', 'fingerprint-jobs'].map((key) =>
         client.invalidateQueries({ queryKey: [key, company] })))
       if (url === 'assignments') {
         setUidDraft(null)
@@ -503,7 +509,8 @@ function AttendanceSetup({ company, companyCode, year, admin, supervisor, groupA
       <Field label="Effective date"><Input type="date" name="effective_date" value={effective || settings?.effective_date || localIsoDate()} onChange={(event) => setEffective(event.target.value)} required /></Field>
       <Button type="submit" loading={save.isPending}>Save attendance settings</Button>
     </form>}
-    {admin && <Field label="Terminal identifier"><Input value={selectedDevice} onChange={(event) => {
+    {admin && <SectionTitle title="Shared fingerprint configuration (CK & AR)" />}
+    {admin && <Field label="Terminal identifier"><Input readOnly={!groupAdmin} value={selectedDevice} onChange={(event) => {
       setDevice(event.target.value); setToken(''); setUidDraft(null); setEndAssignment(false)
     }} placeholder="Device ID from the terminal" /></Field>}
     {groupAdmin && <div className="row-actions">
@@ -511,14 +518,15 @@ function AttendanceSetup({ company, companyCode, year, admin, supervisor, groupA
       <Button variant="secondary" disabled={!selectedDevice.trim()} loading={save.isPending} onClick={() => save.mutate({ url: 'devices', body: { device_id: selectedDevice.trim(), revoke: true } })}>Revoke token</Button>
     </div>}
     {token && <Field label="Collector token"><Input readOnly value={token} onFocus={(event) => event.target.select()} /></Field>}
-    {admin && <form className="form-grid" onSubmit={(event) => {
+    {groupAdmin && <form className="form-grid" onSubmit={(event) => {
       event.preventDefault()
       save.mutate({ url: 'fingerprint/settings', body: { device_id: selectedDevice.trim(), auto_sync: syncNewEmployees } })
     }}>
       <label><input type="checkbox" checked={syncNewEmployees} onChange={(event) => setAutoSync(event.target.checked)} />
-        Automatically sync new employee profiles</label>
-      <Button type="submit" disabled={!selectedDevice.trim()} loading={save.isPending}>Save employee sync settings</Button>
+        Automatically sync CK and AR employee profiles</label>
+      <Button type="submit" disabled={!selectedDevice.trim() || syncSettings.isPending || syncSettings.isError} loading={save.isPending}>Save shared fingerprint settings</Button>
     </form>}
+    {admin && !groupAdmin && <Badge tone={syncNewEmployees ? 'success' : 'neutral'}>Automatic sync {syncNewEmployees ? 'enabled' : 'disabled'}</Badge>}
     {syncSettings.isError && <ErrorState error={syncSettings.error} onRetry={() => void syncSettings.refetch()} />}
     <RemoteSelect<Employee> label="Employee" endpoint="/employees" queryKey="attendance-setup-employee"
       query={{ status: 'active' }} value={employee} onChange={(value) => {
