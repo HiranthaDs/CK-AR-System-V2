@@ -25,7 +25,7 @@ jobs:
     environment: production
     timeout-minutes: 15
     env:
-      PRODUCTION_PROJECT_REF: wnutabervhntqceselwf
+      PRODUCTION_PROJECT_REF: khtmogtjyjpekftzkfcr
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -58,6 +58,14 @@ jobs:
             process.exit(1)
           }
           JS
+          # These three versions already exist in the live migration history.
+          # The repository superseded their SQL during the attendance rebuild.
+          # Keep their deployment markers in the CI checkout only.
+          for version in 20261201103038 20261211173157 20261212000000; do
+            if ! compgen -G "supabase/migrations/${version}_*.sql" > /dev/null; then
+              printf '%s\n' '-- Previously applied legacy migration; production history marker.' > "supabase/migrations/${version}_production_history.sql"
+            fi
+          done
           npx --yes supabase@2.122.1 db push --db-url "$PRODUCTION_SUPABASE_DB_URL" --dry-run
 
       - name: Apply pending migrations

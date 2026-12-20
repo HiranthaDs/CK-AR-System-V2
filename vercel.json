@@ -10,7 +10,7 @@
   "rewrites": [
     {
       "source": "/api/v1/:path*",
-      "destination": "/api/handler?path=:path"
+      "destination": "https://ck-ar-system-v2-api.onrender.com/api/v1/:path*"
     },
     {
       "source": "/((?!api/).*)",
@@ -27,5 +27,6 @@
         }
       ]
     }
-  ]
+  ],
+  "buildCommand": "node scripts/build-vercel.mjs"
 }
