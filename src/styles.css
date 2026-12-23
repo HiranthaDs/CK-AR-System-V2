@@ -5809,3 +5809,24 @@ tbody tr:hover {
 .attendance-punch-chip--pending { background:#fef3c7; color:#92400e; border:1px solid #fde68a; }
 .attendance-extra-scans { margin-top:6px; font-size:11px; color:var(--text-muted,#64748b); }
 .attendance-extra-scans summary { cursor:pointer; }
+
+.casual-toolbar {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(190px, 2fr) minmax(140px, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.casual-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 180px;
+}
+@media (max-width: 900px) {
+  .casual-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 650px) {
+  .casual-toolbar { grid-template-columns: 1fr; }
+  .casual-toolbar > .button { justify-content: center; }
+}

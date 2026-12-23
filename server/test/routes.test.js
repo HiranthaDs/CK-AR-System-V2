@@ -4,6 +4,9 @@ import { routeManifest } from '../routes.js'
 
 const expected = `
 GET /health/live
+GET /casual-wages
+POST /casual-wages
+DELETE /casual-wages/:work_id
 GET /attendance/reviews
 GET /attendance/roster
 GET /attendance/rules

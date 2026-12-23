@@ -83,6 +83,8 @@ import {
   ShiftSettingsPanel,
 } from '../components/StaffWorkflow'
 import { ActionMenu } from '../components/ActionMenu'
+import { CasualWorkspace } from '../components/attendance/CasualWorkspace'
+import { normalizeNic } from '../lib/casualWorkers'
 import { DailyWorkList } from '../components/attendance/DailyWorkList'
 import { payrollEmployeeDisplay } from './employeesPayroll'
 import {
@@ -106,6 +108,7 @@ import {
 
 type StaffTab =
   | 'employees'
+  | 'casual'
   | 'daily-work'
   | 'attendance'
   | 'overtime'
@@ -163,7 +166,7 @@ const staffOptions = {
     'Driver',
     'Storekeeper',
   ],
-  employment_type: ['Permanent', 'Contract', 'Temporary', 'Casual', 'Part time'],
+  employment_type: ['Permanent', 'Contract', 'Temporary', 'Casual', 'Part time', 'Manpower'],
   shift: ['Day', 'Night', 'Rotating', 'Flexible'],
   bank_name: [
     'Bank of Ceylon',
@@ -443,6 +446,8 @@ export function EmployeesPage() {
   const [payrollMonthSelection, setPayrollMonthSelection] = useState(() => localIsoMonth())
   const [paymentStatus, setPaymentStatus] = useState('')
   const [payrollPayModel, setPayrollPayModel] = useState('')
+  const [casualNic, setCasualNic] = useState('')
+  const [payrollPrefill, setPayrollPrefill] = useState<{ employee: Employee; month: string } | null>(null)
   const [employeeOpen, setEmployeeOpen] = useState(false)
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null)
   const [deleteEmployee, setDeleteEmployee] = useState<Employee | null>(null)
@@ -460,6 +465,7 @@ export function EmployeesPage() {
   const [dailyLogEmployee, setDailyLogEmployee] = useState<Employee | null>(null)
   const [employeeProfile, setEmployeeProfile] = useState<Employee | null>(null)
   const [advanceOpen, setAdvanceOpen] = useState(false)
+  const [advanceAmount, setAdvanceAmount] = useState<number | undefined>()
   const [advanceDate, setAdvanceDate] = useState<string | undefined>()
   const [advancePrefillEmployee, setAdvancePrefillEmployee] = useState<Employee | null>(null)
   const [reverseAdvance, setReverseAdvance] = useState<SalaryAdvance | null>(null)
@@ -662,6 +668,7 @@ export function EmployeesPage() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['employees'] }),
       queryClient.invalidateQueries({ queryKey: ['daily-work'] }),
+      queryClient.invalidateQueries({ queryKey: ['casual-wages'] }),
       queryClient.invalidateQueries({ queryKey: ['attendance-days'] }),
       queryClient.invalidateQueries({ queryKey: ['attendance-history'] }),
       queryClient.invalidateQueries({ queryKey: ['attendance-punch-pairs'] }),
@@ -689,6 +696,7 @@ export function EmployeesPage() {
     onSuccess: async (_result, { values }) => {
       const reactivated = editingEmployee?.status === 'inactive' && values.status === 'active'
       setEmployeeOpen(false)
+      setCasualNic('')
       setEditingEmployee(null)
       setReactivatingEmployee(false)
       await invalidate()
@@ -769,6 +777,7 @@ export function EmployeesPage() {
       setAdvanceOpen(false)
       setAdvancePrefillEmployee(null)
       setAdvanceDate(undefined)
+      setAdvanceAmount(undefined)
       await invalidate()
       toast.success(
         'Salary advance recorded',
@@ -818,6 +827,7 @@ export function EmployeesPage() {
         : api.post<MutationReceipt, typeof body>('/payroll', body),
     onSuccess: async (receipt) => {
       setPayrollOpen(false)
+      setPayrollPrefill(null)
       setEditingPayroll(null)
       await invalidate()
       toast.success('Payroll posted', 'Earnings, deductions, contributions, and claims were posted atomically.')
@@ -917,6 +927,7 @@ export function EmployeesPage() {
   const workActive = workTabs.some((item) => item.value === tab)
   const tabItems = [
     { value: 'employees' as const, label: 'Employees', icon: Users },
+    ...(canReadEmployees && (admin || me.permission_codes.includes('payroll.read')) ? [{ value: 'casual' as const, label: 'Casual & Manpower', icon: BriefcaseBusiness }] : []),
     ...(attendanceAccess ? [{ value: 'attendance' as const, label: 'Attendance', icon: CalendarCheck }] : []),
     { value: 'daily-work' as const, label: 'Work & OT', icon: Clock3 },
     ...(canWritePayroll || me.permission_codes.includes('payroll.read') ? [
@@ -1006,6 +1017,12 @@ export function EmployeesPage() {
           onFingerprintSync={canManageEmployees && fingerprintSettings.data ? (employee) => syncFingerprint.mutate(employee) : undefined}
         />
       ) : null}
+      {tab === 'casual' && <CasualWorkspace company={me.active_company_id} year={year} today={dateForFiscalYear(year, today)}
+        canRegister={canManageEmployees} canPay={canWritePayroll && canWriteWork}
+        onRegister={(nic) => { setCasualNic(nic); setEditingEmployee(null); setReactivatingEmployee(false); setEmployeeOpen(true) }}
+        onProfile={setEmployeeProfile} onEdit={(worker) => { setEditingEmployee(worker); setReactivatingEmployee(worker.status === 'inactive'); setEmployeeOpen(true) }}
+        onAdvance={(worker, date, amount) => { setAdvancePrefillEmployee(worker); setAdvanceDate(date); setAdvanceAmount(amount); setAdvanceOpen(true) }} onLog={setDailyLogEmployee} onOvertime={setOvertimeEmployee}
+        onPayroll={(employee, month) => { setPayrollPrefill({ employee, month }); setEditingPayroll(null); setPayrollOpen(true) }} onPayment={setPaymentPayroll} />}
       {tab === 'daily-work' ? (
         <>
         {attendanceAccess && attendanceSettings.data && attendanceSettings.data.mode !== 'off' && <Card>
@@ -1130,11 +1147,14 @@ export function EmployeesPage() {
       <EmployeeDialog
         open={employeeOpen}
         record={editingEmployee}
+        casual={tab === 'casual'}
+        initialNic={casualNic}
         reactivating={reactivatingEmployee}
         fingerprintConfigured={!!fingerprintDevice}
         mutation={employeeMutation}
         onClose={() => {
           setEmployeeOpen(false)
+          setCasualNic('')
           setEditingEmployee(null)
           setReactivatingEmployee(false)
         }}
@@ -1222,20 +1242,24 @@ export function EmployeesPage() {
         year={year}
         initialEmployee={advancePrefillEmployee}
         initialDate={advanceDate}
+        initialAmount={advanceAmount}
         mutation={salaryAdvanceMutation}
         onClose={() => {
           setAdvanceOpen(false)
           setAdvancePrefillEmployee(null)
           setAdvanceDate(undefined)
+          setAdvanceAmount(undefined)
         }}
       />
       <PayrollDialog
         open={payrollOpen}
         year={year}
         record={editingPayroll}
+        prefill={payrollPrefill}
         mutation={payrollMutation}
         onClose={() => {
           setPayrollOpen(false)
+          setPayrollPrefill(null)
           setEditingPayroll(null)
         }}
       />
@@ -2355,6 +2379,8 @@ async function uploadEmployeePhoto(file: File) {
 function EmployeeDialog({
   open,
   record,
+  casual,
+  initialNic,
   reactivating,
   fingerprintConfigured,
   mutation,
@@ -2362,6 +2388,8 @@ function EmployeeDialog({
 }: {
   open: boolean
   record: Employee | null
+  casual: boolean
+  initialNic: string
   reactivating: boolean
   fingerprintConfigured: boolean
   mutation: ReturnType<typeof useMutation<MutationReceipt, Error, { id?: string | undefined; values: EmployeeValues }>>
@@ -2378,7 +2406,7 @@ function EmployeeDialog({
     values: {
       employee_no: record?.employee_no ?? '',
       name: record?.name ?? '',
-      nic: record?.nic ?? '',
+      nic: record?.nic ?? initialNic,
       phone: record?.phone ?? '',
       email: record?.email ?? '',
       address: record?.address ?? '',
@@ -2389,9 +2417,9 @@ function EmployeeDialog({
       left_date: reactivating ? '' : record?.left_date ?? '',
       job_role: record?.job_role ?? '',
       department: record?.department ?? '',
-      employment_type: record?.employment_type ?? '',
+      employment_type: record?.employment_type ?? (casual ? 'Casual' : ''),
       shift: record?.shift ?? '',
-      pay_model: record?.pay_model ?? 'monthly',
+      pay_model: record?.pay_model ?? (casual ? 'daily' : 'monthly'),
       monthly_rate: numberValue(record?.monthly_rate),
       daily_rate: numberValue(record?.daily_rate),
       ot_rate: numberValue(record?.ot_rate),
@@ -2423,7 +2451,7 @@ function EmployeeDialog({
     form.reset({
       employee_no: record?.employee_no ?? '',
       name: record?.name ?? '',
-      nic: record?.nic ?? '',
+      nic: record?.nic ?? initialNic,
       phone: record?.phone ?? '',
       email: record?.email ?? '',
       address: record?.address ?? '',
@@ -2434,9 +2462,9 @@ function EmployeeDialog({
       left_date: reactivating ? '' : record?.left_date ?? '',
       job_role: record?.job_role ?? '',
       department: record?.department ?? '',
-      employment_type: record?.employment_type ?? '',
+      employment_type: record?.employment_type ?? (casual ? 'Casual' : ''),
       shift: record?.shift ?? '',
-      pay_model: record?.pay_model ?? 'monthly',
+      pay_model: record?.pay_model ?? (casual ? 'daily' : 'monthly'),
       monthly_rate: numberValue(record?.monthly_rate),
       daily_rate: numberValue(record?.daily_rate),
       ot_rate: numberValue(record?.ot_rate),
@@ -2453,7 +2481,7 @@ function EmployeeDialog({
       bank_account_number: currentBank?.account_number ?? '',
       status: reactivating ? 'active' : record?.status === 'inactive' ? 'inactive' : 'active',
     })
-  }, [open, record?.id, reactivating])
+  }, [open, record?.id, reactivating, casual, initialNic])
   useEffect(
     () => () => {
       if (imagePreview) URL.revokeObjectURL(imagePreview)
@@ -2461,10 +2489,22 @@ function EmployeeDialog({
     [imagePreview],
   )
   const submit = form.handleSubmit(async (values) => {
+    if (casual && !record && !/^\d{12}$|^\d{9}[VX]$/i.test(values.nic.trim().replace(/[\s-]/g, ''))) {
+      form.setError('nic', { message: 'Enter a valid old or new NIC number.' })
+      return
+    }
     setSaving(true)
     setImageError(null)
     let uploadedPath = ''
     try {
+      if (casual && values.nic.trim()) {
+        const existing = await fetchStaffRows<Employee>('/employees', {}, new AbortController().signal)
+        if (existing.some(worker => worker.id !== record?.id && worker.nic && normalizeNic(worker.nic) === normalizeNic(values.nic))) {
+          form.setError('nic', { message: 'This NIC is already registered. Search the existing worker.' })
+          return
+        }
+        if (!record) values.nic = normalizeNic(values.nic)
+      }
       uploadedPath = imageFile ? await uploadEmployeePhoto(imageFile) : ''
       const nextPath = uploadedPath || values.profile_picture_path
       await mutation.mutateAsync({
@@ -2483,6 +2523,51 @@ function EmployeeDialog({
   })
   const payModel = form.watch('pay_model')
   const currentPhoto = imagePreview || savedPhotoUrl
+
+  if (casual && !record) return (
+    <Dialog open={open} title="Register casual worker" size="large" onClose={onClose}
+      closeDisabled={mutation.isPending || saving}
+      footer={<>
+        <Button variant="secondary" onClick={onClose} disabled={saving}>Cancel</Button>
+        <Button loading={mutation.isPending || saving} onClick={() => void submit()}>Register worker</Button>
+      </>}>
+      <form className="form-stack" onSubmit={event => void submit(event)}>
+        <div className="form-grid form-grid--two">
+          <Field label="NIC number" required error={form.formState.errors.nic?.message}>
+            <Input placeholder="Old or new NIC" {...form.register('nic')} />
+          </Field>
+          <Field label="Full name" required error={form.formState.errors.name?.message}>
+            <Input {...form.register('name')} />
+          </Field>
+          <Field label="Worker type">
+            <select className="input" {...form.register('employment_type')}>
+              {['Casual', 'Part time', 'Temporary', 'Manpower'].map(type => <option key={type}>{type}</option>)}
+            </select>
+          </Field>
+          <Field label="Phone number" error={form.formState.errors.phone?.message}>
+            <Input type="tel" {...form.register('phone')} />
+          </Field>
+          <Field label="Daily rate (LKR)" required error={form.formState.errors.daily_rate?.message}>
+            <Input type="number" min="0.01" step="0.01" {...form.register('daily_rate')} />
+          </Field>
+          <Field label="OT rate (LKR/hour)" error={form.formState.errors.ot_rate?.message}>
+            <Input type="number" min="0" step="0.01" {...form.register('ot_rate')} />
+          </Field>
+          <Field label="Job role" error={form.formState.errors.job_role?.message}>
+            <Input {...form.register('job_role')} />
+          </Field>
+          <Field label="Department">
+            <Input {...form.register('department')} />
+          </Field>
+          <Field label="Joined date" required error={form.formState.errors.joined_date?.message}>
+            <Input type="date" {...form.register('joined_date')} />
+          </Field>
+        </div>
+        <p className="table-subtext">A worker number is assigned automatically. Add bank details, photo and other profile information later.</p>
+        {imageError && <p role="alert" className="field__error">{imageError}</p>}
+      </form>
+    </Dialog>
+  )
 
   return (
     <Dialog
@@ -3471,12 +3556,14 @@ function PayrollDialog({
   open,
   year,
   record,
+  prefill,
   mutation,
   onClose,
 }: {
   open: boolean
   year: number
   record: Payroll | null
+  prefill: { employee: Employee; month: string } | null
   mutation: ReturnType<
     typeof useMutation<
       MutationReceipt,
@@ -3519,7 +3606,7 @@ function PayrollDialog({
     (line) => !['salary_advance', ...attendancePayrollTypes].includes(String(line.earning_type ?? line.type ?? '').toLowerCase()),
   )
   const contributionLines = payrollDetails(record, ['employer_contribution'])
-  const recordEmployee = (record?.employee ?? null) as Employee | null
+  const recordEmployee = (record?.employee ?? prefill?.employee ?? null) as Employee | null
   const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(recordEmployee)
   const [payTerms, setPayTerms] = useState<EmployeePayTerms>(() => employeePayTerms(recordEmployee))
   const [editPayTerms, setEditPayTerms] = useState(false)
@@ -3532,8 +3619,8 @@ function PayrollDialog({
     resolver: zodResolver(payrollSchema) as Resolver<PayrollValues>,
     defaultValues: {
       payroll_date: record?.payroll_date ?? dateForFiscalYear(year, localIsoDate()),
-      salary_month: record?.salary_month ?? monthForFiscalYear(year, localIsoMonth()),
-      employee_id: record?.employee_id ?? '',
+      salary_month: record?.salary_month ?? prefill?.month ?? monthForFiscalYear(year, localIsoMonth()),
+      employee_id: record?.employee_id ?? prefill?.employee.id ?? '',
       status: 'payable',
       payment_method: 'salary_payable',
       earnings: earningLines.map(toEditableLine),
@@ -3557,15 +3644,15 @@ function PayrollDialog({
 
   useEffect(() => {
     if (!open) return
-    const employee = (record?.employee ?? null) as Employee | null
+    const employee = (record?.employee ?? prefill?.employee ?? null) as Employee | null
     setSelectedEmployee(employee)
     setPayTerms(employeePayTerms(employee))
     setEditPayTerms(false)
     setEditorSection('work')
     form.reset({
       payroll_date: record?.payroll_date ?? dateForFiscalYear(year, localIsoDate()),
-      salary_month: record?.salary_month ?? monthForFiscalYear(year, localIsoMonth()),
-      employee_id: record?.employee_id ?? '',
+      salary_month: record?.salary_month ?? prefill?.month ?? monthForFiscalYear(year, localIsoMonth()),
+      employee_id: record?.employee_id ?? prefill?.employee.id ?? '',
       status: 'payable',
       payment_method: 'salary_payable',
       earnings: payrollDetails(record, ['earning'])
@@ -3580,7 +3667,7 @@ function PayrollDialog({
       overtime_ids: [],
       daily_target_ids: [],
     })
-  }, [open, record?.id, year])
+  }, [open, record?.id, year, prefill])
 
   const employeeId = form.watch('employee_id')
   const salaryMonth = form.watch('salary_month')
@@ -3676,6 +3763,12 @@ function PayrollDialog({
     const isOvertime = source === 'overtime' || source === 'ot' || source.includes('overtime')
     return !isOvertime && (!item.work_date || item.work_date.startsWith(salaryMonth))
   })
+
+  useEffect(() => {
+    if (open && prefill && !record && employeeId === prefill.employee.id && salaryMonth === prefill.month && openQuery.isSuccess) {
+      form.setValue('claim_ids', (openQuery.data.items ?? []).filter(item => item.source_type === 'daily_work').map(item => item.source_id))
+    }
+  }, [open, prefill, record, employeeId, salaryMonth, openQuery.data, openQuery.isSuccess, form])
 
   const overtimeRows = (overtimeQuery.data?.items ?? []).filter((item) => {
     const claimedByThisPayroll = Boolean(record && item.claimed_payroll_id === record.id)

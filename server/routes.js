@@ -1132,6 +1132,7 @@ const listSpecs = [
       searchColumn: 'material_type',
     },
   ],
+  ['GET', '/casual-wages', ['payroll.read'], { source: 'daily_work', select: 'id,employee_id,work_date,work_units,daily_rate,base_amount,status,notes,reference_no,auto_created', allowed: ['work_date', 'created_at'], defaultOrder: 'work_date', dateColumn: 'work_date', extra: employeeExtra }],
   [
     'GET',
     '/daily-work',
@@ -1387,7 +1388,10 @@ const listSpecs = [
       defaultOrder: 'payroll_date',
       dateColumn: 'payroll_date',
       searchColumn: 'reference_no',
-      extra: employeeExtra,
+      extra: (ctx) => [
+        ...employeeExtra(ctx),
+        ...(ctx.query.get('salary_month') ? [f('salary_month', 'eq', safePattern(ctx.query.get('salary_month'), /^\d{4}-(0[1-9]|1[0-2])$/, 'salary_month'))] : []),
+      ],
     },
   ],
   [
@@ -1675,6 +1679,8 @@ const mutations = [
   ['POST', '/bulk-rm-rates', ['inventory.write'], schemas.bulkRmRate, 'bulk_rm_rate.upsert', 'body', 201],
   ['PATCH', '/bulk-rm-rates/:rate_id', ['inventory.write'], schemas.bulkRmRate, 'bulk_rm_rate.upsert', 'upsert'],
   ['DELETE', '/bulk-rm-rates/:rate_id', ['inventory.write'], null, 'bulk_rm_rate.deactivate', 'delete'],
+  ['POST', '/casual-wages', ['employees.write', 'payroll.write'], schemas.casualWage, 'daily_work.upsert', 'body', 201],
+  ['DELETE', '/casual-wages/:work_id', ['employees.write', 'payroll.write'], schemas.reverse, 'daily_work.reverse', 'reverse'],
   ['POST', '/daily-work', ['employees.write'], schemas.dailyTarget, 'daily_target.upsert', 'body', 201],
   ['PATCH', '/daily-work/:work_id', ['employees.write'], schemas.dailyTarget, 'daily_target.upsert', 'upsert'],
   ['DELETE', '/daily-work/:work_id', ['employees.write'], schemas.reverse, 'daily_target.reverse', 'reverse'],

@@ -756,6 +756,16 @@ export const schemas = {
   companyProfile,
   conversion,
   dailyTarget,
+  casualWage: z.object({
+    employee_id: uuid,
+    work_date: date,
+    work_units: number(0.0001, 1),
+    daily_rate: number(0.01, 100000000),
+    notes: optional(text(2000, 0)),
+  }).strict().refine(value => Math.round(Math.round(value.work_units * 10000) / 10000 * Math.round(value.daily_rate * 100)) >= 1, {
+    message: 'Daily wage must round to at least one cent',
+    path: ['daily_rate'],
+  }),
   overtime,
   shiftSettings,
   salaryAdvance,

@@ -731,6 +731,7 @@ export function SalaryAdvanceDialog({
   year,
   initialEmployee,
   initialDate,
+  initialAmount,
   mutation,
   onClose,
 }: {
@@ -738,6 +739,7 @@ export function SalaryAdvanceDialog({
   year: number
   initialEmployee: Employee | null
   initialDate?: string | undefined
+  initialAmount?: number | undefined
   mutation: UseMutationResult<MutationReceipt, Error, SalaryAdvanceValues>
   onClose: () => void
 }) {
@@ -746,7 +748,7 @@ export function SalaryAdvanceDialog({
     defaultValues: {
       employee_id: '',
       advance_date: initialDate ?? dateForFiscalYear(year, localIsoDate()),
-      amount: 0,
+      amount: initialAmount ?? 0,
       notes: '',
     },
   })
@@ -755,10 +757,10 @@ export function SalaryAdvanceDialog({
       form.reset({
         employee_id: initialEmployee?.id ?? '',
         advance_date: initialDate ?? dateForFiscalYear(year, localIsoDate()),
-        amount: 0,
+        amount: initialAmount ?? 0,
         notes: '',
       })
-  }, [open, initialEmployee?.id, initialDate, year])
+  }, [open, initialEmployee?.id, initialDate, initialAmount, year])
   const submit = form.handleSubmit((values) => mutation.mutate(values))
   return (
     <Dialog

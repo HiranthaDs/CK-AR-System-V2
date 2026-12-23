@@ -19,6 +19,14 @@ describe('Node request validation', () => {
     }), /left_date is required/)
   })
 
+  it('validates casual daily wage fractions and rate snapshots', () => {
+    const wage = { employee_id: ids.employee, work_date: '2026-12-23', work_units: 0.5, daily_rate: 2500 }
+    expect(parse(schemas.casualWage, wage)).toEqual(wage)
+    expectValidation(() => parse(schemas.casualWage, { ...wage, work_units: 0 }), /Too small/)
+    expectValidation(() => parse(schemas.casualWage, { ...wage, work_units: 2 }), /Too big/)
+    expectValidation(() => parse(schemas.casualWage, { ...wage, daily_rate: 0 }), /Too small/)
+  })
+
   it('validates attendance, shift settings, and dated salary advances', () => {
     const work = parse(schemas.dailyTarget, {
       employee_id: ids.employee, work_date: '2026-11-20', is_absent: false,
