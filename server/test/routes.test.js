@@ -4,6 +4,22 @@ import { routeManifest } from '../routes.js'
 
 const expected = `
 GET /health/live
+GET /casual-shifts
+POST /casual-shifts
+POST /casual-shifts/:shift_id/checkout
+DELETE /casual-shifts/:shift_id
+GET /manpower-agencies
+POST /manpower-agencies
+PATCH /manpower-agencies/:agency_id
+GET /manpower-workers
+POST /manpower-workers
+GET /manpower-invoices
+GET /manpower-invoice-lines
+POST /manpower-invoices
+DELETE /manpower-invoices/:invoice_id
+GET /manpower-payments
+POST /manpower-payments
+DELETE /manpower-payments/:payment_id
 GET /casual-wages
 POST /casual-wages
 DELETE /casual-wages/:work_id

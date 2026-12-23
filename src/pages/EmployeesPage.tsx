@@ -1018,7 +1018,7 @@ export function EmployeesPage() {
         />
       ) : null}
       {tab === 'casual' && <CasualWorkspace company={me.active_company_id} year={year} today={dateForFiscalYear(year, today)}
-        canRegister={canManageEmployees} canPay={canWritePayroll && canWriteWork}
+        canRegister={canManageEmployees} canPay={canWritePayroll && canWriteWork} canCheck={canWriteWork}
         onRegister={(nic) => { setCasualNic(nic); setEditingEmployee(null); setReactivatingEmployee(false); setEmployeeOpen(true) }}
         onProfile={setEmployeeProfile} onEdit={(worker) => { setEditingEmployee(worker); setReactivatingEmployee(worker.status === 'inactive'); setEmployeeOpen(true) }}
         onAdvance={(worker, date, amount) => { setAdvancePrefillEmployee(worker); setAdvanceDate(date); setAdvanceAmount(amount); setAdvanceOpen(true) }} onLog={setDailyLogEmployee} onOvertime={setOvertimeEmployee}

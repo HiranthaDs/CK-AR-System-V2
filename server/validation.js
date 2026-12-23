@@ -756,6 +756,29 @@ export const schemas = {
   companyProfile,
   conversion,
   dailyTarget,
+  casualCheckIn: z.object({
+    employee_id: uuid, work_date: date,
+    checked_in_at: optional(z.iso.datetime({ offset: true })), notes: optional(text(2000, 0)),
+  }).strict(),
+  casualCheckOut: z.object({
+    checked_out_at: optional(z.iso.datetime({ offset: true })),
+    work_units: optional(number(0.0001, 1)), notes: optional(text(2000, 0)),
+  }).strict(),
+  manpowerAgency: z.object({
+    name: text(160), phone: optional(text(40, 0)), contact_name: optional(text(160, 0)),
+    default_daily_rate: number(0.01, 100000000), status: status.default('active'),
+  }).strict(),
+  manpowerAssignment: z.object({
+    employee_id: uuid, agency_id: optional(uuid), daily_rate: optional(number(0.01, 100000000)),
+  }).strict(),
+  manpowerInvoice: z.object({
+    agency_id: uuid, reference_no: text(100), invoice_date: date, shift_ids: z.array(uuid).min(1).max(500)
+      .refine(ids => new Set(ids).size === ids.length, 'Duplicate shift'),
+  }).strict(),
+  manpowerPayment: z.object({
+    invoice_id: uuid, payment_date: date, amount: positiveMoney, method: z.enum(['cash', 'bank_transfer', 'cheque']),
+    notes: optional(text(1000, 0)),
+  }).strict(),
   casualWage: z.object({
     employee_id: uuid,
     work_date: date,
