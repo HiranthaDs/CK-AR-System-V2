@@ -5965,6 +5965,15 @@ tbody tr:hover {
   :is(.table-wrap, .attendance-records) .badge--success { background: var(--status-green); }
   :is(.table-wrap, .attendance-records) .badge--danger { background: var(--status-red); }
   :is(.table-wrap, .attendance-records) .badge--warning { background: var(--status-amber); }
+  .attendance-records .badge.badge--danger {
+    color: var(--status-red);
+    background: #fff;
+    border-color: #efc6cd;
+  }
+  .attendance-records .attendance-deduction-value {
+    color: var(--status-red);
+    font-weight: 700;
+  }
   :is(.table-wrap, .attendance-records) .action-menu { max-width: 100%; }
   :is(.table-wrap, .attendance-records) .action-menu__trigger { gap: 4px; padding-inline: 7px; }
   :is(.table-wrap, .attendance-records) .button { box-shadow: none; }

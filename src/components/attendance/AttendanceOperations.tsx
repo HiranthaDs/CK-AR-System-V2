@@ -283,7 +283,7 @@ export function AttendanceOverview({ company, year, canWrite }: { company: strin
       <TableWrap layout="records"><table><thead><tr><th>Employee</th><th>IN</th><th>OUT</th><th>Outcome</th><th>Deduction</th></tr></thead>
         <tbody>{rows.map(row => <tr key={row.id}><td>{row.employee_name}</td><td>{row.in_time?.slice(0,5) ?? '—'}</td><td>{row.out_time?.slice(0,5) ?? '—'}</td>
           <td><Badge tone={attendanceTone(row)}>{row.attendance ? attendanceLabel(row.attendance) : row.fingerprint_status ? punchPairLabels[row.fingerprint_status] : row.is_absent ? 'Absent' : row.is_late ? 'Late' : 'Present'}</Badge></td>
-          <td>{row.attendance ? money(row.attendance.deduction) : '—'}</td></tr>)}</tbody></table></TableWrap>
+          <td><span className={numberValue(row.attendance?.deduction) > 0 ? 'attendance-deduction-value' : undefined}>{row.attendance ? money(row.attendance.deduction) : '—'}</span></td></tr>)}</tbody></table></TableWrap>
       {!rows.length && <EmptyState title="No attendance recorded" message="Select another date or review incoming fingerprint scans." />}
     </>}
     {bulkOpen && <BulkAbsence date={date} employees={(overview.data?.staff ?? []).filter(employee=>!rows.some(row=>row.employee_id===employee.id))} onClose={()=>setBulkOpen(false)} onSaved={async()=>{

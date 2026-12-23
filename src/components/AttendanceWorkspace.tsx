@@ -150,7 +150,7 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
                     {!absent && balance != null && <small className="table-subtext">{balance} min left</small>}
                   </div></td>
                   <td data-label="OT">{absent ? '—' : entry ? `${entry.ot_minutes} min${entry.ot_approved ? ' · approved' : entry.ot_reviewed ? ' · rejected' : entry.ot_pending ? ' · pending' : ''}` : row.preview_ot_minutes != null ? `${row.preview_ot_minutes} min · preview` : '—'}</td>
-                  <td data-label="Deduction"><div><strong>
+                  <td data-label="Deduction"><div><strong className={numberValue(entry?.deduction ?? estimate?.amount) > 0 ? 'attendance-deduction-value' : undefined}>
                     {entry ? money(entry.deduction) : estimate?.amount != null ? money(estimate.amount) : fingerprintPending ? 'Pending' : '—'}
                     </strong>{estimate && <small className="table-subtext">{canConfirm ? 'If OUT ' + localPunchTime(last.at).time : 'Late only'}</small>}
                     {entry?.claimed_payroll_id && <small className="table-subtext">Claimed by payroll</small>}
@@ -532,10 +532,10 @@ function AttendanceDeductionRegister({ company, year, supervisor, canWrite, onEd
         <thead><tr><th>Date</th><th>Employee</th><th>Outcome</th><th>Late / deductible hours</th><th>Calculated</th><th>Final deduction</th><th>Source</th><th>Payroll</th><th>Actions</th></tr></thead>
         <tbody>{query.data.items.map((row) => <tr key={row.id}>
           <td data-label="Date">{shortDate(row.work_date)}</td><td data-label="Employee"><strong>{row.employee_name}</strong></td>
-          <td data-label="Outcome"><Badge tone={row.outcome === 'no_pay' ? 'danger' : 'warning'}>{attendanceLabel(row)}</Badge></td>
-          <td data-label="Late / deductible hours">{row.late_minutes} min · {deductibleHours(row)} h{row.late_allowance_used != null && <small className="table-subtext">{row.late_allowance_used} min covered · {row.late_allowance_remaining} min remaining</small>}</td>
-          <td data-label="Calculated">{money(row.calculated_deduction)}</td>
-          <td data-label="Final deduction"><strong>{money(row.deduction)}</strong><small className="table-subtext">{row.override_deduction != null ? 'Manual override' : 'Automatic'}</small>
+          <td data-label="Outcome"><Badge tone={row.outcome === 'no_pay' || attendanceLabel(row) === 'Late' ? 'danger' : 'warning'}>{attendanceLabel(row)}</Badge></td>
+          <td data-label="Late / deductible hours"><span className={row.late_minutes > 0 ? 'attendance-deduction-value' : undefined}>{row.late_minutes} min · {deductibleHours(row)} h</span>{row.late_allowance_used != null && <small className="table-subtext">{row.late_allowance_used} min covered · {row.late_allowance_remaining} min remaining</small>}</td>
+          <td data-label="Calculated"><span className={numberValue(row.calculated_deduction) > 0 ? 'attendance-deduction-value' : undefined}>{money(row.calculated_deduction)}</span></td>
+          <td data-label="Final deduction"><strong className={numberValue(row.deduction) > 0 ? 'attendance-deduction-value' : undefined}>{money(row.deduction)}</strong><small className="table-subtext">{row.override_deduction != null ? 'Manual override' : 'Automatic'}</small>
             {row.reason && <small className="table-subtext">{row.reason}</small>}</td>
           <td data-label="Source">{row.punch_ids?.length ? 'Fingerprint' : 'Manual attendance'}</td>
           <td data-label="Payroll">{row.claimed_payroll_id ? 'Posted' : 'Unclaimed'}</td>
