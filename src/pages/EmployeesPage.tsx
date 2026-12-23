@@ -75,6 +75,7 @@ import { useToast } from '../components/Toast'
 import { ConfirmDialog, Dialog } from '../components/Dialog'
 import { RemoteSelect } from '../components/RemoteSelect'
 import { PopupSelect } from '../components/PopupSelect'
+import { SavedSuggestionInput } from '../components/SavedSuggestionInput'
 import {
   EmployeeDailyLogDialog,
   EmployeeProfileDialog,
@@ -667,6 +668,7 @@ export function EmployeesPage() {
   const invalidate = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['employees'] }),
+      queryClient.invalidateQueries({ queryKey: ['field-suggestions'] }),
       queryClient.invalidateQueries({ queryKey: ['daily-work'] }),
       queryClient.invalidateQueries({ queryKey: ['casual-wages'] }),
       queryClient.invalidateQueries({ queryKey: ['attendance-days'] }),
@@ -2554,10 +2556,10 @@ function EmployeeDialog({
             <Input type="number" min="0" step="0.01" {...form.register('ot_rate')} />
           </Field>
           <Field label="Job role" error={form.formState.errors.job_role?.message}>
-            <Input {...form.register('job_role')} />
+            <SavedSuggestionInput fieldKey="job_role" enabled={open} presets={staffOptions.job_role} maxLength={100} {...form.register('job_role')} />
           </Field>
           <Field label="Department">
-            <Input {...form.register('department')} />
+            <SavedSuggestionInput fieldKey="department" enabled={open} maxLength={100} {...form.register('department')} />
           </Field>
           <Field label="Joined date" required error={form.formState.errors.joined_date?.message}>
             <Input type="date" {...form.register('joined_date')} />
@@ -2686,24 +2688,11 @@ function EmployeeDialog({
           <Field label="Left date" error={form.formState.errors.left_date?.message}>
             <Input type="date" {...form.register('left_date')} />
           </Field>
-          <Field label="Job role">
-            <Controller
-              control={form.control}
-              name="job_role"
-              render={({ field }) => (
-                <PresetOrCustomSelect
-                  label="Job role"
-                  value={field.value}
-                  onChange={field.onChange}
-                  options={staffOptions.job_role}
-                  manualPlaceholder="Type job role"
-                  maxLength={100}
-                />
-              )}
-            />
+          <Field label="Job role" error={form.formState.errors.job_role?.message}>
+            <SavedSuggestionInput fieldKey="job_role" enabled={open} presets={staffOptions.job_role} maxLength={100} {...form.register('job_role')} />
           </Field>
           <Field label="Department">
-            <Input {...form.register('department')} />
+            <SavedSuggestionInput fieldKey="department" enabled={open} maxLength={100} {...form.register('department')} />
           </Field>
           <Field label="Employment type">
             <Controller
@@ -2866,23 +2855,10 @@ function EmployeeDialog({
         <SectionTitle title="Bank details" />
         <div className="employee-editor-grid">
           <Field label="Bank">
-            <Controller
-              control={form.control}
-              name="bank_name"
-              render={({ field }) => (
-                <PresetOrCustomSelect
-                  label="Bank"
-                  value={field.value}
-                  onChange={field.onChange}
-                  options={staffOptions.bank_name}
-                  manualPlaceholder="Type bank name"
-                  maxLength={100}
-                />
-              )}
-            />
+            <SavedSuggestionInput fieldKey="bank_name" enabled={open} presets={staffOptions.bank_name} maxLength={100} {...form.register('bank_name')} />
           </Field>
           <Field label="Branch">
-            <Input {...form.register('bank_branch')} />
+            <SavedSuggestionInput fieldKey="bank_branch" enabled={open} contextKey={form.watch('bank_name')} maxLength={100} {...form.register('bank_branch')} />
           </Field>
           <Field label="Account name">
             <Input {...form.register('bank_account_name')} />

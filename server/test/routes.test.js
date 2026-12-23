@@ -4,6 +4,7 @@ import { routeManifest } from '../routes.js'
 
 const expected = `
 GET /health/live
+GET /field-suggestions
 GET /casual-shifts
 POST /casual-shifts
 POST /casual-shifts/:shift_id/checkout

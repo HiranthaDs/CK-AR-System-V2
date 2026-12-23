@@ -6,6 +6,7 @@ import { Boxes, Factory, ImagePlus, PackageOpen, Pencil, RotateCcw, Trash2 } fro
 import { z } from 'zod/v3'
 import { supabase } from '../lib/supabase'
 import { money, numberValue } from '../lib/format'
+import { useSavedFieldOptions } from '../lib/fieldSuggestions'
 import type { InventoryItem, MutationReceipt } from '../types/api'
 import { Dialog } from './Dialog'
 import { Badge, Button, Field, Input, Select, Textarea } from './UI'
@@ -61,6 +62,7 @@ export function ProductDialog({ open, record, mutation, onClose }: {
 }) {
   const [imageFile, setImageFile] = useState<File | null>(null)
   const [imageError, setImageError] = useState<string | null>(null)
+  const categories = useSavedFieldOptions('product_category', { enabled: open, presets: PRODUCT_CATEGORIES })
   const [manualCategory, setManualCategory] = useState(() => {
     const current = record?.product_type ?? ''
     return Boolean(current && !PRODUCT_CATEGORIES.includes(current as typeof PRODUCT_CATEGORIES[number]))
@@ -148,7 +150,7 @@ export function ProductDialog({ open, record, mutation, onClose }: {
       </div>
 
       <div className="form-grid form-grid--two product-editor__fields">
-        <Controller control={form.control} name="product_type" render={({ field }) => <Field label="Category" required hint="Choose a common category or enter your own." error={form.formState.errors.product_type?.message}>
+        <Controller control={form.control} name="product_type" render={({ field }) => <Field label="Category" required hint="Choose a saved category or enter a new one." error={form.formState.errors.product_type?.message}>
           <div className="category-composer">
             <Select value={manualCategory ? '__manual__' : field.value} onChange={(event) => {
               const value = event.target.value
@@ -156,7 +158,7 @@ export function ProductDialog({ open, record, mutation, onClose }: {
               else { setManualCategory(false); field.onChange(value) }
             }}>
               <option value="">Select category</option>
-              {PRODUCT_CATEGORIES.map((category) => <option value={category} key={category}>{category}</option>)}
+              {categories.map((category) => <option value={category} key={category}>{category}</option>)}
               <option value="__manual__">Type (manual entry)</option>
             </Select>
             {manualCategory ? <Input value={field.value} maxLength={100} autoFocus placeholder="Type a category" onChange={field.onChange} /> : null}

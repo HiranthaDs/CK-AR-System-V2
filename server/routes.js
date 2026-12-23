@@ -1060,6 +1060,18 @@ add('GET', '/production/summary', { permissions: ['production.read'] }, async (c
 })
 
 const listSpecs = [
+  ['GET', '/field-suggestions', ['employees.read', 'employees.write', 'employees.manage', 'production.read', 'production.write', 'inventory.read', 'inventory.write', 'sales.read'], {
+    any: true,
+    source: 'company_field_suggestions',
+    select: 'id,field_key,context_key,value',
+    allowed: ['value', 'created_at'], defaultOrder: 'value', searchColumn: 'value', includeStatus: false,
+    extra: (ctx) => {
+      const field = parse(z.enum(['job_role','department','bank_name','bank_branch','machine','bulk_rm_type','product_category','conversion_work_type']), ctx.query.get('field'))
+      const context = (ctx.query.get('context') || '').trim().replace(/\s+/g, ' ').toLowerCase()
+      if (context.length > 160) throw new ApiError(422, 'Suggestion context is too long')
+      return [f('field_key', 'eq', field), f('context_key', 'eq', field === 'bank_branch' ? context : '')]
+    },
+  }],
   [
     'GET',
     '/employees',

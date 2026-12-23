@@ -1,3 +1,4 @@
+import { SavedSuggestionInput } from '../components/SavedSuggestionInput'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -194,6 +195,7 @@ export function ProductionPage() {
 
   const invalidate = async () => {
     await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['field-suggestions'] }),
       queryClient.invalidateQueries({ queryKey: ['rm-purchases'] }),
       queryClient.invalidateQueries({ queryKey: ['bulk-rm-rates'] }),
       queryClient.invalidateQueries({ queryKey: ['conversions'] }),
@@ -561,14 +563,14 @@ function ProductionDialog({ open, record, initialProduct, mutation, onClose }: {
       <form className="form-grid form-grid--three" onSubmit={(event) => void submit(event)}>
         <Field label="Production date" required><Input type="date" {...form.register('production_date')} /></Field>
         <Field label="Shift"><Select {...form.register('shift')}><option value="">Select shift</option><option value="Day">Day shift</option><option value="Night">Night shift</option></Select></Field>
-        <Field label="Machine"><Input {...form.register('machine')} /></Field>
+        <Field label="Machine"><SavedSuggestionInput fieldKey="machine" enabled={open} maxLength={100} {...form.register('machine')} /></Field>
         <RemoteSelect<Employee> label="Operator" endpoint="/employees" queryKey="production-operator" query={{ status: 'active' }} value={form.watch('operator_employee_id')} onChange={(value) => form.setValue('operator_employee_id', value, { shouldValidate: true })} optionValue={(employee) => employee.id} optionLabel={(employee) => `${employee.name} · ${employee.employee_no ?? 'No ID'}`} required error={form.formState.errors.operator_employee_id?.message} selectedLabel={record?.operator?.name} />
         <Field label="Working hours"><Input type="number" min="0" step="0.25" {...form.register('working_hours')} /></Field>
         <OverheadCostField inputId="production-overhead-cost"><Input id="production-overhead-cost" type="number" min="0" step="0.01" {...form.register('overhead_cost')} /></OverheadCostField>
         <RemoteSelect<InventoryPosition> label="Converted chip" endpoint="/inventory/chips" queryKey="production-chip" value={form.watch('chip_item_id')} onChange={(value) => form.setValue('chip_item_id', value, { shouldValidate: true })} onSelectItem={(item) => { setSelectedChip(item); if (item) form.setValue('input_kg', numberValue(item.quantity_on_hand), { shouldValidate: true }) }} optionValue={(item) => item.item_id} optionLabel={(item) => `${item.item_name} · ${quantity(item.quantity_on_hand)} kg available`} required error={form.formState.errors.chip_item_id?.message} selectedLabel={record?.chip_item?.name} />
         <Field label="Chip input (kg)" required error={form.formState.errors.input_kg?.message} hint={selectedChip ? `${quantity(selectedChip.quantity_on_hand)} kg currently available; adjust this run quantity if needed.` : undefined}><Input type="number" min="0.000001" max={selectedChip ? numberValue(selectedChip.quantity_on_hand) : undefined} step="0.001" {...form.register('input_kg')} /></Field>
         <RemoteSelect<InventoryItem> label="Final product name" endpoint="/products" queryKey="production-product-master" query={{ active_only: true }} value={form.watch('finished_item_id')} onChange={(value) => { form.setValue('finished_item_id', value, { shouldValidate: true }); if (!value) { form.setValue('finished_item_name', '', { shouldValidate: true }); form.setValue('product_type', '', { shouldValidate: true }); form.setValue('selling_price', 0, { shouldValidate: true }) } }} onSelectItem={(item) => { if (!item) return; form.setValue('finished_item_name', item.name, { shouldValidate: true }); form.setValue('product_type', item.product_type ?? '', { shouldValidate: true }); form.setValue('selling_price', numberValue(item.selling_price), { shouldValidate: true }) }} optionValue={(item) => item.id} optionLabel={(item) => `${item.name} · ${item.product_type || 'No category'} · ${money(item.selling_price)}`} selectedLabel={record?.finished_item?.name ?? initialProduct?.name} placeholder="Select a Product Master product" required error={form.formState.errors.finished_item_id?.message} />
-        <Field label="Product type" required hint="Saved with the reusable product catalogue." error={form.formState.errors.product_type?.message}><Input {...form.register('product_type')} placeholder="Example: Photo frame" /></Field>
+        <Field label="Product type" required hint="Saved with the reusable product catalogue." error={form.formState.errors.product_type?.message}><SavedSuggestionInput fieldKey="product_category" enabled={open} maxLength={100} {...form.register('product_type')} placeholder="Choose or type category" /></Field>
         <Field label="Selling price" required hint="Auto-filled from the selected Product Master record." error={form.formState.errors.selling_price?.message}><Input type="number" min="0.01" step="0.01" {...form.register('selling_price')} readOnly /></Field>
         <Field label="Output quantity" required error={form.formState.errors.output_quantity?.message}><Input type="number" min="0.000001" step="0.001" {...form.register('output_quantity')} /></Field>
         <div className="calculated-field"><span>Estimated total cost</span><strong>{money(estimatedTotal)}</strong><small>Final weighted cost is server-calculated</small></div>

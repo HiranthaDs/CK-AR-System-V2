@@ -71,6 +71,24 @@ describe('Node API handler', () => {
     expect((await forged.json()).code).toBe('company_access_denied')
   })
 
+  it('scopes saved dropdown suggestions to the selected company and bank context', async () => {
+    gateway.selectPage = vi.fn(async () => ({ items: [{ id: 'branch', value: 'Colombo' }] }))
+    const result = await fetch(origin + '/api/v1/field-suggestions?field=bank_branch&context=Bank%20%20of%20Ceylon', {
+      headers: auth({ 'X-Company-ID': OTHER_COMPANY_ID }),
+    })
+    expect(result.status).toBe(200)
+    expect(gateway.selectPage).toHaveBeenCalledWith('company_field_suggestions', expect.objectContaining({
+      companyId: OTHER_COMPANY_ID,
+      filters: expect.arrayContaining([
+        { column: 'field_key', operator: 'eq', value: 'bank_branch' },
+        { column: 'context_key', operator: 'eq', value: 'bank of ceylon' },
+      ]),
+    }))
+    const unsupported = await fetch(origin + '/api/v1/field-suggestions?field=account_number', { headers: auth() })
+    expect(unsupported.status).toBe(422)
+    expect(gateway.selectPage).toHaveBeenCalledTimes(1)
+  })
+
   it('accepts extended collector health and keeps enrollment reports within the selected UID range', async () => {
     const device = 'TEST-RS9N'
     const checkedAt = '2026-12-20T09:00:00.000Z'

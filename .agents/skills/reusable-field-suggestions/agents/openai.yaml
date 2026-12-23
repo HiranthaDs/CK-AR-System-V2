@@ -1,0 +1,4 @@
+interface:
+  display_name: "Reusable Field Suggestions"
+  short_description: "Persist recurring form values and offer searchable suggestions"
+  default_prompt: "Use the reusable field suggestions pattern for repeated text inputs in CK-AR."

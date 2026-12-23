@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod/v3'
 import { api } from '../lib/api'
+import { useSavedFieldOptions } from '../lib/fieldSuggestions'
 import { chipStockNameForConversion, CONVERSION_TYPE_OPTIONS, WORK_TYPE_OPTIONS } from '../lib/conversionSetup'
 import { localIsoDate } from '../lib/format'
 import type { ConversionType, MutationReceipt, PieceworkRate } from '../types/api'
@@ -41,6 +42,7 @@ async function invalidateConversionSetup(queryClient: ReturnType<typeof useQuery
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: ['conversion-types'] }),
     queryClient.invalidateQueries({ queryKey: ['piecework-rates'] }),
+    queryClient.invalidateQueries({ queryKey: ['field-suggestions'] }),
     queryClient.invalidateQueries({ queryKey: ['lookup'] }),
   ])
 }
@@ -148,6 +150,7 @@ export function PieceworkRateDialog({
 }) {
   const queryClient = useQueryClient()
   const toast = useToast()
+  const workTypes = useSavedFieldOptions('conversion_work_type', { enabled: open, presets: WORK_TYPE_OPTIONS })
   const [manualWorkType, setManualWorkType] = useState(false)
   const typesQuery = useQuery({
     queryKey: ['conversion-types', 'rate-dialog'],
@@ -249,7 +252,7 @@ export function PieceworkRateDialog({
             form.setValue('work_type', value, { shouldValidate: true })
           }}>
             <option value="">Select work type</option>
-            {WORK_TYPE_OPTIONS.map((type) => <option key={type} value={type}>{type}</option>)}
+            {workTypes.map((type) => <option key={type} value={type}>{type}</option>)}
             <option value="__manual__">Manual — enter another work type</option>
           </Select>
           {manualWorkType ? <Input aria-label="Manual work type" value={form.watch('work_type')} onChange={(event) => form.setValue('work_type', event.target.value, { shouldValidate: true })} placeholder="Enter work type" autoFocus /> : null}

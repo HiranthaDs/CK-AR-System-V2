@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useFieldArray, useForm } from 'react-hook-form'
 import { z } from 'zod/v3'
 import { api } from '../lib/api'
+import { useSavedFieldOptions } from '../lib/fieldSuggestions'
 import { localIsoDate, money, numberValue, quantity, shortDate, titleCase } from '../lib/format'
 import {
   downloadRawMaterialPurchaseInvoicePdf,
@@ -112,6 +113,7 @@ export function BulkRmRateDialog({ open, record, onClose }: {
 }) {
   const queryClient = useQueryClient()
   const toast = useToast()
+  const materialTypes = useSavedFieldOptions('bulk_rm_type', { enabled: open, presets: BULK_RM_TYPES })
   const [manualType, setManualType] = useState(false)
   const form = useForm<BulkRmRateValues>({ resolver: zodResolver(rateSchema), values: {
     id: record?.id,
@@ -131,7 +133,7 @@ export function BulkRmRateDialog({ open, record, onClose }: {
       ? api.patch<MutationReceipt, Record<string, unknown>>(`/bulk-rm-rates/${id}`, body)
       : api.post<MutationReceipt, Record<string, unknown>>('/bulk-rm-rates', body),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['bulk-rm-rates'] })
+      await Promise.all([queryClient.invalidateQueries({ queryKey: ['bulk-rm-rates'] }), queryClient.invalidateQueries({ queryKey: ['field-suggestions'] })])
       toast.success('Bulk RM rate saved', 'The effective rate is ready for lorry and consignment purchases.')
       onClose()
     },
@@ -143,13 +145,13 @@ export function BulkRmRateDialog({ open, record, onClose }: {
   }))
   return <Dialog open={open} onClose={onClose} title={record ? 'Edit Bulk RM rate' : 'Add Bulk RM rate'} description="Maintain effective-dated purchase rates. Historical purchases retain their saved rate snapshots." closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={onClose} disabled={mutation.isPending}>Cancel</Button><Button icon={Save} loading={mutation.isPending} onClick={() => void submit()}>Save rate</Button></>}>
     <form className="form-grid form-grid--two" onSubmit={(event) => void submit(event)}>
-      <Field label="Bulk RM type" required error={form.formState.errors.material_type?.message} hint="Choose a standard material or use Other for manual entry.">
+      <Field label="Bulk RM type" required error={form.formState.errors.material_type?.message} hint="Choose a saved material or use Other to add a new one.">
         <Select value={manualType ? '__manual__' : form.watch('material_type')} onChange={(event) => {
           if (event.target.value === '__manual__') { setManualType(true); form.setValue('material_type', '', { shouldValidate: true }) }
           else { setManualType(false); form.setValue('material_type', event.target.value, { shouldValidate: true }) }
         }}>
           <option value="">Select Bulk RM type</option>
-          {BULK_RM_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
+          {materialTypes.map((type) => <option key={type} value={type}>{type}</option>)}
           <option value="__manual__">Other — manual entry</option>
         </Select>
         {manualType ? <Input value={form.watch('material_type')} onChange={(event) => form.setValue('material_type', event.target.value, { shouldValidate: true })} placeholder="Enter Bulk RM type" autoFocus /> : null}
