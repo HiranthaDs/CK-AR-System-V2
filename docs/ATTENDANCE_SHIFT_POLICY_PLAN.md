@@ -4,7 +4,7 @@ Implementation status: Day and Night policy configuration, date-range roster ass
 
 Choose an effective date on the first day of a future month when setting the monthly allowance. Enable automatic preparation in Attendance Setup using an authorized administrator account. Review Half Day, Early Out and ambiguous scan pairs before posting daily work. Configure the 80 mm roll in the printer driver when printing the receipt.
 
-The current reusable policy templates are Day and Night. Additional named shift templates and physical printer verification remain outside the verified implementation. The local SQL tests exercise monthly allowance allocation, waiver recalculation, half-day deduction, roster assignment and copy, scheduled half days, Night OT with rate bands, and the scheduled preparation function.
+Named reusable templates now support custom Day or Night start/end times, half-day cutoffs, deduction ranges, OT rules, dated versions and roster assignments. Day and overnight template pairing, payroll and roster copying pass SQL tests. Browser print output was verified with sample payroll data on A4 and an 80 mm receipt page. Physical printer verification and production deployment remain pending. The local SQL tests exercise monthly allowance allocation, waiver recalculation, half-day deduction, roster assignment and copy, scheduled half days, Night OT with rate bands, and the scheduled preparation function.
 
 ## 1. Extend the existing roster
 

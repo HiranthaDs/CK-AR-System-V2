@@ -493,6 +493,7 @@ export interface AttendanceReviewEvent extends JsonRecord {
 }
 
 export interface EmployeeShiftRoster extends JsonRecord {
+  template_key?: string | null
   scheduled_half?: boolean
   employee_id: Id
   work_date: string
@@ -527,7 +528,15 @@ export interface ShiftAttendancePolicy {
   ot_rate: number | null
 }
 
+export interface NamedShiftTemplate {
+  name: string
+  shift: 'day' | 'night'
+  start: string
+  end: string
+  policy: ShiftAttendancePolicy
+}
 export interface AttendanceRule extends JsonRecord {
+  shift_templates?: Record<string, NamedShiftTemplate>
   monthly_late_allowance?: number
   shift_policies?: Partial<Record<'day' | 'night', ShiftAttendancePolicy>>
   company_id: Id
@@ -546,6 +555,9 @@ export interface VerifiedPayrollTotals {
 }
 
 export interface AttendanceDay extends JsonRecord {
+  template_key?: string | null
+  template_label?: string | null
+  template_policy?: ShiftAttendancePolicy | null
   id: Id
   daily_work_id: Id
   punch_ids?: Id[]

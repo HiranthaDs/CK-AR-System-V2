@@ -2942,7 +2942,7 @@ function DailyWorkDialog({
   const scheduledShift = form.watch('scheduled_shift')
   const rosterAssignment = useQuery({
     queryKey: ['attendance-roster', company, activeEmployee?.id, workDate],
-    queryFn: ({signal}) => api.list<{ scheduled_shift: 'day' | 'night' | 'off'; scheduled_half?: boolean }>('/attendance/roster', {
+    queryFn: ({signal}) => api.list<{ scheduled_shift: 'day' | 'night' | 'off'; scheduled_half?: boolean; template_key?: string | null }>('/attendance/roster', {
       employee_id: activeEmployee!.id, from_date: workDate, to_date: workDate, page_size: 1,
     }, signal),
     enabled: open && modern && !!activeEmployee?.id && !record,
@@ -2976,21 +2976,27 @@ function DailyWorkDialog({
     })
   }, [open, record?.id, attendanceRecord?.id, prefill, year])
   const shift = shiftQuery.data?.items[0] ?? defaultShiftSettings
+  const selectedTemplate = rule.shift_templates?.[rosterAssignment.data?.items[0]?.template_key ?? '']
+  const namedTemplate = selectedTemplate?.shift === (night ? 'night' : 'day') ? selectedTemplate : undefined
+  const namedStart = namedTemplate?.start
+  const namedEnd = namedTemplate?.end
+  const namedPolicy = namedTemplate?.policy
   useEffect(() => {
     const savedShift = shiftQuery.data?.items[0]
     if (!open || record || prefill || !savedShift) return
     if (!form.formState.dirtyFields.in_time)
-      form.setValue('in_time', timeInputValue(modern && night ? savedShift.night_start : savedShift.day_start), { shouldDirty: false })
+      form.setValue('in_time', timeInputValue(namedStart ?? (modern && night ? savedShift.night_start : savedShift.day_start)), { shouldDirty: false })
     if (!form.formState.dirtyFields.out_time)
-      form.setValue('out_time', timeInputValue(modern && night ? savedShift.night_end : savedShift.day_end), { shouldDirty: false })
-  }, [open, record?.id, prefill, shiftQuery.data?.items, form, modern, night])
+      form.setValue('out_time', timeInputValue(namedEnd ?? (modern && night ? savedShift.night_end : savedShift.day_end)), { shouldDirty: false })
+  }, [open, record?.id, prefill, shiftQuery.data?.items, form, modern, night, namedStart, namedEnd])
   const isAbsent = form.watch('is_absent')
   const inTime = form.watch('in_time')
   const outTime = form.watch('out_time')
-  const scheduledHalfCutoff = rosterAssignment.data?.items[0]?.scheduled_half ? rule.shift_policies?.[night?'night':'day']?.half_day_cutoff : undefined
+  const scheduledHalfCutoff = rosterAssignment.data?.items[0]?.scheduled_half ? (namedPolicy ?? rule.shift_policies?.[night?'night':'day'])?.half_day_cutoff : undefined
   const effectiveShift = attendanceRecord?.shift_start && attendanceRecord.shift_end && attendanceRecord.scheduled_shift === (night ? 'night' : 'day')
     ? { ...shift, ...(night ? { night_start: attendanceRecord.shift_start, night_end: attendanceRecord.shift_end }
       : { day_start: attendanceRecord.shift_start, day_end: attendanceRecord.shift_end }) }
+    : namedTemplate ? {...shift, ...(night ? {night_start:namedTemplate.start,night_end:scheduledHalfCutoff ?? namedTemplate.end} : {day_start:namedTemplate.start,day_end:scheduledHalfCutoff ?? namedTemplate.end})}
     : scheduledHalfCutoff ? {...shift, ...(night ? {night_end:scheduledHalfCutoff} : {day_end:scheduledHalfCutoff})} : shift
   const shiftStart = night ? effectiveShift.night_start : effectiveShift.day_start
   const shiftEnd = night ? effectiveShift.night_end : effectiveShift.day_end
@@ -3001,7 +3007,7 @@ function DailyWorkDialog({
   )
   const previewOutTime = checkoutOutsideShift || checkingFingerprintShift ? '' : outTime
   const rawAttendance = calculateAttendance(isAbsent ? '' : inTime, previewOutTime, effectiveShift, night, rule.rounding_minutes)
-  const shiftPolicy = rule.shift_policies?.[night ? 'night' : 'day']
+  const shiftPolicy = attendanceRecord?.template_policy ?? namedPolicy ?? rule.shift_policies?.[night ? 'night' : 'day']
   const monthUsed = (monthAttendance.data ?? []).filter(row => row.work_date < workDate)
     .reduce((sum, row) => sum + (row.late_allowance_used ?? 0), 0)
   const allowanceRemaining = Math.max(0, (rule.monthly_late_allowance ?? 0) - monthUsed)
@@ -3144,6 +3150,7 @@ function DailyWorkDialog({
               <option value="">Select Yes or No</option><option value="true">Yes</option><option value="false">No</option>
             </select>
           </Field>}
+          {namedTemplate && <Card><strong>{namedTemplate.name}</strong><span className="table-subtext">{shiftStart} – {shiftEnd}</span></Card>}
           {modern && !isAbsent && (roster === 'rotating' || roster === 'flexible' || attendanceRecord || rosterAssignment.data?.items.length) && <Field label="Scheduled shift" required={requiresShift} error={form.formState.errors.scheduled_shift?.message}>
             <select className="input" value={scheduledShift || (requiresShift ? '' : night ? 'night' : 'day')}
               onChange={(event) => form.setValue('scheduled_shift', event.target.value ? event.target.value as 'day' | 'night' : undefined, { shouldDirty: true })}>

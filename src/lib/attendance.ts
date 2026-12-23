@@ -106,7 +106,7 @@ export function fingerprintConnection(report: FingerprintDeviceReport, checkedAt
   return { label: 'Machine connected', tone: 'success' } as const
 }
 
-export const defaultAttendanceRule = { rounding_minutes: 30, salary_divisor: 200, no_pay_rate: 1200, annual_leave: 21, monthly_late_allowance: undefined, shift_policies: undefined }
+export const defaultAttendanceRule = { rounding_minutes: 30, salary_divisor: 200, no_pay_rate: 1200, annual_leave: 21, monthly_late_allowance: undefined, shift_policies: undefined, shift_templates: undefined }
 
 export function attendanceRuleForDate(rules: AttendanceRule[] | undefined, date: string) {
   return rules?.find((rule) => rule.effective_date <= date) ?? defaultAttendanceRule

@@ -771,13 +771,20 @@ const attendanceActions = [
   ['punches/:id/resolve','resolve','attendance.supervise',z.object({
     employee_id: z.uuid(), reason: z.string().trim().min(1).max(500),
   }).strict()],
-  ['roster', 'roster', 'attendance.supervise', z.object({ employee_id: z.uuid(), work_date: z.iso.date(), end_date: z.iso.date().optional(), copy_previous_week: z.boolean().optional(), scheduled_half: z.boolean().optional(), scheduled_shift: z.enum(['day','night','off']) }).strict()],
+  ['roster', 'roster', 'attendance.supervise', z.object({ employee_id: z.uuid(), work_date: z.iso.date(), end_date: z.iso.date().optional(), copy_previous_week: z.boolean().optional(), scheduled_half: z.boolean().optional(), template_key: z.string().min(1).max(100).nullable().optional(), scheduled_shift: z.enum(['day','night','off']) }).strict()],
   ['rules', 'rules', 'system.admin', z.object({
     effective_date: z.iso.date(), rounding_minutes: z.number().int().min(1).max(60),
     salary_divisor: z.number().int().min(1).max(1000), no_pay_rate: z.number().min(0).max(1000000),
     annual_leave: z.number().int().min(0).max(366),
     monthly_late_allowance: z.number().int().min(0).max(44640).optional(),
     shift_policies: z.object({day: shiftPolicySchema, night: shiftPolicySchema}).strict().optional(),
+    shift_templates: z.record(z.string().uuid(), z.object({
+      name: z.string().trim().min(1).max(80),
+      shift: z.enum(['day','night']),
+      start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+      end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+      policy: shiftPolicySchema,
+    }).strict()).optional(),
   }).strict()],
   ['bulk-absence', 'bulk_absence', 'employees.write', z.object({ employee_ids: z.array(z.uuid()).min(1).max(100), work_date: z.iso.date(), attendance_choice: z.enum(['absent','no_pay']), absence_notice: z.boolean().nullable() }).strict().refine(value => value.attendance_choice==='no_pay' || value.absence_notice!==null)],
   ['prepare', 'prepare', 'attendance.supervise', z.object({
