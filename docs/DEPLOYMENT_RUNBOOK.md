@@ -170,3 +170,21 @@ Verify:
 - Restore the previous Docker image or Render release.
 - Do not delete queues, pending rows or attendance punch rows.
 - Re-enable only after heartbeat, queue and known-punch verification.
+
+### Render health requests from Supabase
+
+Run [keep_alive.sql](../supabase/render/keep_alive.sql) once in the production Supabase SQL editor. It enables pg_cron and pg_net and schedules a public GET every ten minutes, even when browsers are closed. Keep the URL aligned with the API destination in vercel.json. Continuous uptime consumes up to 744 shared Render instance hours per 31-day month.
+
+The script returns an immediate request ID. After up to 90 seconds, replace 123 below with that ID. Check for HTTP 200 and a JSON body with status ok. A successful cron run only confirms submission. A 429 or a challenge page can mean the request never reached Render.
+
+```sql
+select status_code, timed_out, error_msg, left(content, 200)
+from net._http_response where id = 123;
+
+select r.start_time, r.status, r.return_message
+from cron.job_run_details r join cron.job j using (jobid)
+where j.jobname = 'ck-render-health'
+order by r.start_time desc limit 5;
+```
+
+Stop requests with `select cron.unschedule('ck-render-health');`. Leave shared extensions enabled.
