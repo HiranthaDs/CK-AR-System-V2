@@ -32,7 +32,7 @@ import {
 import { z } from 'zod/v3'
 import { api, getActiveCompanyId } from '../lib/api'
 import { AttendanceWorkspace, FingerprintPunchSuggestions, useAttendanceSettings, useAttendanceRules, type AttendancePrefill } from '../components/AttendanceWorkspace'
-import { attendancePayrollTypes, attendanceRuleForDate, deductibleHours, calculateAttendance, formatFingerprintUid, isFingerprintCheckoutWithinShift, lateAmount } from '../lib/attendance'
+import { attendancePayrollTypes, attendanceRuleForDate, deductibleHours, calculateAttendance, formatFingerprintUid, isFingerprintCheckoutWithinShift, shiftTimeline, shiftCalendarDate, lateAmount } from '../lib/attendance'
 import { supabase } from '../lib/supabase'
 import { dateForFiscalYear, monthForFiscalYear } from '../lib/fiscalYear'
 import {
@@ -3010,7 +3010,7 @@ function DailyWorkDialog({
   })
   useEffect(() => {
     const assigned = rosterAssignment.data?.items[0]?.scheduled_shift
-    if (!record && !prefill && rosterAssignment.isSuccess && !form.formState.dirtyFields.scheduled_shift) form.setValue('scheduled_shift', assigned === 'off' ? undefined : assigned)
+    if (!record && !prefill?.scheduledShift && rosterAssignment.isSuccess && !form.formState.dirtyFields.scheduled_shift) form.setValue('scheduled_shift', assigned === 'off' ? undefined : assigned)
   }, [rosterAssignment.data, rosterAssignment.isSuccess, form, record, prefill])
   const requiresShift = modern && (roster === 'rotating' || roster === 'flexible') && choice === 'present'
   const night = (scheduledShift || roster) === 'night'
@@ -3061,10 +3061,13 @@ function DailyWorkDialog({
     : scheduledHalfCutoff ? {...shift, ...(night ? {night_end:scheduledHalfCutoff} : {day_end:scheduledHalfCutoff})} : shift
   const shiftStart = night ? effectiveShift.night_start : effectiveShift.day_start
   const shiftEnd = night ? effectiveShift.night_end : effectiveShift.day_end
-  const checkingFingerprintShift = !!prefill && (recordEmployeeQuery.isLoading || shiftQuery.isLoading)
+  const timeline = shiftTimeline(inTime, outTime, shiftStart, shiftEnd)
+  const arrivalDate = shiftCalendarDate(workDate, timeline.arrival)
+  const departureDate = shiftCalendarDate(workDate, timeline.departure)
+  const checkingFingerprintShift = !!prefill && (recordEmployeeQuery.isLoading || shiftQuery.isLoading || rosterAssignment.isLoading)
   const checkoutOutsideShift = !!prefill && !isAbsent && !checkingFingerprintShift && (
     !isFingerprintCheckoutWithinShift(prefill.date, prefill.outDate, prefill.outTime, shiftStart, shiftEnd)
-    || (clockMinutes(shiftEnd) > clockMinutes(shiftStart) && !!inTime && !!outTime && clockMinutes(outTime) < clockMinutes(inTime))
+    || arrivalDate !== prefill.date || departureDate !== prefill.outDate
   )
   const previewOutTime = checkoutOutsideShift || checkingFingerprintShift ? '' : outTime
   const rawAttendance = calculateAttendance(isAbsent ? '' : inTime, previewOutTime, effectiveShift, night, rule.rounding_minutes)
@@ -3079,8 +3082,7 @@ function DailyWorkDialog({
     blocks: Math.ceil((eligibleLate - allowanceCovered) / rule.rounding_minutes),
     ot: shiftPolicy
       ? shiftPolicy.ot_enabled && previewOutTime && inTime ? Math.min(shiftPolicy.ot_window_minutes / 60, Math.max(0,
-        (clockMinutes(previewOutTime) + (clockMinutes(previewOutTime) < clockMinutes(inTime) ? 1440 : 0)
-          - clockMinutes(shiftEnd) - (clockMinutes(shiftEnd) < clockMinutes(shiftStart) ? 1440 : 0))/60)) : 0
+        (timeline.departure - Math.max(timeline.arrival, timeline.end)) / 60)) : 0
       : rawAttendance.ot,
   }
   const worked = isAbsent ? { total: 0, day: 0, ot: 0 } : modern ? attendancePreview : workHourBreakdown(inTime, previewOutTime, shift)
@@ -3219,10 +3221,10 @@ function DailyWorkDialog({
             </select>
           </Field>}
           {!(modern && isAbsent) && <>
-          <Field label="In Time" required={!isAbsent} error={form.formState.errors.in_time?.message}>
+          <Field label="In Time" hint={modern && night && inTime ? shortDate(arrivalDate) : undefined} required={!isAbsent} error={form.formState.errors.in_time?.message}>
             <Input type="time" disabled={isAbsent} {...form.register('in_time')} />
           </Field>
-          <Field label="Out Time" required={!isAbsent}>
+          <Field label="Out Time" hint={modern && night && inTime && outTime ? shortDate(departureDate) : undefined} required={!isAbsent}>
             <Input type="time" disabled={isAbsent} {...form.register('out_time')} />
           </Field>
           <Field

@@ -25,27 +25,39 @@ export function getClockMinutes(time: string) {
   return hour * 60 + minute
 }
 
+// Minutes relative to midnight on the roster date, including the next morning.
+export function shiftTimeline(inTime: string, outTime: string, shiftStart: string, shiftEnd: string) {
+  const start = getClockMinutes(shiftStart)
+  const endClock = getClockMinutes(shiftEnd)
+  const overnight = endClock < start
+  const end = endClock + (overnight ? 1440 : 0)
+  const arrivalClock = getClockMinutes(inTime)
+  const arrival = arrivalClock + (overnight && arrivalClock <= endClock ? 1440 : 0)
+  const departureClock = getClockMinutes(outTime)
+  const departure = departureClock + (arrival - arrivalClock) + (departureClock < arrivalClock ? 1440 : 0)
+  return { start, end, arrival, departure }
+}
+
+export function shiftCalendarDate(workDate: string, minutes: number) {
+  const day = Date.parse(workDate)
+  if (!Number.isFinite(day)) return ''
+  return new Date(day + Math.floor(minutes / 1440) * 86400000).toISOString().slice(0, 10)
+}
+
 export function isFingerprintCheckoutWithinShift(workDate: string, checkoutDate: string, checkoutTime: string, shiftStart: string, shiftEnd: string) {
   if (workDate === checkoutDate) return true
 
   const start = getClockMinutes(shiftStart)
-  return getClockMinutes(shiftEnd) < start && getClockMinutes(checkoutTime) < start
+  return checkoutDate === shiftCalendarDate(workDate, 1440) && getClockMinutes(shiftEnd) < start && getClockMinutes(checkoutTime) < start
 }
 
 export function calculateAttendance(inTime: string, outTime: string, shift: ShiftSettings, night: boolean, rounding = 30) {
-  const start = getClockMinutes(night ? shift.night_start : shift.day_start)
-  let end = getClockMinutes(night ? shift.night_end : shift.day_end)
   if (!inTime) return { late: 0, blocks: 0, total: 0, day: 0, ot: 0 }
-  let arrival = getClockMinutes(inTime)
-  if (end <= start) {
-    if (arrival <= end) arrival += 1440
-    end += 1440
-  }
+  const { start, end, arrival, departure } = shiftTimeline(inTime, outTime,
+    night ? shift.night_start : shift.day_start, night ? shift.night_end : shift.day_end)
   const late = Math.max(0, arrival - start)
   const blocks = Math.ceil(late / rounding)
   if (!outTime || outTime === inTime) return { late, blocks, total: 0, day: 0, ot: 0 }
-  let departure = getClockMinutes(outTime) + (arrival >= 1440 ? 1440 : 0)
-  if (departure < arrival) departure += 1440
   return {
     late,
     blocks,

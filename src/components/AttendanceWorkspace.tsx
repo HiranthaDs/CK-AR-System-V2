@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
-import { attendanceLabel, attendanceRuleForDate, deductibleHours, fingerprintConnection, fingerprintUidRange, formatFingerprintUid, localPunchTime, parseFingerprintUid } from '../lib/attendance'
+import { attendanceLabel, attendanceRuleForDate, deductibleHours, fingerprintConnection, fingerprintUidRange, formatFingerprintUid, localPunchTime, shiftCalendarDate, shiftTimeline, parseFingerprintUid } from '../lib/attendance'
 import { localIsoDate, money, numberValue, shortDate } from '../lib/format'
 import type { AttendanceDay, AttendanceHistoryEntry, AttendancePunch, AttendancePunchPair, AttendanceReconciliationPreview, AttendanceSettings, Employee, FingerprintAssignment, FingerprintDeviceManagement, FingerprintSyncSettings, MutationReceipt } from '../types/api'
 import { useToast } from './Toast'
@@ -114,7 +114,7 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
           {days.isLoading ? <LoadingState /> : days.isError ? <ErrorState error={days.error} onRetry={() => void days.refetch()} />
           : !days.data?.items.length ? <EmptyState title="No attendance entries" message="Daily Work entries for the selected filter will appear here." />
           : <div className="attendance-records attendance-records--history"><table aria-label="Attendance records">
-            <thead><tr><th>Date</th><th>Employee</th><th>In / Out</th><th>Outcome</th><th>Late</th><th>OT</th><th>Deduction</th><th>Actions</th></tr></thead>
+            <thead><tr><th>Shift date</th><th>Employee</th><th>In / Out</th><th>Outcome</th><th>Late</th><th>OT</th><th>Deduction</th><th>Actions</th></tr></thead>
             <tbody>{days.data.items.map((row) => {
               const entry = row.attendance
               const fingerprintPending = !!row.fingerprint_status
@@ -122,12 +122,16 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
               const estimate = preview?.options[preview.suggested]
               const balance = entry?.late_allowance_remaining ?? preview?.balance
               const last = row.scan_sequence?.at(-1)
+              const times = entry?.shift_start && entry.shift_end && row.in_time && row.out_time
+                ? shiftTimeline(row.in_time, row.out_time, entry.shift_start, entry.shift_end) : null
+              const outDate = times ? shiftCalendarDate(row.work_date, times.departure)
+                : last && row.out_time ? localPunchTime(last.at).date : undefined
               const canConfirm = preview && row.employee_id && row.in_time && row.last_scan_at && last && last.id !== row.id
               const outcome = entry ? attendanceLabel(entry) : fingerprintPending ? (row.departure_status === 'half_day' ? 'Half Day · Pending' : row.departure_status === 'early_out' ? 'Early Out · Pending' : row.preview_late_minutes ? 'Late · Pending' : row.in_time ? 'Present · Pending review' : 'Pending review') : row.is_absent ? 'Absent' : row.is_late ? 'Late' : 'Present'
               return (
                 <tr key={row.id}>
-                  <td data-label="Date">{shortDate(row.work_date)}</td><td data-label="Employee">{row.employee_name}</td>
-                  <td data-label="In / Out"><div className="attendance-time-pair"><PunchTime direction="in" time={row.in_time?.slice(0,5)} /><PunchTime direction="out" time={row.out_time?.slice(0,5)} pending={fingerprintPending && row.fingerprint_status !== 'ready'} /></div></td>
+                  <td data-label="Shift date">{shortDate(row.work_date)}</td><td data-label="Employee">{row.employee_name}</td>
+                  <td data-label="In / Out"><div className="attendance-time-pair"><PunchTime direction="in" date={times && times.arrival >= 1440 ? shiftCalendarDate(row.work_date, times.arrival) : undefined} time={row.in_time?.slice(0,5)} /><PunchTime direction="out" date={outDate !== row.work_date ? outDate : undefined} time={row.out_time?.slice(0,5)} pending={fingerprintPending && row.fingerprint_status !== 'ready'} /></div></td>
                   <td data-label="Outcome"><div><Badge tone={entry?.outcome === 'no_pay' || (entry?.late_minutes ?? row.preview_late_minutes ?? 0) > 0 ? 'danger' : fingerprintPending || entry?.outcome === 'pending' ? 'warning' : 'neutral'}>
                     {outcome}</Badge>
                     {row.fingerprint_status && <small className="table-subtext">{punchPairLabels[row.fingerprint_status]}</small>}

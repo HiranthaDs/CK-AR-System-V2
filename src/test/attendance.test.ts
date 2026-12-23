@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { calculateAttendance, fingerprintUidRange, formatFingerprintUid, isFingerprintCheckoutWithinShift, lateAmount, parseFingerprintUid } from '../lib/attendance'
+import { shiftTimeline, shiftCalendarDate, calculateAttendance, fingerprintUidRange, formatFingerprintUid, isFingerprintCheckoutWithinShift, lateAmount, parseFingerprintUid } from '../lib/attendance'
 import type { Employee, ShiftSettings } from '../types/api'
 
 const shifts: ShiftSettings = {
@@ -7,6 +7,14 @@ const shifts: ShiftSettings = {
 }
 
 describe('fingerprint shift checkout', () => {
+  it('keeps both morning times on the day after a year-end shift starts', () => {
+    const shift = shiftTimeline('00:30', '09:30', '17:30', '08:30')
+    expect(shiftCalendarDate('2026-12-31', shift.arrival)).toBe('2027-01-01')
+    expect(shiftCalendarDate('2026-12-31', shift.departure)).toBe('2027-01-01')
+    expect(shift.departure - shift.end).toBe(60)
+    expect(isFingerprintCheckoutWithinShift('2026-12-31', '2027-01-02', '08:30', '17:30', '08:30')).toBe(false)
+    expect(isFingerprintCheckoutWithinShift('2026-12-31', '2026-12-30', '08:30', '17:30', '08:30')).toBe(false)
+  })
   it('keeps the next morning check-in out of the previous day shift', () => {
     expect(isFingerprintCheckoutWithinShift('2026-12-13', '2026-12-14', '08:25', shifts.day_start, shifts.day_end)).toBe(false)
     expect(isFingerprintCheckoutWithinShift('2026-12-13', '2026-12-13', '18:15', shifts.day_start, shifts.day_end)).toBe(true)

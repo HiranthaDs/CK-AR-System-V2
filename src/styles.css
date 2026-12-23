@@ -5921,3 +5921,6 @@ tbody tr:hover {
 @container (max-width: 570px) {
   .attendance-records tbody tr { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
+
+.attendance-records .attendance-punch-chip { max-width: 100%; flex-wrap: wrap; white-space: normal; }
+.attendance-records .attendance-punch-chip small:last-child { flex-basis: 100%; }
