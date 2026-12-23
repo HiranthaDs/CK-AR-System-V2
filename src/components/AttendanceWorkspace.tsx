@@ -1,7 +1,8 @@
+import { ClipboardCheck, Fingerprint, LogOut, Pencil, UserRoundSearch } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
-import { attendanceLabel, attendanceRuleForDate, deductibleHours, fingerprintConnection, fingerprintUidRange, formatFingerprintUid, localPunchTime, shiftCalendarDate, shiftTimeline, parseFingerprintUid } from '../lib/attendance'
+import { attendanceLabel, attendanceTone, attendanceRuleForDate, deductibleHours, fingerprintConnection, fingerprintUidRange, formatFingerprintUid, localPunchTime, shiftCalendarDate, shiftTimeline, parseFingerprintUid } from '../lib/attendance'
 import { localIsoDate, money, numberValue, shortDate } from '../lib/format'
 import type { AttendanceDay, AttendanceHistoryEntry, AttendancePunch, AttendancePunchPair, AttendanceReconciliationPreview, AttendanceSettings, Employee, FingerprintAssignment, FingerprintDeviceManagement, FingerprintSyncSettings, MutationReceipt } from '../types/api'
 import { useToast } from './Toast'
@@ -118,6 +119,8 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
             <tbody>{days.data.items.map((row) => {
               const entry = row.attendance
               const fingerprintPending = !!row.fingerprint_status
+              const absent = row.is_absent || entry?.choice === 'absent'
+              const late = entry?.late_minutes ?? row.preview_late_minutes
               const preview = row.scan_preview
               const estimate = preview?.options[preview.suggested]
               const balance = entry?.late_allowance_remaining ?? preview?.balance
@@ -130,10 +133,9 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
               const outcome = entry ? attendanceLabel(entry) : fingerprintPending ? (row.departure_status === 'half_day' ? 'Half Day · Pending' : row.departure_status === 'early_out' ? 'Early Out · Pending' : row.preview_late_minutes ? 'Late · Pending' : row.in_time ? 'Present · Pending review' : 'Pending review') : row.is_absent ? 'Absent' : row.is_late ? 'Late' : 'Present'
               return (
                 <tr key={row.id}>
-                  <td data-label="Shift date">{shortDate(row.work_date)}</td><td data-label="Employee">{row.employee_name}</td>
-                  <td data-label="In / Out"><div className="attendance-time-pair"><PunchTime direction="in" date={times && times.arrival >= 1440 ? shiftCalendarDate(row.work_date, times.arrival) : undefined} time={row.in_time?.slice(0,5)} /><PunchTime direction="out" date={outDate !== row.work_date ? outDate : undefined} time={row.out_time?.slice(0,5)} pending={fingerprintPending && row.fingerprint_status !== 'ready'} /></div></td>
-                  <td data-label="Outcome"><div><Badge tone={entry?.outcome === 'no_pay' || (entry?.late_minutes ?? row.preview_late_minutes ?? 0) > 0 ? 'danger' : fingerprintPending || entry?.outcome === 'pending' ? 'warning' : 'neutral'}>
-                    {outcome}</Badge>
+                  <td data-label="Shift date">{shortDate(row.work_date)}</td><td data-label="Employee"><strong>{row.employee_name}</strong></td>
+                  <td data-label="In / Out"><div className="attendance-time-pair"><PunchTime direction="in" date={times && times.arrival >= 1440 ? shiftCalendarDate(row.work_date, times.arrival) : undefined} time={row.in_time?.slice(0,5)} /><PunchTime direction="out" date={outDate !== row.work_date ? outDate : undefined} time={row.out_time?.slice(0,5)} pending={fingerprintPending && row.fingerprint_status !== 'ready' && row.fingerprint_status !== 'missing_out'} /></div></td>
+                  <td data-label="Outcome"><div><Badge tone={attendanceTone(row)}>{outcome}</Badge>
                     {row.fingerprint_status && <small className="table-subtext">{punchPairLabels[row.fingerprint_status]}</small>}
                     {fingerprintPending && <FingerprintScanDetails row={row} />}
                     {fingerprintPending && !row.in_time && !row.out_time && !row.scan_sequence?.length && row.first_scan_at && <small className="table-subtext">
@@ -143,24 +145,25 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
                     {entry?.target_pending && <small className="table-subtext">Daily target review required</small>}
                     {entry?.reason && <small className="table-subtext">{entry.reason}</small>}
                   </div></td>
-                  <td data-label="Late"><div>{entry || row.preview_late_minutes != null ? <Badge tone={(entry?.late_minutes ?? row.preview_late_minutes ?? 0) > 0 ? 'danger' : 'success'}>{entry?.late_minutes ?? row.preview_late_minutes} min</Badge> : '—'}{entry && <small className="table-subtext">{deductibleHours(entry)} h deductible</small>}
-                    {balance != null && <small className="table-subtext">{balance} min left</small>}
+                  <td data-label="Late"><div>{!absent && late != null ? <Badge tone={late > 0 ? 'danger' : 'success'}>{late} min</Badge> : '—'}
+                    {!absent && entry && deductibleHours(entry) > 0 && <small className="table-subtext">{deductibleHours(entry)} h deductible</small>}
+                    {!absent && balance != null && <small className="table-subtext">{balance} min left</small>}
                   </div></td>
-                  <td data-label="OT">{entry ? `${entry.ot_minutes} min${entry.ot_approved ? ' · approved' : entry.ot_reviewed ? ' · rejected' : entry.ot_pending ? ' · pending' : ''}` : row.preview_ot_minutes != null ? `${row.preview_ot_minutes} min · preview` : '—'}</td>
-                  <td data-label="Deduction"><div>
+                  <td data-label="OT">{absent ? '—' : entry ? `${entry.ot_minutes} min${entry.ot_approved ? ' · approved' : entry.ot_reviewed ? ' · rejected' : entry.ot_pending ? ' · pending' : ''}` : row.preview_ot_minutes != null ? `${row.preview_ot_minutes} min · preview` : '—'}</td>
+                  <td data-label="Deduction"><div><strong>
                     {entry ? money(entry.deduction) : estimate?.amount != null ? money(estimate.amount) : fingerprintPending ? 'Pending' : '—'}
-                    {estimate && <small className="table-subtext">{canConfirm ? 'If OUT ' + localPunchTime(last.at).time : 'Late only'}</small>}
+                    </strong>{estimate && <small className="table-subtext">{canConfirm ? 'If OUT ' + localPunchTime(last.at).time : 'Late only'}</small>}
                     {entry?.claimed_payroll_id && <small className="table-subtext">Claimed by payroll</small>}
                   </div></td>
                   <td data-label="Actions"><div className="record-actions">
                     {entry && !entry.claimed_payroll_id && <>
-                      {canWrite && supervisor && <Button size="small" variant="secondary" onClick={() => onEdit(entry)}>Edit</Button>}
-                      {supervisor && <Button size="small" variant="secondary" onClick={() => setReviewing(entry)}>Review</Button>}
+                      {canWrite && supervisor && <Button size="small" icon={Pencil} onClick={() => onEdit(entry)}>Edit</Button>}
+                      {supervisor && <Button size="small" icon={ClipboardCheck} className="review-action" onClick={() => setReviewing(entry)}>Review</Button>}
                     </>}
                     {fingerprintPending && canWrite && supervisor && (canConfirm
-                      ? <Button size="small" variant="secondary" onClick={() => setDecision({ company, row })}>{row.out_time ? 'Review' : 'Mark as OUT'}</Button>
-                      : <Button size="small" variant="secondary" onClick={() => { setSection('punches'); setPage(1) }}>View scans</Button>)}
-                    {entry?.claimed_payroll_id ? 'Locked' : !supervisor ? 'View only' : null}
+                      ? <Button size="small" variant={row.out_time ? 'primary' : 'success'} icon={row.out_time ? ClipboardCheck : LogOut} className={row.out_time ? 'review-action' : undefined} onClick={() => setDecision({ company, row })}>{row.out_time ? 'Review' : 'Mark as OUT'}</Button>
+                      : <Button size="small" variant="secondary" icon={Fingerprint} onClick={() => { setSection('punches'); setPage(1) }}>View scans</Button>)}
+                    {entry?.claimed_payroll_id ? 'Locked' : !supervisor || (!canWrite && fingerprintPending) ? 'View only' : null}
                   </div></td>
                 </tr>
               )
@@ -186,7 +189,7 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
                   onChange={() => setSelected((items) => checked ? items.filter((item) => item.id !== punch.id) : [...items, punch])} /></td>
                 <td data-label="Machine UID" className="mono">{formatFingerprintUid(punch.device_user_id)} · {punch.device_id}</td>
                 <td data-label="Employee">{punch.employee?.name || (punch.employee_id ? 'Assigned' : 'Unmapped')}</td>
-                <td data-label="Device time">{local.date} {local.time}</td><td data-label="Actions">{supervisor && !punch.employee_id && <Button size="small" variant="secondary" onClick={()=>setResolving(punch)}>Resolve employee</Button>}</td>
+                <td data-label="Device time">{local.date} {local.time}</td><td data-label="Actions">{supervisor && !punch.employee_id && <Button size="small" icon={UserRoundSearch} onClick={()=>setResolving(punch)}>Resolve employee</Button>}</td>
               </tr>
             })}</tbody>
           </table></div>}
@@ -303,7 +306,7 @@ function FingerprintDeviceManagement({ company, admin, supervisor, groupAdmin }:
         </Badge>
         {data.device && <Badge tone="neutral">Device {data.device}</Badge>}
       </div>
-      <TableWrap><table>
+      <TableWrap layout="details"><table>
         <tbody>
           <tr><th>Device identity</th><td>{data.device ?? 'Unverified'}</td></tr>
           <tr><th>Physical connectivity</th><td>{physicalStatus.label}</td></tr>
@@ -340,7 +343,7 @@ function FingerprintDeviceManagement({ company, admin, supervisor, groupAdmin }:
         {data.connection.inventorySync === false && <Badge tone="warning">Inventory sync disabled</Badge>}
       </div>
       <p className="table-subtext">Last completed inventory {data.employeeSync.inventoryCheckedAt ? new Date(data.employeeSync.inventoryCheckedAt).toLocaleString() : 'Unverified'}{data.connection.inventoryError ? ' · ' + data.connection.inventoryError : ''}</p>
-      {manualRemovals.length ? <TableWrap><table>
+      {manualRemovals.length ? <TableWrap layout="records"><table>
         <thead><tr><th>Inactive employee</th><th>UID</th><th>Machine account</th><th>Next action</th></tr></thead>
         <tbody>{manualRemovals.map(row => {
           const removed = row.present === false
@@ -360,7 +363,7 @@ function FingerprintDeviceManagement({ company, admin, supervisor, groupAdmin }:
       </div>}
       {!data.employeeSync.employees.length
         ? <EmptyState title="No active employees" message="Active ERP employees for this company will appear here." />
-        : <TableWrap><table>
+        : <TableWrap layout="records"><table>
           <thead><tr><th>Employee</th><th>UID</th><th>Sync status</th><th>Enrollment</th><th>Action</th></tr></thead>
           <tbody>{data.employeeSync.employees.map(employee => {
             const job = data.employeeSync.jobs.find(row => row.employee_id === employee.id)
@@ -395,7 +398,7 @@ function FingerprintDeviceManagement({ company, admin, supervisor, groupAdmin }:
       </div>}
       {!data.attendance.recent.length
         ? <EmptyState title="No recent fingerprint scans" message="Retained scans for this company will appear here." />
-        : <TableWrap><table>
+        : <TableWrap layout="records"><table>
           <thead><tr><th>Device UID</th><th>Employee</th><th>Device time</th><th>Import status</th></tr></thead>
           <tbody>{data.attendance.recent.map(punch => {
             const local = localPunchTime(punch.punch_at)
@@ -418,7 +421,7 @@ function FingerprintDeviceManagement({ company, admin, supervisor, groupAdmin }:
           </Button>
         </div>
         <Badge tone="warning">{data.connection.historicalRecovery ? 'Automatic historical recovery is enabled on the collector.' : 'Historical GET_LOG_DATA recovery is disabled or unverified.'}</Badge>
-        {preview && <TableWrap><table>
+        {preview && <TableWrap layout="details"><table>
           <tbody>
             <tr><th>Existing records</th><td>{preview.existingRecords}</td></tr>
             <tr><th>Missing records</th><td>{preview.missingRecords} (historical source unavailable)</td></tr>
@@ -447,7 +450,7 @@ function FingerprintDeviceManagement({ company, admin, supervisor, groupAdmin }:
 }
 
 function PunchTime({ direction, time, date, pending = false }: { direction: 'in' | 'out'; time?: string | null | undefined; date?: string | undefined; pending?: boolean }) {
-  return <span className={'attendance-punch-chip ' + (time && !pending ? 'attendance-punch-chip--' + direction : 'attendance-punch-chip--pending')}>
+  return <span className={'attendance-punch-chip attendance-punch-chip--' + (pending ? 'pending' : time ? direction : 'missing')}>
     <small>{direction === 'in' ? 'IN' : 'OUT'}</small><strong>{time ?? '—'}</strong>
     {date && <small>{shortDate(date)}</small>}
   </span>
@@ -528,7 +531,7 @@ function AttendanceDeductionRegister({ company, year, supervisor, canWrite, onEd
       : <div className="attendance-records"><table aria-label="Attendance deductions">
         <thead><tr><th>Date</th><th>Employee</th><th>Outcome</th><th>Late / deductible hours</th><th>Calculated</th><th>Final deduction</th><th>Source</th><th>Payroll</th><th>Actions</th></tr></thead>
         <tbody>{query.data.items.map((row) => <tr key={row.id}>
-          <td data-label="Date">{shortDate(row.work_date)}</td><td data-label="Employee">{row.employee_name}</td>
+          <td data-label="Date">{shortDate(row.work_date)}</td><td data-label="Employee"><strong>{row.employee_name}</strong></td>
           <td data-label="Outcome"><Badge tone={row.outcome === 'no_pay' ? 'danger' : 'warning'}>{attendanceLabel(row)}</Badge></td>
           <td data-label="Late / deductible hours">{row.late_minutes} min · {deductibleHours(row)} h{row.late_allowance_used != null && <small className="table-subtext">{row.late_allowance_used} min covered · {row.late_allowance_remaining} min remaining</small>}</td>
           <td data-label="Calculated">{money(row.calculated_deduction)}</td>
@@ -536,9 +539,9 @@ function AttendanceDeductionRegister({ company, year, supervisor, canWrite, onEd
             {row.reason && <small className="table-subtext">{row.reason}</small>}</td>
           <td data-label="Source">{row.punch_ids?.length ? 'Fingerprint' : 'Manual attendance'}</td>
           <td data-label="Payroll">{row.claimed_payroll_id ? 'Posted' : 'Unclaimed'}</td>
-          <td data-label="Actions">{!row.claimed_payroll_id && <div className="record-actions">
-            {canWrite && supervisor && <Button size="small" variant="secondary" onClick={() => onEdit(row)}>Edit</Button>}
-            {supervisor && <Button size="small" variant="secondary" onClick={() => setReviewing(row)}>Review</Button>}
+          <td data-label="Actions">{row.claimed_payroll_id ? 'Locked' : !supervisor ? 'View only' : <div className="record-actions">
+            {canWrite && supervisor && <Button size="small" icon={Pencil} onClick={() => onEdit(row)}>Edit</Button>}
+            {supervisor && <Button size="small" icon={ClipboardCheck} className="review-action" onClick={() => setReviewing(row)}>Review</Button>}
           </div>}</td>
         </tr>)}</tbody>
       </table></div>}
@@ -591,7 +594,7 @@ export function FingerprintPunchSuggestions({ company, year, canWrite, onOpen, u
     {prepare.isError && <ErrorState error={prepare.error} onRetry={() => prepare.mutate()} />}
     {pairs.isLoading ? <LoadingState /> : pairs.isError ? <ErrorState error={pairs.error} onRetry={() => void pairs.refetch()} />
       : !pairs.data?.items.length ? <EmptyState title="No fingerprint shifts" message="Assigned scans appear here when the collector delivers them." />
-      : <TableWrap><table>
+      : <TableWrap layout="records"><table>
         <thead><tr><th>Shift date</th><th>Employee</th><th>IN</th><th>OUT</th><th>Late / OT</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody>{pairs.data.items.map((row) => {
           const arrival = row.in_at ? localPunchTime(row.in_at) : null
@@ -611,7 +614,7 @@ export function FingerprintPunchSuggestions({ company, year, canWrite, onOpen, u
               </small>}
             </td>
             <td>{canWrite && (row.status === 'ready' || row.status === 'review') && arrival && departure && punchIds &&
-              <Button size="small" variant="secondary" onClick={() => onOpen({
+              <Button size="small" icon={Pencil} onClick={() => onOpen({
                 employeeId: row.employee_id, date: row.work_date, inTime: arrival.time, outDate: departure.date,
                 outTime: departure.time, punchIds, scheduledShift: row.scheduled_shift ?? undefined,
               })}>Open Daily Work</Button>}</td>

@@ -7,6 +7,18 @@ import { Button } from '../components/UI'
 afterEach(cleanup)
 
 describe('row action menu', () => {
+  it('focuses the first available action and restores focus on Escape', async () => {
+    const user = userEvent.setup()
+    render(<ActionMenu><Button disabled>Unavailable</Button><Button>View</Button></ActionMenu>)
+    const trigger = screen.getByRole('button', { name: 'Actions' })
+    trigger.focus()
+    await user.keyboard('{Enter}')
+    expect(screen.getByRole('button', { name: 'View' })).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(trigger).toHaveFocus()
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  })
+
   it('keeps all actions in one menu and closes after the selected action', async () => {
     const user = userEvent.setup()
     const onEdit = vi.fn()

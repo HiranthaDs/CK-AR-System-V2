@@ -65,11 +65,11 @@ export function AttendanceReview({ row, onClose }: { row: AttendanceDay; onClose
       </Field>}
       <Button type="button" variant="secondary" onClick={()=>setShowHistory(value=>!value)}>{showHistory ? 'Hide revisions' : 'Show attendance revisions'}</Button>
       {showHistory && (revisions.isLoading ? <LoadingState /> : revisions.isError ? <ErrorState error={revisions.error} onRetry={()=>void revisions.refetch()} /> :
-        <TableWrap><table><thead><tr><th>Changed at</th><th>Outcome</th><th>Deduction</th><th>Reason</th></tr></thead><tbody>
+        <TableWrap layout="records"><table><thead><tr><th>Changed at</th><th>Outcome</th><th>Deduction</th><th>Reason</th></tr></thead><tbody>
           {revisions.data?.items.map(item=><tr key={item.id}><td>{new Date(item.updated_at).toLocaleString()}</td><td>{attendanceLabel(item)}</td><td>{money(item.deduction)}</td><td>{item.reason || 'Original entry'}</td></tr>)}
         </tbody></table></TableWrap>)}
       {showHistory && (events.isLoading ? <LoadingState /> : events.isError ? <ErrorState error={events.error} onRetry={()=>void events.refetch()} /> :
-        <TableWrap><table><thead><tr><th>Reviewer / time</th><th>Deduction before / after</th><th>Decision / reason</th></tr></thead><tbody>
+        <TableWrap layout="records"><table><thead><tr><th>Reviewer / time</th><th>Deduction before / after</th><th>Decision / reason</th></tr></thead><tbody>
           {events.data?.items.map(event=><tr key={event.id}><td>{event.actor_name}<small className="table-subtext">{new Date(event.reviewed_at).toLocaleString()}</small></td>
             <td>{money(event.before_deduction)} → {money(event.after_deduction)}</td><td>{event.overtime_decision ?? event.after_outcome}<small className="table-subtext">{event.reason}</small></td></tr>)}
         </tbody></table></TableWrap>)}

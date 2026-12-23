@@ -403,7 +403,7 @@ export function EmployeeDailyLogDialog({
           }}
         />
       ) : (
-        <TableWrap>
+        <TableWrap layout="records">
           <table className="employee-log-table">
             <thead>
               <tr>
@@ -647,7 +647,7 @@ export function SalaryAdvancesList({
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       ) : rows.length ? (
         <>
-          <TableWrap>
+          <TableWrap layout="records">
             <table>
               <thead>
                 <tr>
@@ -656,7 +656,7 @@ export function SalaryAdvancesList({
                   <th className="numeric">Advance amount</th>
                   <th>Notes</th>
                   <th>Payroll / status</th>
-                  <th />
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>

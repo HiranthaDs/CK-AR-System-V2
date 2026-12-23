@@ -31,9 +31,14 @@ export function ActionMenu({ children, label = 'Actions' }: { children: ReactNod
     placeMenu()
   }, [open, placeMenu])
 
+  const visible = open && position !== null
+  useLayoutEffect(() => {
+    if (visible) menuRef.current?.querySelector<HTMLButtonElement>('button:enabled')?.focus({ preventScroll: true })
+  }, [visible])
+
   useEffect(() => {
     if (!open) return
-    const closeOutside = (event: PointerEvent) => {
+    const closeOutside = (event: Event) => {
       const target = event.target as Node
       if (!triggerRef.current?.contains(target) && !menuRef.current?.contains(target)) setOpen(false)
     }
@@ -43,11 +48,13 @@ export function ActionMenu({ children, label = 'Actions' }: { children: ReactNod
         triggerRef.current?.focus()
       }
     }
+    window.addEventListener('focusin', closeOutside)
     window.addEventListener('pointerdown', closeOutside)
     window.addEventListener('resize', placeMenu)
     window.addEventListener('scroll', placeMenu, true)
     window.addEventListener('keydown', onKeyDown)
     return () => {
+      window.removeEventListener('focusin', closeOutside)
       window.removeEventListener('pointerdown', closeOutside)
       window.removeEventListener('resize', placeMenu)
       window.removeEventListener('scroll', placeMenu, true)
@@ -70,7 +77,6 @@ export function ActionMenu({ children, label = 'Actions' }: { children: ReactNod
         className="action-menu__trigger"
         aria-expanded={open}
         aria-controls={menuId}
-        aria-haspopup="true"
         onClick={() => setOpen((value) => !value)}
       >
         {label}<ChevronDown size={15} aria-hidden="true" />

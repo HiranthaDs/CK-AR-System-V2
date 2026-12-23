@@ -233,11 +233,12 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: (() =
   )
 }
 
-export function TableWrap({ children }: { children: ReactNode }) {
+export function TableWrap({ children, layout = 'standard' }: { children: ReactNode; layout?: 'standard' | 'records' | 'details' }) {
   const wrapperRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     for (const table of wrapperRef.current?.querySelectorAll('table') ?? []) {
       const labels = Array.from(table.querySelectorAll('thead th')).map((cell) => cell.textContent?.trim() || 'Value')
+      if (!labels.length) continue
       for (const row of table.querySelectorAll('tbody tr')) {
         Array.from(row.children).forEach((cell, index) => {
           if (cell instanceof HTMLTableCellElement && !cell.dataset.label) cell.dataset.label = labels[index] || 'Value'
@@ -245,7 +246,7 @@ export function TableWrap({ children }: { children: ReactNode }) {
       }
     }
   }, [children])
-  return <div className="table-wrap" ref={wrapperRef}>{children}</div>
+  return <div className={layout === 'standard' ? 'table-wrap' : layout === 'details' ? 'record-details' : 'attendance-records'} ref={wrapperRef}>{children}</div>
 }
 
 export function Pagination({ page, pages, total, onChange }: { page: number; pages: number; total: number; onChange: (page: number) => void }) {

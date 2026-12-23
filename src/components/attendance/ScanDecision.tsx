@@ -1,3 +1,4 @@
+import { Check, CircleMinus } from 'lucide-react'
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../lib/api'
@@ -55,8 +56,8 @@ export function ScanDecision({ row, preview, onClose }: {
       <small>Both actions save the last scan as OUT. Waiving keeps all {preview.balance} minutes available. Daily target performance stays pending.</small>
       {save.isError && <ErrorState error={save.error} />}
       <div className="row-actions">
-        <Button disabled={disabled} onClick={() => save.mutate(false)}>Approve</Button>
-        <Button disabled={disabled} variant="secondary" onClick={() => save.mutate(true)}>Waive deduction</Button>
+        <Button icon={Check} variant="success" disabled={disabled} onClick={() => save.mutate(false)}>Approve</Button>
+        <Button icon={CircleMinus} disabled={disabled} variant="secondary" onClick={() => save.mutate(true)}>Waive deduction</Button>
       </div>
     </div>
   </Dialog>

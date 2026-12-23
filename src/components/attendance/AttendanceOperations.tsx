@@ -1,7 +1,8 @@
+import { CalendarPlus, Check, ClipboardCheck, X } from 'lucide-react'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../lib/api'
-import { attendanceLabel, attendanceRuleForDate, deductibleHours } from '../../lib/attendance'
+import { attendanceLabel, attendanceTone, attendanceRuleForDate, deductibleHours } from '../../lib/attendance'
 import { localIsoDate, money, numberValue, shortDate } from '../../lib/format'
 import type { AttendanceDay, AttendanceRule, NamedShiftTemplate, DepartureBand, OvertimeBand, ShiftAttendancePolicy, AttendanceHistoryEntry, AttendancePunchPair, EmployeeShiftRoster, SalaryAdvance, Employee } from '../../types/api'
 import { useToast } from '../Toast'
@@ -173,7 +174,7 @@ export function AttendanceRulesEditor({ company, admin }: { company: string; adm
       <Button type="submit" loading={save.isPending}>Schedule policy</Button>
       {save.isError && <ErrorState error={save.error} />}
     </form>}
-    {!!rules.data?.items.length && <TableWrap><table>
+    {!!rules.data?.items.length && <TableWrap layout="records"><table>
       <thead><tr><th>Effective date</th><th>Rounding</th><th>Salary divisor</th><th>No Pay</th><th>Annual leave</th></tr></thead>
       <tbody>{rules.data.items.map(rule => <tr key={rule.effective_date}>
         <td>{shortDate(rule.effective_date)}</td><td>{rule.rounding_minutes} min</td><td>{rule.salary_divisor}</td><td>{money(rule.no_pay_rate)}</td><td>{rule.annual_leave}</td>
@@ -279,9 +280,9 @@ export function AttendanceOverview({ company, year, canWrite }: { company: strin
     {overview.isLoading ? <LoadingState /> : overview.isError ? <ErrorState error={overview.error} onRetry={() => void overview.refetch()} /> : <>
       <div className="daily-target-summary">{metrics.map(([label,value]) => <Card key={String(label)}><span>{label}</span><strong>{value}</strong></Card>)}</div>
       <SectionTitle title="Attendance activity" description={overview.data?.staff.length + ' currently active employees'} />
-      <TableWrap><table><thead><tr><th>Employee</th><th>IN</th><th>OUT</th><th>Outcome</th><th>Deduction</th></tr></thead>
+      <TableWrap layout="records"><table><thead><tr><th>Employee</th><th>IN</th><th>OUT</th><th>Outcome</th><th>Deduction</th></tr></thead>
         <tbody>{rows.map(row => <tr key={row.id}><td>{row.employee_name}</td><td>{row.in_time?.slice(0,5) ?? '—'}</td><td>{row.out_time?.slice(0,5) ?? '—'}</td>
-          <td>{row.attendance ? attendanceLabel(row.attendance) : row.fingerprint_status ? punchPairLabels[row.fingerprint_status] : row.is_absent ? 'Absent' : 'Present'}</td>
+          <td><Badge tone={attendanceTone(row)}>{row.attendance ? attendanceLabel(row.attendance) : row.fingerprint_status ? punchPairLabels[row.fingerprint_status] : row.is_absent ? 'Absent' : row.is_late ? 'Late' : 'Present'}</Badge></td>
           <td>{row.attendance ? money(row.attendance.deduction) : '—'}</td></tr>)}</tbody></table></TableWrap>
       {!rows.length && <EmptyState title="No attendance recorded" message="Select another date or review incoming fingerprint scans." />}
     </>}
@@ -327,17 +328,17 @@ export function AttendanceApprovals({ company, year, supervisor, canWrite, onEdi
     </select></Field>
     {supervisor && kind === 'ot_pending' && <div className="row-actions">
       <Input aria-label="Bulk decision reason" placeholder="Reason for selected decisions" value={reason} onChange={event => setReason(event.target.value)} />
-      <Button disabled={!selected.length || !reason.trim()} loading={bulk.isPending} onClick={() => bulk.mutate(true)}>Approve selected</Button>
-      <Button variant="secondary" disabled={!selected.length || !reason.trim()} loading={bulk.isPending} onClick={() => bulk.mutate(false)}>Reject selected</Button>
+      <Button variant="success" icon={Check} disabled={!selected.length || !reason.trim()} loading={bulk.isPending} onClick={() => bulk.mutate(true)}>Approve selected</Button>
+      <Button variant="danger" icon={X} disabled={!selected.length || !reason.trim()} loading={bulk.isPending} onClick={() => bulk.mutate(false)}>Reject selected</Button>
     </div>}
     {rows.isLoading ? <LoadingState /> : rows.isError ? <ErrorState error={rows.error} onRetry={() => void rows.refetch()} />
       : !rows.data?.items.length ? <EmptyState title="No pending items" message="New items requiring a decision will appear here." />
-      : <TableWrap><table><thead><tr><th>Employee</th><th>Date</th><th>Status</th><th>OT</th><th>Actions</th></tr></thead>
+      : <TableWrap layout="records"><table><thead><tr><th>Employee</th><th>Date</th><th>Status</th><th>OT</th><th>Actions</th></tr></thead>
         <tbody>{rows.data.items.map(row => <tr key={row.id}><td>{supervisor && kind === 'ot_pending' && <input type="checkbox" aria-label={'Select '+row.employee_name+' '+row.work_date}
           checked={selected.includes(row.id)} onChange={event => setSelected(current => event.target.checked ? [...current,row.id] : current.filter(id => id!==row.id))} />} {row.employee_name}</td>
-          <td>{shortDate(row.work_date)}</td><td>{row.target_pending ? 'Target review' : row.ot_pending ? 'OT decision required' : attendanceLabel(row)}</td>
-          <td>{row.ot_minutes} min</td><td>{supervisor && (kind === 'target_pending' && canWrite ? <Button size="small" onClick={() => onEdit(row)}>Confirm daily target</Button>
-            : <Button size="small" onClick={() => setReviewing(row)}>Review</Button>)}</td></tr>)}</tbody></table></TableWrap>}
+          <td>{shortDate(row.work_date)}</td><td><Badge tone="warning">{row.target_pending ? 'Target review' : row.ot_pending ? 'OT decision required' : attendanceLabel(row)}</Badge></td>
+          <td>{row.ot_minutes} min</td><td>{supervisor && (kind === 'target_pending' && canWrite ? <Button size="small" icon={Check} variant="success" onClick={() => onEdit(row)}>Confirm daily target</Button>
+            : <Button size="small" icon={ClipboardCheck} className="review-action" onClick={() => setReviewing(row)}>Review</Button>)}</td></tr>)}</tbody></table></TableWrap>}
     {rows.data && <Pagination page={page} pages={rows.data.pages} total={rows.data.total} onChange={next => {setPage(next);setSelected([])}} />}
     {reviewing && <AttendanceReview key={reviewing.id} row={reviewing} onClose={() => setReviewing(null)} />}
   </>
@@ -401,11 +402,11 @@ export function ShiftRoster({ company, year, supervisor }: { company: string; ye
       <Field label="View"><select className="input" value={rosterView} onChange={event=>setRosterView(event.target.value==='month'?'month':'week')}><option value="week">Week</option><option value="month">Month</option></select></Field>
       {supervisor && rosterView==='week' && <Button variant="secondary" loading={save.isPending} onClick={()=>save.mutate(dates[0])}>Copy previous week</Button>}
     </div>}
-    {query.isError ? <ErrorState error={query.error} onRetry={()=>void query.refetch()} /> : query.isLoading ? <LoadingState /> : !!employee && <TableWrap><table>
+    {query.isError ? <ErrorState error={query.error} onRetry={()=>void query.refetch()} /> : query.isLoading ? <LoadingState /> : !!employee && <TableWrap layout="records"><table>
       <thead><tr><th>Date</th><th>Assigned shift</th>{supervisor && <th>Action</th>}</tr></thead>
       <tbody>{dates.map(day=><tr key={day}><td>{shortDate(day)}</td>
         <td><Badge tone={shiftByDate.get(day)==='off'?'neutral':'success'}>{attendanceRuleForDate(rosterRules.data?.items,day).shift_templates?.[templateByDate.get(day)??'']?.name ?? shiftByDate.get(day) ?? 'Employee default'}{halfDates.has(day) ? ' · Half day' : ''}</Badge></td>
-        {supervisor && <td><Button size="small" variant="secondary" onClick={()=>{setDate(day);setEndDate('');setShift(shiftByDate.get(day)??'day');setTemplateKey(templateByDate.get(day)??'');setScheduledHalf(halfDates.has(day))}}>Assign</Button></td>}
+        {supervisor && <td><Button size="small" icon={CalendarPlus} onClick={()=>{setDate(day);setEndDate('');setShift(shiftByDate.get(day)??'day');setTemplateKey(templateByDate.get(day)??'');setScheduledHalf(halfDates.has(day))}}>Assign</Button></td>}
       </tr>)}</tbody>
     </table></TableWrap>}
   </section>

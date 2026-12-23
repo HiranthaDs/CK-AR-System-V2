@@ -1,5 +1,5 @@
 import { numberValue, titleCase } from './format'
-import type { AttendanceDay, Employee, ShiftSettings, AttendanceRule } from '../types/api'
+import type { AttendanceDay, AttendanceHistoryEntry, Employee, ShiftSettings, AttendanceRule } from '../types/api'
 
 export const attendancePayrollTypes = new Set(['attendance_late', 'attendance_no_pay', 'attendance_overtime'])
 
@@ -71,6 +71,15 @@ export function lateAmount(blocks: number, employee: Employee | null, rounding =
   const basic = numberValue(employee?.monthly_rate)
   if (!basic) return null
   return Math.round((blocks * (basic + numberValue(employee?.monthly_incentive)) * rounding / (60 * divisor) + Number.EPSILON) * 100) / 100
+}
+
+export function attendanceTone(row: AttendanceHistoryEntry) {
+  const day = row.attendance
+  if (day?.outcome === 'no_pay' || (!day && row.is_absent)) return 'danger'
+  if (row.fingerprint_status || day?.outcome === 'pending' ||
+      day?.departure_status === 'half_day' || day?.departure_status === 'early_out') return 'warning'
+  if (row.is_late || day?.late_minutes) return 'danger'
+  return day && day.outcome !== 'present' ? 'neutral' : 'success'
 }
 
 export function attendanceLabel(day: AttendanceDay) {
