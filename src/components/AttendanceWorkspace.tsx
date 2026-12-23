@@ -10,6 +10,7 @@ import { FingerprintConnectionStatus } from './FingerprintConnectionStatus'
 import { RemoteSelect } from './RemoteSelect'
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Input, LoadingState, Pagination, SectionTitle, TableWrap } from './UI'
 
+import { ScanDecision } from './attendance/ScanDecision'
 import { AttendanceReview } from './attendance/AttendanceReview'
 import { AttendanceRulesEditor, AttendanceOverview, AttendanceApprovals, ShiftRoster, punchPairLabels, useAttendanceRules } from './attendance/AttendanceOperations'
 
@@ -51,6 +52,7 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
   const [filter, setFilter] = useState('all')
   const [page, setPage] = useState(1)
   const [reviewing, setReviewing] = useState<AttendanceDay | null>(null)
+  const [decision, setDecision] = useState<{ company: string; row: AttendanceHistoryEntry } | null>(null)
   const [selected, setSelected] = useState<AttendancePunch[]>([])
   const [unmappedOnly, setUnmappedOnly] = useState(false)
   const [resolving, setResolving] = useState<AttendancePunch | null>(null)
@@ -111,17 +113,22 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
           </Field>
           {days.isLoading ? <LoadingState /> : days.isError ? <ErrorState error={days.error} onRetry={() => void days.refetch()} />
           : !days.data?.items.length ? <EmptyState title="No attendance entries" message="Daily Work entries for the selected filter will appear here." />
-          : <TableWrap><table>
+          : <div className="attendance-records attendance-records--history"><table aria-label="Attendance records">
             <thead><tr><th>Date</th><th>Employee</th><th>In / Out</th><th>Outcome</th><th>Late</th><th>OT</th><th>Deduction</th><th>Actions</th></tr></thead>
             <tbody>{days.data.items.map((row) => {
               const entry = row.attendance
               const fingerprintPending = !!row.fingerprint_status
+              const preview = row.scan_preview
+              const estimate = preview?.options[preview.suggested]
+              const balance = entry?.late_allowance_remaining ?? preview?.balance
+              const last = row.scan_sequence?.at(-1)
+              const canConfirm = preview && row.employee_id && row.in_time && row.last_scan_at && last && last.id !== row.id
               const outcome = entry ? attendanceLabel(entry) : fingerprintPending ? (row.departure_status === 'half_day' ? 'Half Day · Pending' : row.departure_status === 'early_out' ? 'Early Out · Pending' : row.preview_late_minutes ? 'Late · Pending' : row.in_time ? 'Present · Pending review' : 'Pending review') : row.is_absent ? 'Absent' : row.is_late ? 'Late' : 'Present'
               return (
                 <tr key={row.id}>
-                  <td>{shortDate(row.work_date)}</td><td>{row.employee_name}</td>
-                  <td><div className="attendance-time-pair"><PunchTime direction="in" time={row.in_time?.slice(0,5)} /><PunchTime direction="out" time={row.out_time?.slice(0,5)} pending={fingerprintPending && row.fingerprint_status !== 'ready'} /></div></td>
-                  <td><Badge tone={entry?.outcome === 'no_pay' || (entry?.late_minutes ?? row.preview_late_minutes ?? 0) > 0 ? 'danger' : fingerprintPending || entry?.outcome === 'pending' ? 'warning' : 'neutral'}>
+                  <td data-label="Date">{shortDate(row.work_date)}</td><td data-label="Employee">{row.employee_name}</td>
+                  <td data-label="In / Out"><div className="attendance-time-pair"><PunchTime direction="in" time={row.in_time?.slice(0,5)} /><PunchTime direction="out" time={row.out_time?.slice(0,5)} pending={fingerprintPending && row.fingerprint_status !== 'ready'} /></div></td>
+                  <td data-label="Outcome"><div><Badge tone={entry?.outcome === 'no_pay' || (entry?.late_minutes ?? row.preview_late_minutes ?? 0) > 0 ? 'danger' : fingerprintPending || entry?.outcome === 'pending' ? 'warning' : 'neutral'}>
                     {outcome}</Badge>
                     {row.fingerprint_status && <small className="table-subtext">{punchPairLabels[row.fingerprint_status]}</small>}
                     {fingerprintPending && <FingerprintScanDetails row={row} />}
@@ -131,18 +138,30 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
                     {entry?.leave_remaining != null && entry.choice === 'absent' && <small className="table-subtext">{entry.leave_remaining} leave days left</small>}
                     {entry?.target_pending && <small className="table-subtext">Daily target review required</small>}
                     {entry?.reason && <small className="table-subtext">{entry.reason}</small>}
-                  </td>
-                  <td>{entry || row.preview_late_minutes != null ? <Badge tone={(entry?.late_minutes ?? row.preview_late_minutes ?? 0) > 0 ? 'danger' : 'success'}>{entry?.late_minutes ?? row.preview_late_minutes} min</Badge> : '—'}{entry && <small className="table-subtext">{deductibleHours(entry)} h deductible</small>}</td>
-                  <td>{entry ? `${entry.ot_minutes} min${entry.ot_approved ? ' · approved' : entry.ot_reviewed ? ' · rejected' : entry.ot_pending ? ' · pending' : ''}` : row.preview_ot_minutes != null ? `${row.preview_ot_minutes} min · preview` : '—'}</td>
-                  <td>{entry ? money(entry.deduction) : '—'}{entry?.claimed_payroll_id && <small className="table-subtext">Claimed by payroll</small>}</td>
-                  <td>{entry && !entry.claimed_payroll_id && <>
-                    {canWrite && supervisor && <Button size="small" variant="secondary" onClick={() => onEdit(entry)}>Edit</Button>}
-                    {supervisor && <Button size="small" variant="secondary" onClick={() => setReviewing(entry)}>Review</Button>}
-                  </>}</td>
+                  </div></td>
+                  <td data-label="Late"><div>{entry || row.preview_late_minutes != null ? <Badge tone={(entry?.late_minutes ?? row.preview_late_minutes ?? 0) > 0 ? 'danger' : 'success'}>{entry?.late_minutes ?? row.preview_late_minutes} min</Badge> : '—'}{entry && <small className="table-subtext">{deductibleHours(entry)} h deductible</small>}
+                    {balance != null && <small className="table-subtext">{balance} min left</small>}
+                  </div></td>
+                  <td data-label="OT">{entry ? `${entry.ot_minutes} min${entry.ot_approved ? ' · approved' : entry.ot_reviewed ? ' · rejected' : entry.ot_pending ? ' · pending' : ''}` : row.preview_ot_minutes != null ? `${row.preview_ot_minutes} min · preview` : '—'}</td>
+                  <td data-label="Deduction"><div>
+                    {entry ? money(entry.deduction) : estimate?.amount != null ? money(estimate.amount) : fingerprintPending ? 'Pending' : '—'}
+                    {estimate && <small className="table-subtext">{canConfirm ? 'If OUT ' + localPunchTime(last.at).time : 'Late only'}</small>}
+                    {entry?.claimed_payroll_id && <small className="table-subtext">Claimed by payroll</small>}
+                  </div></td>
+                  <td data-label="Actions"><div className="record-actions">
+                    {entry && !entry.claimed_payroll_id && <>
+                      {canWrite && supervisor && <Button size="small" variant="secondary" onClick={() => onEdit(entry)}>Edit</Button>}
+                      {supervisor && <Button size="small" variant="secondary" onClick={() => setReviewing(entry)}>Review</Button>}
+                    </>}
+                    {fingerprintPending && canWrite && supervisor && (canConfirm
+                      ? <Button size="small" variant="secondary" onClick={() => setDecision({ company, row })}>{row.out_time ? 'Review' : 'Mark as OUT'}</Button>
+                      : <Button size="small" variant="secondary" onClick={() => { setSection('punches'); setPage(1) }}>View scans</Button>)}
+                    {entry?.claimed_payroll_id ? 'Locked' : !supervisor ? 'View only' : null}
+                  </div></td>
                 </tr>
               )
             })}</tbody>
-          </table></TableWrap>}
+          </table></div>}
           {days.data && <Pagination page={page} pages={days.data.pages} total={days.data.total} onChange={setPage} />}
         </>
       )}
@@ -153,23 +172,24 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
           {canWrite && <Button disabled={!canPair} onClick={openPair}>Review selected IN / OUT pair</Button>}
           {punches.isLoading ? <LoadingState /> : punches.isError ? <ErrorState error={punches.error} onRetry={() => void punches.refetch()} />
           : !punches.data?.items.length ? <EmptyState title="No fingerprint punches" message="Scans will appear here when the collector delivers them." />
-          : <TableWrap><table><thead><tr><th>Select</th><th>Machine UID</th><th>Employee</th><th>Device time</th><th>Actions</th></tr></thead>
+          : <div className="attendance-records"><table aria-label="Fingerprint scans"><thead><tr><th>Select</th><th>Machine UID</th><th>Employee</th><th>Device time</th><th>Actions</th></tr></thead>
             <tbody>{punches.data.items.map((punch) => {
               const checked = selected.some(({ id }) => id === punch.id)
               const local = localPunchTime(punch.punch_at)
               return <tr key={punch.id}>
-                <td><input type="checkbox" aria-label={'Select scan at ' + local.time} checked={checked}
+                <td data-label="Select"><input type="checkbox" aria-label={'Select scan at ' + local.time} checked={checked}
                   disabled={!canWrite || !punch.employee_id || (!checked && selected.length === 2)}
                   onChange={() => setSelected((items) => checked ? items.filter((item) => item.id !== punch.id) : [...items, punch])} /></td>
-                <td className="mono">{formatFingerprintUid(punch.device_user_id)} · {punch.device_id}</td>
-                <td>{punch.employee?.name || (punch.employee_id ? 'Assigned' : 'Unmapped')}</td>
-                <td>{local.date} {local.time}</td><td>{supervisor && !punch.employee_id && <Button size="small" variant="secondary" onClick={()=>setResolving(punch)}>Resolve employee</Button>}</td>
+                <td data-label="Machine UID" className="mono">{formatFingerprintUid(punch.device_user_id)} · {punch.device_id}</td>
+                <td data-label="Employee">{punch.employee?.name || (punch.employee_id ? 'Assigned' : 'Unmapped')}</td>
+                <td data-label="Device time">{local.date} {local.time}</td><td data-label="Actions">{supervisor && !punch.employee_id && <Button size="small" variant="secondary" onClick={()=>setResolving(punch)}>Resolve employee</Button>}</td>
               </tr>
             })}</tbody>
-          </table></TableWrap>}
+          </table></div>}
           {punches.data && <Pagination page={page} pages={punches.data.pages} total={punches.data.total} onChange={setPage} />}
         </>
       )}
+      {decision?.company === company && decision.row.scan_preview && canWrite && supervisor && <ScanDecision row={decision.row} preview={decision.row.scan_preview} onClose={() => setDecision(null)} />}
       {resolving && <ResolvePunch key={resolving.id} punch={resolving} onClose={()=>setResolving(null)} />}
       {reviewing && <AttendanceReview key={reviewing.id} row={reviewing} onClose={() => setReviewing(null)} />}
     </Card>
@@ -501,23 +521,23 @@ function AttendanceDeductionRegister({ company, year, supervisor, canWrite, onEd
     </Field>
     {query.isLoading ? <LoadingState /> : query.isError ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       : !query.data?.items.length ? <EmptyState title="No matching deductions" message="Recorded attendance deductions will appear here." />
-      : <TableWrap><table>
+      : <div className="attendance-records"><table aria-label="Attendance deductions">
         <thead><tr><th>Date</th><th>Employee</th><th>Outcome</th><th>Late / deductible hours</th><th>Calculated</th><th>Final deduction</th><th>Source</th><th>Payroll</th><th>Actions</th></tr></thead>
         <tbody>{query.data.items.map((row) => <tr key={row.id}>
-          <td>{shortDate(row.work_date)}</td><td>{row.employee_name}</td>
-          <td><Badge tone={row.outcome === 'no_pay' ? 'danger' : 'warning'}>{attendanceLabel(row)}</Badge></td>
-          <td>{row.late_minutes} min · {deductibleHours(row)} h{row.late_allowance_used != null && <small className="table-subtext">{row.late_allowance_used} min covered · {row.late_allowance_remaining} min remaining</small>}</td>
-          <td>{money(row.calculated_deduction)}</td>
-          <td><strong>{money(row.deduction)}</strong><small className="table-subtext">{row.override_deduction != null ? 'Manual override' : 'Automatic'}</small>
+          <td data-label="Date">{shortDate(row.work_date)}</td><td data-label="Employee">{row.employee_name}</td>
+          <td data-label="Outcome"><Badge tone={row.outcome === 'no_pay' ? 'danger' : 'warning'}>{attendanceLabel(row)}</Badge></td>
+          <td data-label="Late / deductible hours">{row.late_minutes} min · {deductibleHours(row)} h{row.late_allowance_used != null && <small className="table-subtext">{row.late_allowance_used} min covered · {row.late_allowance_remaining} min remaining</small>}</td>
+          <td data-label="Calculated">{money(row.calculated_deduction)}</td>
+          <td data-label="Final deduction"><strong>{money(row.deduction)}</strong><small className="table-subtext">{row.override_deduction != null ? 'Manual override' : 'Automatic'}</small>
             {row.reason && <small className="table-subtext">{row.reason}</small>}</td>
-          <td>{row.punch_ids?.length ? 'Fingerprint' : 'Manual attendance'}</td>
-          <td>{row.claimed_payroll_id ? 'Posted' : 'Unclaimed'}</td>
-          <td>{!row.claimed_payroll_id && <div className="row-actions">
+          <td data-label="Source">{row.punch_ids?.length ? 'Fingerprint' : 'Manual attendance'}</td>
+          <td data-label="Payroll">{row.claimed_payroll_id ? 'Posted' : 'Unclaimed'}</td>
+          <td data-label="Actions">{!row.claimed_payroll_id && <div className="record-actions">
             {canWrite && supervisor && <Button size="small" variant="secondary" onClick={() => onEdit(row)}>Edit</Button>}
             {supervisor && <Button size="small" variant="secondary" onClick={() => setReviewing(row)}>Review</Button>}
           </div>}</td>
         </tr>)}</tbody>
-      </table></TableWrap>}
+      </table></div>}
     {query.data && <Pagination page={page} pages={query.data.pages} total={query.data.total} onChange={setPage} />}
     {reviewing && <AttendanceReview key={reviewing.id} row={reviewing} onClose={() => setReviewing(null)} />}
   </>

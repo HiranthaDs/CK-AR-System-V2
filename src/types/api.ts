@@ -596,7 +596,23 @@ export interface AttendanceDay extends JsonRecord {
   updated_at: string
 }
 
+export type DepartureChoice = 'full_day' | 'half_day' | 'early_out'
+
+export interface ScanPreview {
+  shift: 'day' | 'night'
+  balance: number
+  suggested: DepartureChoice
+  options: Record<DepartureChoice, {
+    amount: Numeric | null
+    covered: number
+    remaining: number
+    minutes: number
+    departure: Numeric | null
+  }>
+}
+
 export interface AttendanceHistoryEntry {
+  scan_preview?: ScanPreview | null
   departure_status?: string | null
   id: Id
   employee_id?: Id

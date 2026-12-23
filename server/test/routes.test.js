@@ -50,6 +50,7 @@ POST /attendance/fingerprint/collector
 POST /attendance/roster
 POST /attendance/rules
 POST /attendance/bulk-absence
+POST /attendance/confirm-scan
 POST /attendance/prepare
 POST /attendance/settings
 POST /attendance/days/:id/review

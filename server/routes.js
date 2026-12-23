@@ -768,6 +768,12 @@ const shiftPolicySchema = z.object({
 }).strict()
 
 const attendanceActions = [
+  ['confirm-scan', 'confirm_scan', 'attendance.supervise', z.object({
+    employee_id: z.uuid(), work_date: z.iso.date(), in_id: z.uuid(), out_id: z.uuid(),
+    departure: z.enum(['full_day', 'half_day', 'early_out']),
+    expected_deduction: z.number().nonnegative(), expected_remaining: z.number().int().nonnegative(),
+    waive: z.boolean(), reason: z.string().trim().min(1).max(500),
+  }).strict()],
   ['punches/:id/resolve','resolve','attendance.supervise',z.object({
     employee_id: z.uuid(), reason: z.string().trim().min(1).max(500),
   }).strict()],
