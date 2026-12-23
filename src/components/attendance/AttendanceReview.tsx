@@ -48,6 +48,8 @@ export function AttendanceReview({ row, onClose }: { row: AttendanceDay; onClose
     <form className="form-stack" onSubmit={(event) => { event.preventDefault(); review.mutate() }}>
       <div className="daily-target-summary">
         <Card><span>Calculated deduction</span><strong>{money(row.calculated_deduction)}</strong></Card>
+        {row.departure_status && <Card><span>Departure</span><strong>{row.departure_status.replaceAll('_',' ')}</strong></Card>}
+        {row.late_allowance_used != null && <Card><span>Monthly late allowance</span><strong>{row.late_allowance_used} min used · {row.late_allowance_remaining} min left</strong></Card>}
         <Card><span>Current deduction</span><strong>{money(row.deduction)}</strong></Card>
       </div>
       {canCover && <Field label="Covering"><select className="input" value={cover} onChange={(event) => setCover(event.target.value)}>

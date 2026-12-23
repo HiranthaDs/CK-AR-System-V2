@@ -7,6 +7,7 @@ export interface PayrollPaysheetPdfInput {
   employee?: Partial<Employee> | null
   companyName: string
   salaryMonth: string
+  attendanceSummary?: Array<[string, number]>
 }
 
 function safeFilenamePart(value: string) {
@@ -88,6 +89,19 @@ export async function createPayrollPaysheetPdfBlob(input: PayrollPaysheetPdfInpu
     headStyles: { fillColor: [36, 87, 214], textColor: [255, 255, 255], fontStyle: 'bold' },
   })
   let cursorY = ((document as AutoTableDocument).lastAutoTable?.finalY ?? 75) + 8
+
+  if (input.attendanceSummary?.length) {
+    autoTable(document, {
+      startY: cursorY,
+      margin: { left: margin, right: margin },
+      head: [['Attendance summary', 'Value']],
+      body: input.attendanceSummary.map(([label,value]) => [label,Number(value.toFixed(2)).toString()]),
+      theme: 'grid',
+      styles: { fontSize: 8, cellPadding: 2 },
+      columnStyles: { 1: { halign: 'right' } },
+    })
+    cursorY = ((document as AutoTableDocument).lastAutoTable?.finalY ?? cursorY) + 7
+  }
 
   const addLines = (title: string, lines: PayrollLine[]) => {
     if (!lines.length) return

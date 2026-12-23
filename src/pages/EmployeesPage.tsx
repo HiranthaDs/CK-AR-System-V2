@@ -2930,19 +2930,26 @@ function DailyWorkDialog({
   })
   const rules = useAttendanceRules(company, open && modern, workDate)
   const rule = attendanceRuleForDate(rules.data?.items, workDate)
+  const monthAttendance = useQuery({
+    queryKey: ['attendance-days', company, activeEmployee?.id, workDate, 'late-allowance'],
+    queryFn: ({signal}) => fetchStaffRows<AttendanceDay>('/attendance/days', {
+      employee_id: activeEmployee!.id, from_date: workDate.slice(0,7)+'-01', to_date: workDate,
+    }, signal),
+    enabled: open && modern && !!activeEmployee?.id && !!rule.monthly_late_allowance,
+  })
   const choice = form.watch('attendance_choice') ?? (form.watch('is_absent') ? 'absent' : 'present')
   const roster = activeEmployee?.shift?.trim().toLowerCase()
   const scheduledShift = form.watch('scheduled_shift')
   const rosterAssignment = useQuery({
     queryKey: ['attendance-roster', company, activeEmployee?.id, workDate],
-    queryFn: ({signal}) => api.list<{ scheduled_shift: 'day' | 'night' }>('/attendance/roster', {
+    queryFn: ({signal}) => api.list<{ scheduled_shift: 'day' | 'night' | 'off'; scheduled_half?: boolean }>('/attendance/roster', {
       employee_id: activeEmployee!.id, from_date: workDate, to_date: workDate, page_size: 1,
     }, signal),
-    enabled: open && modern && !!activeEmployee?.id && !record && !prefill,
+    enabled: open && modern && !!activeEmployee?.id && !record,
   })
   useEffect(() => {
     const assigned = rosterAssignment.data?.items[0]?.scheduled_shift
-    if (!record && !prefill && rosterAssignment.isSuccess && !form.formState.dirtyFields.scheduled_shift) form.setValue('scheduled_shift', assigned)
+    if (!record && !prefill && rosterAssignment.isSuccess && !form.formState.dirtyFields.scheduled_shift) form.setValue('scheduled_shift', assigned === 'off' ? undefined : assigned)
   }, [rosterAssignment.data, rosterAssignment.isSuccess, form, record, prefill])
   const requiresShift = modern && (roster === 'rotating' || roster === 'flexible') && choice === 'present'
   const night = (scheduledShift || roster) === 'night'
@@ -2980,10 +2987,11 @@ function DailyWorkDialog({
   const isAbsent = form.watch('is_absent')
   const inTime = form.watch('in_time')
   const outTime = form.watch('out_time')
+  const scheduledHalfCutoff = rosterAssignment.data?.items[0]?.scheduled_half ? rule.shift_policies?.[night?'night':'day']?.half_day_cutoff : undefined
   const effectiveShift = attendanceRecord?.shift_start && attendanceRecord.shift_end && attendanceRecord.scheduled_shift === (night ? 'night' : 'day')
     ? { ...shift, ...(night ? { night_start: attendanceRecord.shift_start, night_end: attendanceRecord.shift_end }
       : { day_start: attendanceRecord.shift_start, day_end: attendanceRecord.shift_end }) }
-    : shift
+    : scheduledHalfCutoff ? {...shift, ...(night ? {night_end:scheduledHalfCutoff} : {day_end:scheduledHalfCutoff})} : shift
   const shiftStart = night ? effectiveShift.night_start : effectiveShift.day_start
   const shiftEnd = night ? effectiveShift.night_end : effectiveShift.day_end
   const checkingFingerprintShift = !!prefill && (recordEmployeeQuery.isLoading || shiftQuery.isLoading)
@@ -2992,7 +3000,22 @@ function DailyWorkDialog({
     || (clockMinutes(shiftEnd) > clockMinutes(shiftStart) && !!inTime && !!outTime && clockMinutes(outTime) < clockMinutes(inTime))
   )
   const previewOutTime = checkoutOutsideShift || checkingFingerprintShift ? '' : outTime
-  const attendancePreview = calculateAttendance(isAbsent ? '' : inTime, previewOutTime, effectiveShift, night, rule.rounding_minutes)
+  const rawAttendance = calculateAttendance(isAbsent ? '' : inTime, previewOutTime, effectiveShift, night, rule.rounding_minutes)
+  const shiftPolicy = rule.shift_policies?.[night ? 'night' : 'day']
+  const monthUsed = (monthAttendance.data ?? []).filter(row => row.work_date < workDate)
+    .reduce((sum, row) => sum + (row.late_allowance_used ?? 0), 0)
+  const allowanceRemaining = Math.max(0, (rule.monthly_late_allowance ?? 0) - monthUsed)
+  const eligibleLate = Math.max(0,rawAttendance.late-(shiftPolicy?.late_grace_minutes ?? 0))
+  const allowanceCovered = Math.min(eligibleLate, allowanceRemaining)
+  const attendancePreview = {
+    ...rawAttendance,
+    blocks: Math.ceil((eligibleLate - allowanceCovered) / rule.rounding_minutes),
+    ot: shiftPolicy
+      ? shiftPolicy.ot_enabled && previewOutTime && inTime ? Math.min(shiftPolicy.ot_window_minutes / 60, Math.max(0,
+        (clockMinutes(previewOutTime) + (clockMinutes(previewOutTime) < clockMinutes(inTime) ? 1440 : 0)
+          - clockMinutes(shiftEnd) - (clockMinutes(shiftEnd) < clockMinutes(shiftStart) ? 1440 : 0))/60)) : 0
+      : rawAttendance.ot,
+  }
   const worked = isAbsent ? { total: 0, day: 0, ot: 0 } : modern ? attendancePreview : workHourBreakdown(inTime, previewOutTime, shift)
   const previousHourlyRate = attendanceRecord?.outcome === 'present' ? attendanceRecord.hourly_rate : undefined
   const lateDeduction = previousHourlyRate != null
@@ -3196,7 +3219,7 @@ function DailyWorkDialog({
             : choice === 'absent'
               ? <strong>{absenceNotice === undefined ? 'Select notice' : activeEmployee?.employment_type?.trim().toLowerCase() === 'permanent'
                 ? 'Check available annual leave on save' : 'Supervisor covering review on save'}</strong>
-              : <strong>{attendancePreview.late} min late · {attendancePreview.blocks * rule.rounding_minutes / 60} h deductible
+              : <strong>{attendancePreview.late} min late{rule.monthly_late_allowance ? ' · '+allowanceCovered+' min covered by monthly allowance' : ''} · {attendancePreview.blocks * rule.rounding_minutes / 60} h deductible
                 {' · '}{attendancePreview.blocks === 0 ? money(0) : lateDeduction === null ? historicalDate ? 'Historical salary verified on save' : 'Basic salary needs review' : money(lateDeduction)}</strong>}
         </Card>}
         {!(modern && isAbsent) && <div className="daily-target-summary">
@@ -5189,6 +5212,7 @@ export function EmployeePayrollProfileDialog({
   const toast = useToast()
   const [selectedMonth, setSelectedMonth] = useState(() => payroll?.salary_month ?? localIsoMonth())
   const [section, setSection] = useState<PaysheetSection>('overview')
+  const [paper, setPaper] = useState<'a4' | 'thermal'>(() => localStorage.getItem('paysheet-paper') === 'thermal' ? 'thermal' : 'a4')
 
   const employeeId = payroll?.employee_id ?? ''
 
@@ -5229,9 +5253,37 @@ export function EmployeePayrollProfileDialog({
     enabled: Boolean(payroll && employeeId && selectedMonth),
   })
 
+  const attendancePrintQuery = useQuery({
+    queryKey: ['attendance-days', getActiveCompanyId(), employeeId, selectedMonth, 'paysheet'],
+    queryFn: ({signal}) => {
+      const year = Number(selectedMonth.slice(0,4))
+      const month = Number(selectedMonth.slice(5,7))
+      const last = new Date(Date.UTC(year, month, 0)).getUTCDate()
+      return fetchStaffRows<AttendanceDay>('/attendance/days', {
+        employee_id: employeeId, from_date: selectedMonth+'-01', to_date: selectedMonth+'-'+last, claimed: true,
+      }, signal)
+    },
+    enabled: Boolean(payroll && employeeId && selectedMonth),
+    retry: false,
+  })
   if (!payroll) return null
 
   const monthlyPayrolls = monthlyPayrollQuery.data ?? []
+  const attendanceRows = (attendancePrintQuery.data ?? []).filter(row =>
+    monthlyPayrolls.some(posting => posting.id === row.claimed_payroll_id))
+  const sumAttendance = (pick: (row: AttendanceDay) => number) => attendanceRows.reduce((sum, row) => sum + pick(row), 0)
+  const attendanceSummary: Array<[string, number]> = [
+    ['Recorded days', attendanceRows.length],
+    ['Half days', attendanceRows.filter(row => row.departure_status === 'half_day').length],
+    ['Early outs', attendanceRows.filter(row => row.departure_status === 'early_out').length],
+    ['No Pay days', attendanceRows.filter(row => row.outcome === 'no_pay').length],
+    ['Late minutes', sumAttendance(row => row.late_minutes)],
+    ['Allowance used (min)', sumAttendance(row => row.late_allowance_used ?? 0)],
+    ['Allowance remaining (min)', [...attendanceRows].sort((a,b)=>b.work_date.localeCompare(a.work_date))[0]?.late_allowance_remaining ?? 0],
+    ['Deductible late (min)', sumAttendance(row => row.deductible_minutes ?? row.half_hours*30)],
+    ['Approved day OT (h)', sumAttendance(row => row.ot_approved && row.scheduled_shift === 'day' ? row.ot_minutes : 0)/60],
+    ['Approved night OT (h)', sumAttendance(row => row.ot_approved && row.scheduled_shift === 'night' ? row.ot_minutes : 0)/60],
+  ]
   const payrollEmployeeSnapshot: Partial<Employee> = monthlyPayrolls[0]?.employee ?? payroll.employee ?? {}
   const employee: Partial<Employee> = employeeMasterQuery.data
     ? {
@@ -5366,6 +5418,7 @@ export function EmployeePayrollProfileDialog({
           employee,
           companyName,
           salaryMonth: selectedMonth,
+          attendanceSummary: attendanceRows.length ? attendanceSummary : [],
         },
         message,
       )
@@ -5462,7 +5515,7 @@ export function EmployeePayrollProfileDialog({
         }
 
         @media print {
-          @page { size: A4 portrait; margin: 8mm 9mm 9mm; }
+          ${paper === "a4" ? "@page { size: A4 portrait; margin: 8mm 9mm 9mm; }" : "@page { size: auto; margin: 2mm; }"}
           html, body { background: #fff !important; }
           body * { visibility: hidden !important; }
           .paysheet-print-document, .paysheet-print-document * { visibility: visible !important; }
@@ -5533,6 +5586,15 @@ export function EmployeePayrollProfileDialog({
           .ps-print-note { margin-top: 3.5mm; padding-top: 2mm; border-top: 1px solid #e5e7eb; color: #7a808a; font-size: 6.8pt; text-align: center; }
           .ps-print-accounting { font-size: 7.4pt; }
           .no-print, .paysheet-window > :not(.paysheet-print-document) { display: none !important; }
+          .paysheet-print-document.thermal { width: 72mm !important; font-size: 9pt !important; }
+          .thermal .ps-print-title { font-size: 14pt; }
+          .thermal .ps-print-header { display: block; text-align: center; }
+          .thermal .ps-print-header span { overflow-wrap: anywhere; }
+          .thermal .thermal-row { display: flex; justify-content: space-between; gap: 2mm; padding: 1mm 0; break-inside: avoid; }
+          .thermal .thermal-row span:first-child { overflow-wrap: anywhere; }
+          .thermal .thermal-row strong { white-space: nowrap; }
+          .thermal h2 { font-size: 10pt; border-bottom: 1px solid black; padding: 1mm 0; }
+          .thermal .thermal-net { border-block: 2px solid black; font-size: 12pt; }
         }
       `}</style>
 
@@ -5561,7 +5623,17 @@ export function EmployeePayrollProfileDialog({
               >
                 Share PDF
               </Button>
-              <Button variant="secondary" icon={Printer} onClick={() => window.print()} disabled={!hasMonthlyPayroll}>
+              <Field label="Paper size">
+                <select className="input" value={paper} onChange={event => {
+                  const format = event.target.value === 'thermal' ? 'thermal' : 'a4'
+                  setPaper(format)
+                  localStorage.setItem('paysheet-paper', format)
+                }}>
+                  <option value="a4">A4</option>
+                  <option value="thermal">Thermal 80 mm</option>
+                </select>
+              </Field>
+              <Button variant="secondary" icon={Printer} onClick={() => window.print()} disabled={!hasMonthlyPayroll || monthlyPayrollQuery.isFetching || attendancePrintQuery.isFetching}>
                 Print / save PDF
               </Button>
               <Button variant="secondary" onClick={onClose}>
@@ -5982,7 +6054,41 @@ export function EmployeePayrollProfileDialog({
           </>
         )}
 
-        {hasMonthlyPayroll ? (
+        {hasMonthlyPayroll && paper === 'thermal' ? (
+          <div className="paysheet-print-document thermal" aria-hidden="true">
+            <header className="ps-print-header">
+              <strong>{companyName}</strong>
+              <h1 className="ps-print-title">Monthly Paysheet</h1>
+              <div>{employeeDisplayName} · {employeeNumber}</div>
+              <div>{monthLabel(selectedMonth)}</div>
+              <span>{monthlyPayrolls.map(row => row.reference_no).join(' · ')}</span>
+            </header>
+            {!!attendanceRows.length && <section>
+              <h2>Attendance summary</h2>
+              {attendanceSummary.map(([label,value]) => <div className="thermal-row" key={label}><span>{label}</span><strong>{Number(value.toFixed(2))}</strong></div>)}
+            </section>}
+            {[
+              { title: 'Earnings', lines: earnings },
+              { title: 'Deductions', lines: deductions },
+              { title: 'Employer contributions', lines: contributions },
+            ].map(group => <section key={group.title}>
+              <h2>{group.title}</h2>
+              {group.lines.map((line, index) => <div className="thermal-row" key={index}>
+                <span>{line.description || titleCase(normalizePayrollType(line))}
+                  {numberValue(line.quantity)>0 && numberValue(line.rate)>0 && <small className="table-subtext">{numberValue(line.quantity)} × {money(line.rate)}</small>}
+                </span>
+                <strong>{money(line.amount)}</strong>
+              </div>)}
+            </section>)}
+            {[
+              ['Gross pay', gross], ['Total deductions', deductionsValue],
+              ['Net pay', net], ['Paid', paid], ['Balance due', due],
+            ].map(([label, amount]) => <div key={label} className={'thermal-row' + (label === 'Net pay' ? ' thermal-net' : '')}>
+              <span>{label}</span><strong>{money(amount)}</strong>
+            </div>)}
+            <div className="ps-print-note">Confidential employee payroll</div>
+          </div>
+        ) : hasMonthlyPayroll ? (
           <div className="paysheet-print-document" aria-hidden="true">
             <div className="ps-print-shell">
               <header className="ps-print-header">
@@ -6044,6 +6150,12 @@ export function EmployeePayrollProfileDialog({
                 </div>
               </section>
 
+              {!!attendanceRows.length && <section>
+                <h2>Attendance summary</h2>
+                <div className="ps-print-employee">
+                  {attendanceSummary.map(([label,value]) => <div className="ps-print-cell" key={label}><label>{label}</label><strong>{Number(value.toFixed(2))}</strong></div>)}
+                </div>
+              </section>}
               <section className="ps-print-summary">
                 <div className="ps-print-summary-card">
                   <span>Gross earnings</span>

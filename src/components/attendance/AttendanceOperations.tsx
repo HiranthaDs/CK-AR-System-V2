@@ -3,11 +3,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../lib/api'
 import { attendanceLabel, attendanceRuleForDate, deductibleHours } from '../../lib/attendance'
 import { localIsoDate, money, numberValue, shortDate } from '../../lib/format'
-import type { AttendanceDay, AttendanceRule, AttendanceHistoryEntry, AttendancePunchPair, EmployeeShiftRoster, SalaryAdvance, Employee } from '../../types/api'
+import type { AttendanceDay, AttendanceRule, DepartureBand, OvertimeBand, ShiftAttendancePolicy, AttendanceHistoryEntry, AttendancePunchPair, EmployeeShiftRoster, SalaryAdvance, Employee } from '../../types/api'
 import { useToast } from '../Toast'
 import { Dialog } from '../Dialog'
 import { RemoteSelect } from '../RemoteSelect'
-import { Button, Card, EmptyState, ErrorState, Field, Input, LoadingState, Pagination, SectionTitle, TableWrap } from '../UI'
+import { Badge, Button, Card, EmptyState, ErrorState, Field, Input, LoadingState, Pagination, SectionTitle, TableWrap } from '../UI'
 import { AttendanceReview } from './AttendanceReview'
 
 export function useAttendanceRules(company: string, enabled = true, date?: string) {
@@ -21,6 +21,38 @@ export function useAttendanceRules(company: string, enabled = true, date?: strin
 export const punchPairLabels: Record<AttendancePunchPair['status'], string> = {
   ready: 'Ready', incomplete: 'Missing IN or OUT', waiting_out: 'Waiting for OUT', missing_out: 'Missing OUT',
   missing_in: 'Missing IN', break_review: 'Review scans', review: 'Review scans', shift_required: 'Select actual shift', recorded: 'Recorded',
+}
+
+function ShiftPayRanges({ shift, policy }: { shift: 'day' | 'night'; policy: ShiftAttendancePolicy | undefined }) {
+  const [departures, setDepartures] = useState<DepartureBand[]>(policy?.departure_bands ?? [])
+  const [overtime, setOvertime] = useState<OvertimeBand[]>(policy?.ot_bands ?? [])
+  return <div className="form-stack">
+    <input type="hidden" name={shift+'_departure_bands'} value={JSON.stringify(departures)} />
+    <input type="hidden" name={shift+'_ot_bands'} value={JSON.stringify(overtime)} />
+    <Field label="Minimum OT minutes"><Input name={shift+'_ot_minimum'} type="number" min="0" max="720" defaultValue={policy?.ot_minimum_minutes ?? 0} required /></Field>
+    <Field label="Round OT down to minutes"><Input name={shift+'_ot_rounding'} type="number" min="1" max="60" defaultValue={policy?.ot_rounding_minutes ?? 1} required /></Field>
+    <strong>Departure deduction ranges</strong>
+    <small>Minutes elapsed from shift start. Unlisted times use the Half Day or Early Out rule above.</small>
+    {departures.map((band,index) => <div className="form-grid" key={index}>
+      <Field label="From minute"><Input type="number" min="0" value={band.from_minute} onChange={event=>setDepartures(rows=>rows.map((row,i)=>i===index?{...row,from_minute:Number(event.target.value)}:row))} required /></Field>
+      <Field label="To minute"><Input type="number" min="1" value={band.to_minute} onChange={event=>setDepartures(rows=>rows.map((row,i)=>i===index?{...row,to_minute:Number(event.target.value)}:row))} required /></Field>
+      <Field label="Deduction"><select className="input" value={band.action} onChange={event=>setDepartures(rows=>rows.map((row,i)=>i===index?{...row,action:event.target.value as DepartureBand['action']}:row))}>
+        <option value="paid">No deduction</option><option value="half_pay">Half daily rate</option><option value="no_pay">No Pay rate</option><option value="missing_hours">Missing hours</option><option value="fixed">Fixed amount</option>
+      </select></Field>
+      {band.action==='fixed' && <Field label="Amount"><Input type="number" min="0" step="0.01" value={band.amount} onChange={event=>setDepartures(rows=>rows.map((row,i)=>i===index?{...row,amount:Number(event.target.value)}:row))} required /></Field>}
+      <Button type="button" variant="secondary" onClick={()=>setDepartures(rows=>rows.filter((_,i)=>i!==index))}>Remove range</Button>
+    </div>)}
+    <Button type="button" variant="secondary" onClick={()=>setDepartures(rows=>[...rows,{from_minute:rows.at(-1)?.to_minute??0,to_minute:(rows.at(-1)?.to_minute??0)+60,action:'paid',amount:0}])}>Add deduction range</Button>
+    <strong>Overtime rate ranges</strong>
+    <small>Minutes after shift end. Unlisted times use the shift or employee rate.</small>
+    {overtime.map((band,index) => <div className="form-grid" key={index}>
+      <Field label="From minute"><Input type="number" min="0" value={band.from_minute} onChange={event=>setOvertime(rows=>rows.map((row,i)=>i===index?{...row,from_minute:Number(event.target.value)}:row))} required /></Field>
+      <Field label="To minute"><Input type="number" min="1" value={band.to_minute} onChange={event=>setOvertime(rows=>rows.map((row,i)=>i===index?{...row,to_minute:Number(event.target.value)}:row))} required /></Field>
+      <Field label="Hourly rate"><Input type="number" min="0" step="0.01" value={band.hourly_rate} onChange={event=>setOvertime(rows=>rows.map((row,i)=>i===index?{...row,hourly_rate:Number(event.target.value)}:row))} required /></Field>
+      <Button type="button" variant="secondary" onClick={()=>setOvertime(rows=>rows.filter((_,i)=>i!==index))}>Remove range</Button>
+    </div>)}
+    <Button type="button" variant="secondary" onClick={()=>setOvertime(rows=>[...rows,{from_minute:rows.at(-1)?.to_minute??0,to_minute:(rows.at(-1)?.to_minute??0)+60,hourly_rate:0}])}>Add OT range</Button>
+  </div>
 }
 
 export function AttendanceRulesEditor({ company, admin }: { company: string; admin: boolean }) {
@@ -39,6 +71,7 @@ export function AttendanceRulesEditor({ company, admin }: { company: string; adm
     <SectionTitle title="Attendance calculation rules" description="New rules apply by work date. Annual leave entitlement applies from January 1 of each year." />
     {rules.isError && <ErrorState error={rules.error} onRetry={() => void rules.refetch()} />}
     <div className="daily-target-summary">
+      <Card><span>Monthly late allowance</span><strong>{current.monthly_late_allowance ?? 0} minutes</strong></Card>
       <Card><span>Late rounding</span><strong>{current.rounding_minutes} minutes</strong></Card>
       <Card><span>Salary divisor</span><strong>{current.salary_divisor}</strong></Card>
       <Card><span>No Pay per day</span><strong>{money(current.no_pay_rate)}</strong></Card>
@@ -53,15 +86,52 @@ export function AttendanceRulesEditor({ company, admin }: { company: string; adm
         salary_divisor: Number(fields.get('salary_divisor')),
         no_pay_rate: Number(fields.get('no_pay_rate')),
         annual_leave: Number(fields.get('annual_leave')),
+        monthly_late_allowance: Number(fields.get('monthly_late_allowance')),
+        shift_policies: Object.fromEntries((['day','night'] as const).map(shift => [shift, {
+          half_day_cutoff: fields.get(shift+'_cutoff'),
+          half_day: fields.get(shift+'_half_day'),
+          early_out: fields.get(shift+'_early_out'),
+          ot_enabled: fields.get(shift+'_ot_enabled') === 'on',
+          ot_window_minutes: Number(fields.get(shift+'_ot_window')),
+          sync_delay_minutes: Number(fields.get(shift+'_sync_delay')),
+          ot_multiplier: fields.get(shift+'_ot_multiplier') === '' ? null : Number(fields.get(shift+'_ot_multiplier')),
+          ot_rate: fields.get(shift+'_ot_rate') === '' ? null : Number(fields.get(shift+'_ot_rate')),
+          late_grace_minutes: Number(fields.get(shift+'_late_grace')),
+          early_grace_minutes: Number(fields.get(shift+'_early_grace')),
+          ot_minimum_minutes: Number(fields.get(shift+'_ot_minimum')),
+          ot_rounding_minutes: Number(fields.get(shift+'_ot_rounding')),
+          departure_bands: JSON.parse(fields.get(shift+'_departure_bands') as string) as DepartureBand[],
+          ot_bands: JSON.parse(fields.get(shift+'_ot_bands') as string) as OvertimeBand[],
+        }])) ,
       })
     }}>
-      <Field label="Effective date"><Input type="date" name="effective_date" required /></Field>
-      <Field label="Late rounding"><select className="input" name="rounding_minutes" defaultValue={current.rounding_minutes}>
-        {[15,30,60].map(value => <option key={value} value={value}>{value} minutes</option>)}
-      </select></Field>
+      <Field label="Effective date" hint="Choose the first day of a future month for a monthly allowance policy."><Input type="date" name="effective_date" required /></Field>
+      <Field label="Late rounding"><Input name="rounding_minutes" type="number" min="1" max="60" defaultValue={current.rounding_minutes} required /></Field>
       <Field label="Salary divisor"><Input name="salary_divisor" type="number" min="1" max="1000" defaultValue={current.salary_divisor} required /></Field>
       <Field label="No Pay per day (LKR)"><Input name="no_pay_rate" type="number" min="0" max="1000000" step="0.01" defaultValue={current.no_pay_rate} required /></Field>
       <Field label="Annual leave"><Input name="annual_leave" type="number" min="0" max="366" defaultValue={current.annual_leave} required /></Field>
+      <Field label="Monthly late allowance (minutes)"><Input name="monthly_late_allowance" type="number" min="0" max="44640" defaultValue={current.shift_policies?.day ? current.monthly_late_allowance ?? 30 : 30} required /></Field>
+      {(['day','night'] as const).map(shift => {
+        const policy = current.shift_policies?.[shift]
+        return <fieldset key={shift} className="form-stack">
+          <legend>{shift === 'day' ? 'Day shift' : 'Night shift'} rules</legend>
+          <Field label="Half-day cutoff"><Input name={shift+'_cutoff'} type="time" defaultValue={policy?.half_day_cutoff ?? (shift === 'day' ? '12:00' : '00:00')} required /></Field>
+          {(['half_day','early_out'] as const).map(action => <Field key={action} label={action === 'half_day' ? 'Half-day deduction' : 'Early-out deduction'}>
+            <select name={shift+'_'+action} className="input" defaultValue={policy?.[action] ?? (action === 'half_day' ? 'half_pay' : 'missing_hours')}>
+              <option value="paid">No deduction</option><option value="half_pay">Half daily No Pay rate</option>
+              <option value="no_pay">Full No Pay rate</option><option value="missing_hours">Missing hours</option>
+            </select>
+          </Field>)}
+          <Field label="Daily late grace (minutes)"><Input name={shift+'_late_grace'} type="number" min="0" max="120" defaultValue={policy?.late_grace_minutes ?? 0} required /></Field>
+          <Field label="Early departure grace (minutes)"><Input name={shift+'_early_grace'} type="number" min="0" max="120" defaultValue={policy?.early_grace_minutes ?? 0} required /></Field>
+          <label><input name={shift+'_ot_enabled'} type="checkbox" defaultChecked={policy?.ot_enabled ?? shift === 'day'} /> Enable OT</label>
+          <Field label="OT window after shift (minutes)"><Input name={shift+'_ot_window'} type="number" min="0" max="720" defaultValue={policy?.ot_window_minutes ?? (shift === 'day' ? 210 : 150)} required /></Field>
+          <Field label="Sync delay (minutes)"><Input name={shift+'_sync_delay'} type="number" min="0" max="120" defaultValue={policy?.sync_delay_minutes ?? 15} required /></Field>
+          <Field label="OT hourly rate (blank uses employee rate)"><Input name={shift+'_ot_rate'} type="number" min="0" step="0.01" defaultValue={policy?.ot_rate ?? ''} /></Field>
+          <Field label="OT salary multiplier (optional)" hint="Leave fixed hourly rate blank to use a multiple of the salary hourly rate."><Input name={shift+'_ot_multiplier'} type="number" min="0" max="10" step="0.01" defaultValue={policy?.ot_multiplier ?? ''} /></Field>
+          <ShiftPayRanges shift={shift} policy={policy} />
+        </fieldset>
+      })}
       <Button type="submit" loading={save.isPending}>Schedule policy</Button>
       {save.isError && <ErrorState error={save.error} />}
     </form>}
@@ -238,7 +308,11 @@ export function AttendanceApprovals({ company, year, supervisor, canWrite, onEdi
 export function ShiftRoster({ company, year, supervisor }: { company: string; year: number; supervisor: boolean }) {
   const [employee,setEmployee] = useState('')
   const [date,setDate] = useState(() => year === Number(localIsoDate().slice(0,4)) ? localIsoDate() : year+'-01-01')
-  const [shift,setShift] = useState<'day'|'night'>('day')
+  const [shift,setShift] = useState<'day'|'night'|'off'>('day')
+  const [endDate,setEndDate] = useState('')
+  const [scheduledHalf,setScheduledHalf] = useState(false)
+  const [rosterView,setRosterView] = useState<'week'|'month'>('week')
+  const [anchor,setAnchor] = useState(date)
   const client = useQueryClient()
   const toast = useToast()
   const query = useQuery({
@@ -247,24 +321,50 @@ export function ShiftRoster({ company, year, supervisor }: { company: string; ye
     enabled:!!employee,
   })
   const save = useMutation({
-    mutationFn:() => api.post('/attendance/roster',{employee_id:employee,work_date:date,scheduled_shift:shift}),
+    mutationFn:(copy?: string) => api.post('/attendance/roster',{
+      employee_id:employee,work_date:copy || date,end_date:copy ? undefined : endDate || undefined,
+      scheduled_shift:shift,scheduled_half:shift!=='off'&&scheduledHalf,copy_previous_week:!!copy,
+    }),
     onSuccess:async () => {
       await Promise.all(['attendance-roster','attendance-punch-pairs','attendance-history'].map(key => client.invalidateQueries({queryKey:[key]})))
       toast.success('Employee shift assigned')
     },
   })
+  const anchorDate = new Date(anchor+'T00:00:00Z')
+  const firstDate = new Date(anchorDate)
+  if (rosterView==='week') firstDate.setUTCDate(firstDate.getUTCDate()-(firstDate.getUTCDay()+6)%7)
+  else firstDate.setUTCDate(1)
+  const count = rosterView==='week' ? 7 : new Date(Date.UTC(anchorDate.getUTCFullYear(),anchorDate.getUTCMonth()+1,0)).getUTCDate()
+  const dates = Array.from({length:count},(_,index)=>{
+    const value = new Date(firstDate)
+    value.setUTCDate(firstDate.getUTCDate()+index)
+    return value.toISOString().slice(0,10)
+  })
+  const halfDates = new Set(query.data?.filter(row=>row.scheduled_half).map(row=>row.work_date))
+  const shiftByDate = new Map((query.data??[]).map(row=>[row.work_date,row.scheduled_shift]))
   return <section className="form-stack">
     <SectionTitle title="Employee shift roster" description="Assign a day or night shift for a specific work date, including rotating employees." />
     <RemoteSelect<Employee> label="Employee" endpoint="/employees" queryKey="shift-roster-employee" query={{status:'active'}}
       value={employee} onChange={setEmployee} optionValue={row=>row.id} optionLabel={row=>row.name} />
-    {supervisor && <form className="form-grid" onSubmit={event=>{event.preventDefault();save.mutate()}}>
+    {supervisor && <form className="form-grid" onSubmit={event=>{event.preventDefault();save.mutate(undefined)}}>
       <Field label="Work date"><Input type="date" min={year+'-01-01'} max={year+'-12-31'} value={date} onChange={event=>setDate(event.target.value)} required /></Field>
-      <Field label="Scheduled shift"><select className="input" value={shift} onChange={event=>setShift(event.target.value as 'day'|'night')}><option value="day">Day</option><option value="night">Night</option></select></Field>
+      <Field label="Through date (optional)"><Input type="date" min={date} max={year+'-12-31'} value={endDate} onChange={event=>setEndDate(event.target.value)} /></Field>
+      <Field label="Scheduled shift"><select className="input" value={shift} onChange={event=>setShift(event.target.value as 'day'|'night'|'off')}><option value="day">Day</option><option value="night">Night</option><option value="off">Off</option></select></Field>
+      {shift!=='off' && <label><input type="checkbox" checked={scheduledHalf} onChange={event=>setScheduledHalf(event.target.checked)} /> Scheduled half day</label>}
       <Button type="submit" disabled={!employee} loading={save.isPending}>Assign shift</Button>
       {save.isError && <ErrorState error={save.error} />}
     </form>}
-    {query.isError ? <ErrorState error={query.error} onRetry={()=>void query.refetch()} /> : query.isLoading ? <LoadingState /> : !!query.data?.length && <TableWrap><table>
-      <thead><tr><th>Date</th><th>Assigned shift</th></tr></thead><tbody>{query.data.map(row=><tr key={row.work_date}><td>{shortDate(row.work_date)}</td><td>{row.scheduled_shift === 'night' ? 'Night' : 'Day'}</td></tr>)}</tbody>
+    {!!employee && <div className="row-actions">
+      <Field label="Roster period"><Input type="date" value={anchor} onChange={event=>{if(event.target.value) setAnchor(event.target.value)}} /></Field>
+      <Field label="View"><select className="input" value={rosterView} onChange={event=>setRosterView(event.target.value==='month'?'month':'week')}><option value="week">Week</option><option value="month">Month</option></select></Field>
+      {supervisor && rosterView==='week' && <Button variant="secondary" loading={save.isPending} onClick={()=>save.mutate(dates[0])}>Copy previous week</Button>}
+    </div>}
+    {query.isError ? <ErrorState error={query.error} onRetry={()=>void query.refetch()} /> : query.isLoading ? <LoadingState /> : !!employee && <TableWrap><table>
+      <thead><tr><th>Date</th><th>Assigned shift</th>{supervisor && <th>Action</th>}</tr></thead>
+      <tbody>{dates.map(day=><tr key={day}><td>{shortDate(day)}</td>
+        <td><Badge tone={shiftByDate.get(day)==='off'?'neutral':'success'}>{shiftByDate.get(day) ?? 'Employee default'}{halfDates.has(day) ? ' · Half day' : ''}</Badge></td>
+        {supervisor && <td><Button size="small" variant="secondary" onClick={()=>{setDate(day);setEndDate('');setShift(shiftByDate.get(day)??'day');setScheduledHalf(halfDates.has(day))}}>Assign</Button></td>}
+      </tr>)}</tbody>
     </table></TableWrap>}
   </section>
 }

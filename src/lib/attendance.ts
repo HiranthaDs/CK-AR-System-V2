@@ -63,6 +63,8 @@ export function lateAmount(blocks: number, employee: Employee | null, rounding =
 
 export function attendanceLabel(day: AttendanceDay) {
   if (day.outcome === 'pending') return 'Pending review'
+  if (day.departure_status === 'half_day') return 'Half Day'
+  if (day.departure_status === 'early_out') return 'Early Out'
   if (day.outcome === 'present' && day.late_minutes) return 'Late'
   return day.outcome === 'no_pay' ? 'No Pay' : titleCase(day.outcome.replaceAll('_', ' '))
 }
@@ -104,7 +106,7 @@ export function fingerprintConnection(report: FingerprintDeviceReport, checkedAt
   return { label: 'Machine connected', tone: 'success' } as const
 }
 
-export const defaultAttendanceRule = { rounding_minutes: 30, salary_divisor: 200, no_pay_rate: 1200, annual_leave: 21 }
+export const defaultAttendanceRule = { rounding_minutes: 30, salary_divisor: 200, no_pay_rate: 1200, annual_leave: 21, monthly_late_allowance: undefined, shift_policies: undefined }
 
 export function attendanceRuleForDate(rules: AttendanceRule[] | undefined, date: string) {
   return rules?.find((rule) => rule.effective_date <= date) ?? defaultAttendanceRule

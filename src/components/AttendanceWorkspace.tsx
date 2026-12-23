@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
-import { attendanceLabel, deductibleHours, fingerprintConnection, fingerprintUidRange, formatFingerprintUid, localPunchTime, parseFingerprintUid } from '../lib/attendance'
+import { attendanceLabel, attendanceRuleForDate, deductibleHours, fingerprintConnection, fingerprintUidRange, formatFingerprintUid, localPunchTime, parseFingerprintUid } from '../lib/attendance'
 import { localIsoDate, money, numberValue, shortDate } from '../lib/format'
 import type { AttendanceDay, AttendanceHistoryEntry, AttendancePunch, AttendancePunchPair, AttendanceReconciliationPreview, AttendanceSettings, Employee, FingerprintAssignment, FingerprintDeviceManagement, FingerprintSyncSettings, MutationReceipt } from '../types/api'
 import { useToast } from './Toast'
@@ -11,7 +11,7 @@ import { RemoteSelect } from './RemoteSelect'
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Input, LoadingState, Pagination, SectionTitle, TableWrap } from './UI'
 
 import { AttendanceReview } from './attendance/AttendanceReview'
-import { AttendanceRulesEditor, AttendanceOverview, AttendanceApprovals, ShiftRoster, punchPairLabels } from './attendance/AttendanceOperations'
+import { AttendanceRulesEditor, AttendanceOverview, AttendanceApprovals, ShiftRoster, punchPairLabels, useAttendanceRules } from './attendance/AttendanceOperations'
 
 export { AttendanceReview } from './attendance/AttendanceReview'
 export { useAttendanceRules } from './attendance/AttendanceOperations'
@@ -116,7 +116,7 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
             <tbody>{days.data.items.map((row) => {
               const entry = row.attendance
               const fingerprintPending = !!row.fingerprint_status
-              const outcome = entry ? attendanceLabel(entry) : fingerprintPending ? (row.preview_late_minutes ? 'Late · Pending' : row.in_time ? 'Present · Pending review' : 'Pending review') : row.is_absent ? 'Absent' : row.is_late ? 'Late' : 'Present'
+              const outcome = entry ? attendanceLabel(entry) : fingerprintPending ? (row.departure_status === 'half_day' ? 'Half Day · Pending' : row.departure_status === 'early_out' ? 'Early Out · Pending' : row.preview_late_minutes ? 'Late · Pending' : row.in_time ? 'Present · Pending review' : 'Pending review') : row.is_absent ? 'Absent' : row.is_late ? 'Late' : 'Present'
               return (
                 <tr key={row.id}>
                   <td>{shortDate(row.work_date)}</td><td>{row.employee_name}</td>
@@ -452,19 +452,45 @@ function AttendanceDeductionRegister({ company, year, supervisor, canWrite, onEd
   onEdit: (day: AttendanceDay) => void
   onCreate: () => void
 }) {
+  const [employee, setEmployee] = useState('')
+  const [month, setMonth] = useState(year === Number(localIsoDate().slice(0,4)) ? localIsoDate().slice(0,7) : year+'-01')
+  const monthEnd = new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5,7)),0)).toISOString().slice(0,10)
+  const balance = useQuery({
+    queryKey: ['attendance-days',company,employee,month,'monthly-allowance'],
+    queryFn: ({signal}) => api.list<AttendanceDay>('/attendance/days',{
+      employee_id:employee,from_date:month+'-01',to_date:monthEnd,page_size:100,
+    },signal),
+    enabled:!!employee,
+  })
+  const presentRows = (balance.data?.items??[]).filter(row=>row.choice==='present')
+  const used = presentRows.reduce((sum,row)=>sum+(row.late_allowance_used??0),0)
+  const monthRules = useAttendanceRules(company,!!employee,month+'-01')
+  const limit = attendanceRuleForDate(monthRules.data?.items,month+'-01').monthly_late_allowance ?? 0
+  const remaining = [...presentRows].sort((a,b)=>b.work_date.localeCompare(a.work_date))[0]?.late_allowance_remaining ?? limit
   const [kind, setKind] = useState('register')
   const [page, setPage] = useState(1)
   const [reviewing, setReviewing] = useState<AttendanceDay | null>(null)
   const query = useQuery({
-    queryKey: ['attendance-days', company, year, 'deductions', kind, page],
+    queryKey: ['attendance-days', company, year, 'deductions', kind, page, employee, month],
     queryFn: ({ signal }) => api.list<AttendanceDay>('/attendance/days', {
-      from_date: year + '-01-01', to_date: year + '-12-31', kind, page, page_size: 25,
+      from_date: employee ? month+'-01' : year+'-01-01', to_date: employee ? monthEnd : year+'-12-31', employee_id: employee || undefined, kind, page, page_size: 25,
     }, signal),
   })
   return <>
     <SectionTitle title="Late & No Pay register"
       description="Review dated automatic deductions and supervisor adjustments."
       actions={supervisor && canWrite ? <Button onClick={onCreate}>Add manual attendance</Button> : undefined} />
+    <div className="row-actions">
+      <RemoteSelect<Employee> label="Employee" endpoint="/employees" queryKey="deduction-employee" query={{status:'active'}}
+        value={employee} onChange={value=>{setEmployee(value);setPage(1)}} optionValue={row=>row.id} optionLabel={row=>row.name} />
+      {employee && <Field label="Month"><Input type="month" value={month} onChange={event=>{if(event.target.value){setMonth(event.target.value);setPage(1)}}} /></Field>}
+      {employee && <Button variant="secondary" onClick={()=>{setEmployee('');setPage(1)}}>All employees</Button>}
+    </div>
+    {employee && balance.isSuccess && monthRules.isSuccess && <div className="daily-target-summary">
+      <Card><span>Monthly allowance</span><strong>{used+remaining} min</strong></Card>
+      <Card><span>Used</span><strong>{used} min</strong></Card>
+      <Card><span>Remaining</span><strong>{remaining} min</strong></Card>
+    </div>}
     <Field label="Deduction type">
       <select className="input" value={kind} onChange={(event) => { setKind(event.target.value); setPage(1) }}>
         <option value="register">All deductions and pending decisions</option>
@@ -480,7 +506,7 @@ function AttendanceDeductionRegister({ company, year, supervisor, canWrite, onEd
         <tbody>{query.data.items.map((row) => <tr key={row.id}>
           <td>{shortDate(row.work_date)}</td><td>{row.employee_name}</td>
           <td><Badge tone={row.outcome === 'no_pay' ? 'danger' : 'warning'}>{attendanceLabel(row)}</Badge></td>
-          <td>{row.late_minutes} min · {deductibleHours(row)} h</td>
+          <td>{row.late_minutes} min · {deductibleHours(row)} h{row.late_allowance_used != null && <small className="table-subtext">{row.late_allowance_used} min covered · {row.late_allowance_remaining} min remaining</small>}</td>
           <td>{money(row.calculated_deduction)}</td>
           <td><strong>{money(row.deduction)}</strong><small className="table-subtext">{row.override_deduction != null ? 'Manual override' : 'Automatic'}</small>
             {row.reason && <small className="table-subtext">{row.reason}</small>}</td>
@@ -526,7 +552,7 @@ export function FingerprintPunchSuggestions({ company, year, canWrite, onOpen, u
 
     },
   })
-  const ready = (pairs.data?.items ?? []).filter(row => row.status === 'ready' && row.work_date < localIsoDate())
+  const ready = (pairs.data?.items ?? []).filter(row => row.status === 'ready' && row.work_date <= localIsoDate())
   useEffect(() => {
     const signature = company + ':' + ready.map(row => row.id).join(',')
     if (canPrepare && autoPrepare && ready.length && !prepare.isPending && lastPrepared.current !== signature) {
@@ -554,13 +580,13 @@ export function FingerprintPunchSuggestions({ company, year, canWrite, onOpen, u
             <td><PunchTime direction="out" time={departure?.time} pending={row.status !== 'ready' && row.status !== 'recorded'} date={departure && departure.date !== row.work_date ? departure.date : undefined} /></td>
             <td>{row.late_minutes != null && <Badge tone={row.late_minutes > 0 ? 'danger' : 'success'}>{row.late_minutes ? row.late_minutes + ' min late' : 'On time'}</Badge>}
               {row.ot_minutes != null && <small className="table-subtext">OT {row.ot_minutes} min</small>}</td>
-            <td><Badge tone={row.status === 'ready' ? 'success' : row.status === 'recorded' ? 'neutral' : 'warning'}>{punchPairLabels[row.status]}</Badge>
+            <td><Badge tone={row.status === 'ready' ? 'success' : row.status === 'recorded' ? 'neutral' : 'warning'}>{row.departure_status === 'half_day' ? 'Half Day · Review' : row.departure_status === 'early_out' ? 'Early Out · Review' : row.status==='waiting_out' && row.out_at ? 'Waiting for OT close' : punchPairLabels[row.status]}</Badge>
               <FingerprintScanDetails row={row} />
               {!arrival && !departure && !row.scan_sequence?.length && row.first_scan_at && <small className="table-subtext">
                 Scan: {localPunchTime(row.first_scan_at).time}{row.last_scan_at ? ` / ${localPunchTime(row.last_scan_at).time}` : ''}
               </small>}
             </td>
-            <td>{canWrite && row.status === 'ready' && arrival && departure && punchIds &&
+            <td>{canWrite && (row.status === 'ready' || row.status === 'review') && arrival && departure && punchIds &&
               <Button size="small" variant="secondary" onClick={() => onOpen({
                 employeeId: row.employee_id, date: row.work_date, inTime: arrival.time, outDate: departure.date,
                 outTime: departure.time, punchIds, scheduledShift: row.scheduled_shift ?? undefined,
@@ -644,7 +670,7 @@ function AttendanceSetup({ company, companyCode, year, admin, supervisor, groupA
         <option value="preview">Payroll preview</option><option value="payroll">Payroll enabled</option>
       </select></Field>
       <Field label="Effective date"><Input type="date" name="effective_date" value={effective || settings?.effective_date || localIsoDate()} onChange={(event) => setEffective(event.target.value)} required /></Field>
-      <label><input type="checkbox" name="auto_prepare" defaultChecked={settings?.auto_prepare === true} /> Automatically prepare completed fingerprint shifts while a supervisor is using Attendance or Daily Work</label>
+      <label><input type="checkbox" name="auto_prepare" defaultChecked={settings?.auto_prepare === true} /> Automatically prepare completed fingerprint shifts</label>
       <Button type="submit" loading={save.isPending}>Save attendance settings</Button>
     </form>}
     <AttendanceRulesEditor company={company} admin={admin} />

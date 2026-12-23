@@ -493,12 +493,43 @@ export interface AttendanceReviewEvent extends JsonRecord {
 }
 
 export interface EmployeeShiftRoster extends JsonRecord {
+  scheduled_half?: boolean
   employee_id: Id
   work_date: string
-  scheduled_shift: 'day' | 'night'
+  scheduled_shift: 'day' | 'night' | 'off'
+}
+
+export interface DepartureBand {
+  from_minute: number
+  to_minute: number
+  action: 'paid' | 'half_pay' | 'no_pay' | 'missing_hours' | 'fixed'
+  amount: number
+}
+export interface OvertimeBand {
+  from_minute: number
+  to_minute: number
+  hourly_rate: number
+}
+export interface ShiftAttendancePolicy {
+  late_grace_minutes?: number
+  early_grace_minutes?: number
+  departure_bands?: DepartureBand[]
+  ot_bands?: OvertimeBand[]
+  ot_multiplier?: number | null
+  ot_minimum_minutes?: number
+  ot_rounding_minutes?: number
+  half_day_cutoff: string
+  half_day: 'paid' | 'half_pay' | 'no_pay' | 'missing_hours'
+  early_out: 'paid' | 'half_pay' | 'no_pay' | 'missing_hours'
+  ot_enabled: boolean
+  ot_window_minutes: number
+  sync_delay_minutes: number
+  ot_rate: number | null
 }
 
 export interface AttendanceRule extends JsonRecord {
+  monthly_late_allowance?: number
+  shift_policies?: Partial<Record<'day' | 'night', ShiftAttendancePolicy>>
   company_id: Id
   effective_date: string
   rounding_minutes: number
@@ -537,6 +568,10 @@ export interface AttendanceDay extends JsonRecord {
   ot_reviewed?: boolean
   ot_pending?: boolean
   target_pending?: boolean
+  late_allowance_used?: number
+  late_allowance_remaining?: number
+  departure_status?: string
+  departure_deduction?: Numeric
   deductible_minutes?: number
   no_pay_rate?: Numeric
   overtime_amount: Numeric
@@ -550,6 +585,7 @@ export interface AttendanceDay extends JsonRecord {
 }
 
 export interface AttendanceHistoryEntry {
+  departure_status?: string | null
   id: Id
   employee_id?: Id
   work_date: string
@@ -661,6 +697,7 @@ export interface AttendanceFingerprintScan {
 }
 
 export interface AttendancePunchPair {
+  departure_status?: string | null
   id: Id
   employee_id: Id
   employee_name: string
