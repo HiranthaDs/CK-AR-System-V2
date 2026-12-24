@@ -36,6 +36,7 @@ GET /attendance/punch-pairs
 POST /attendance/import
 POST /attendance/heartbeat
 GET /attendance/monitor
+GET /attendance/sync-status
 POST /attendance/monitor
 POST /attendance/punches/:id/resolve
 GET /attendance/fingerprint/settings

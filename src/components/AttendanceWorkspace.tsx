@@ -110,7 +110,7 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
       {section === 'deductions' && <AttendanceDeductionRegister company={company} year={year}
         supervisor={supervisor} canWrite={canWrite} onEdit={onEdit} onCreate={() => onCreate()} />}
       {section === 'days' && <AttendanceRecords key={company+':'+year} company={company} year={year}
-        canWrite={canWrite} supervisor={supervisor} enabled={!!settings && settings.mode !== 'off'} onEdit={onEdit} onCreate={onCreate} />}
+        canWrite={canWrite} supervisor={supervisor} enabled={!!settings && settings.mode !== 'off'} effectiveDate={settings?.effective_date} onEdit={onEdit} onCreate={onCreate} />}
       {section === 'punches' && (
         <>
           <FingerprintPunchSuggestions key={company + ':' + year} company={company} year={year} canWrite={canWrite} onOpen={onCreate} canPrepare={canWrite && supervisor} autoPrepare={settings?.auto_prepare === true} />

@@ -400,6 +400,27 @@ for (const method of ['GET','POST']) {
   })
 }
 
+// Attendance reviewers only need the sync state of their company's configured device.
+add('GET', '/attendance/sync-status', { permissions: attendanceAccess, anyPermission: true }, async (ctx) => {
+  const settings = await ctx.gateway.selectPage('fingerprint_sync_settings', {
+    token: ctx.principal.token, companyId: ctx.principal.companyId, requestId: ctx.requestId,
+    page: 1, pageSize: 1, select: 'device_id', order: 'company_id.asc', filters: [],
+  })
+  const device = settings.items[0]?.device_id
+  if (!device) return { body: { ready: false } }
+  const reports = await ctx.gateway.serviceRpc('erp_collector_monitor', {
+    p_device: device, p_actor: ctx.principal.userId, p_action: 'read',
+  }, { requestId: ctx.requestId, retrySafe: true })
+  const report = reports?.find(row => row.device === device)
+  const health = report?.health
+  const now = Date.now()
+  const fresh = (stamp, limit) => now - Date.parse(stamp) >= 0 && now - Date.parse(stamp) <= limit
+  const ready = Boolean(health?.configured && health.enabled && !report.paused &&
+    fresh(report.reported, 60000) && fresh(health.lastTraffic, 90000) &&
+    !health.lastError && health.pending === 0 && health.failed === 0)
+  return { body: { ready } }
+})
+
 const fingerprintLease = { id: z.uuid(), lease_id: z.uuid() }
 const fingerprintCollector = z.discriminatedUnion('action', [
   z.object({ action: z.literal('claim'), device_id: attendanceDevice }).strict(),
@@ -825,6 +846,15 @@ for (const [path, operation, permission, schema] of attendanceActions) {
   add('POST', '/attendance/' + path, { permissions: [permission] }, async (ctx) => {
     const data = body(ctx, schema)
     if (ctx.params.id) data.id = requireUuid(ctx.params.id)
+    if (operation === 'bulk_absence') {
+      // A delayed punch can arrive while the confirmation dialog is open.
+      const existing = await ctx.gateway.selectPage('attendance_history', {
+        token: ctx.principal.token, companyId: ctx.principal.companyId, requestId: ctx.requestId,
+        page: 1, pageSize: 1, select: 'id', order: 'id.asc',
+        filters: [f('work_date','eq',data.work_date), f('employee_id','in',data.employee_ids.join(','))],
+      })
+      if (existing.items.length) throw new ApiError(409, 'Attendance or scans arrived for a selected employee. Refresh and review the list.', {code:'attendance_changed'})
+    }
     return { body: await execute(ctx, 'attendance.' + operation, data) }
   })
 }

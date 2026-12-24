@@ -105,14 +105,16 @@ export function BulkAttendance({
   onClose,
   mode = 'absence',
   initialEmployee,
+  initialSelection,
 }: {
   date: string
   employees: Employee[]
   onClose: () => void
   mode?: 'absence' | 'shift'
   initialEmployee?: string | undefined
+  initialSelection?: string[] | undefined
 }) {
-  const [selected, setSelected] = useState<string[]>(initialEmployee ? [initialEmployee] : [])
+  const [selected, setSelected] = useState<string[]>(initialSelection ?? (initialEmployee ? [initialEmployee] : []))
   const [choice, setChoice] = useState('absent')
   const [shift, setShift] = useState('day')
   const [notice, setNotice] = useState('')
@@ -125,7 +127,7 @@ export function BulkAttendance({
   const visible = employees.filter((e) =>
     [e.name, e.employee_no].some((value) => value?.toLowerCase().includes(search.trim().toLowerCase())),
   )
-  function submit() {
+  function submit(reported = notice === 'yes') {
     if (scheduling)
       save.mutate(
         selectedStaff.map((e) => ({
@@ -149,11 +151,39 @@ export function BulkAttendance({
               employee_ids: selected,
               work_date: date,
               attendance_choice: choice,
-              absence_notice: choice === 'absent' ? notice === 'yes' : null,
+              absence_notice: choice === 'absent' ? reported : null,
             }),
         },
       ])
   }
+  if (initialSelection)
+    return (
+      <Dialog open title="Review detected absence" description={shortDate(date)} onClose={onClose} closeDisabled={save.isPending}>
+        <div className="form-stack">
+          <strong>{selected.length} selected · No attendance recorded</strong>
+          <div className="attendance-bulk-list">
+            {selectedStaff.map((e) => (
+              <div key={e.id}>
+                {e.name} · {e.employee_no}
+              </div>
+            ))}
+          </div>
+          <p>Check leave, holidays and delayed scans. Confirming absence can change leave balances and payroll deductions.</p>
+          {changed ? (
+            <p role="alert">Attendance or sync status changed. Close and review the refreshed records.</p>
+          ) : (
+            <div className="row-actions">
+              <Button disabled={save.isPending} onClick={() => submit(true)}>
+                Confirm reported absence
+              </Button>
+              <Button disabled={save.isPending} variant="secondary" onClick={() => submit(false)}>
+                Confirm unreported absence
+              </Button>
+            </div>
+          )}
+        </div>
+      </Dialog>
+    )
   return (
     <Dialog
       open
@@ -199,7 +229,7 @@ export function BulkAttendance({
               >
                 Back
               </Button>
-              <Button loading={save.isPending} disabled={changed} onClick={submit}>
+              <Button loading={save.isPending} disabled={changed} onClick={() => submit()}>
                 Confirm changes
               </Button>
             </div>

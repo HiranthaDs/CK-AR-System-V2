@@ -32,11 +32,15 @@ const day = {
 } as AttendanceDay
 
 afterEach(() => {
+  vi.useRealTimers()
   cleanup()
   vi.restoreAllMocks()
 })
 
 function mount(rows: AttendanceHistoryEntry[], supervisor = true) {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-24T14:00:00Z'))
+  vi.spyOn(api, 'get').mockResolvedValue({ ready: true })
   vi.spyOn(api, 'list').mockImplementation((path, query) => {
     const items =
       path === '/employees'
@@ -125,12 +129,39 @@ describe('attendance records', () => {
       reason: 'Verified',
     })
   })
+  it('detects a finished unrecorded shift without posting an absence, then removes it on a late scan', async () => {
+    const rows: AttendanceHistoryEntry[] = []
+    const post = vi.spyOn(api, 'post').mockResolvedValue({})
+    const { user } = mount(rows)
+    expect(await screen.findByText('Absent · Pending approval')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Absent 0' })).toBeInTheDocument()
+    rows.push(base)
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    await screen.findByText('8h 25m')
+    expect(screen.queryByText('Absent · Pending approval')).not.toBeInTheDocument()
+    expect(post).not.toHaveBeenCalled()
+  })
+  it('asks the supervisor to verify the selected employee before recording a detected absence', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({})
+    const { user } = mount([])
+    await user.click(await screen.findByRole('button', { name: 'Review absence' }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByText(/Nimal Silva/)).toBeInTheDocument()
+    expect(post).not.toHaveBeenCalled()
+    await user.click(dialog.getByRole('button', { name: 'Confirm reported absence' }))
+    expect(post).toHaveBeenCalledWith('/attendance/bulk-absence', {
+      employee_ids: ['staff'],
+      work_date: '2026-12-24',
+      attendance_choice: 'absent',
+      absence_notice: true,
+    })
+  })
   it('confirms the date and employee before a bulk absence', async () => {
     const post = vi.spyOn(api, 'post').mockResolvedValue({})
     const { user } = mount([])
     await user.click(await screen.findByRole('button', { name: 'Bulk absence' }))
     await user.selectOptions(screen.getByLabelText('Was the absence reported?'), 'yes')
-    await user.click(screen.getByRole('checkbox', { name: /Nimal Silva/ }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('checkbox', { name: /Nimal Silva/ }))
     await user.click(screen.getByRole('button', { name: /Review 1 employees/ }))
     expect(post).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Confirm changes' }))

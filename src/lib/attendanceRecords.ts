@@ -1,3 +1,4 @@
+import { absenceLabels, type Detection } from './absenceDetection'
 import { api } from './api'
 import { endOfMonth, format, startOfWeek, subDays } from 'date-fns'
 import type { AttendanceHistoryEntry, Employee, EmployeeShiftRoster } from '../types/api'
@@ -37,6 +38,11 @@ export const filters = {
   half: 'Half day',
   no_pay: 'No Pay',
   locked: 'Locked',
+  detected: 'Possible / pending absence',
+  verify: 'Verification required',
+  waiting: 'Waiting for IN',
+  upcoming: 'Not started',
+  off: 'Day off',
 }
 export type RecordFilter = keyof typeof filters
 export const summaryFilters = ['all', 'present', 'absent', 'late', 'ot', 'pending'] as const
@@ -98,6 +104,11 @@ export function describeRecord(row: AttendanceHistoryEntry, employee?: Employee,
           ? 'warning'
           : 'success'
   const matches: Record<RecordFilter, boolean> = {
+    detected: false,
+    verify: false,
+    waiting: false,
+    upcoming: false,
+    off: false,
     all: true,
     present: !absent && !leave && !!row.in_time,
     absent: absent && !leave,
@@ -159,4 +170,44 @@ export function describeRecord(row: AttendanceHistoryEntry, employee?: Employee,
     deductionType: day ? 'Recorded' : estimate?.amount != null ? 'Estimate' : scan ? 'Pending' : '—',
   } as const
 }
-export type AttendanceRecord = ReturnType<typeof describeRecord>
+export type AttendanceRecord = Omit<ReturnType<typeof describeRecord>, 'status' | 'tone'> & {
+  status: string
+  tone: 'success' | 'warning' | 'danger' | 'purple' | 'info' | 'neutral'
+  detection?: Detection
+}
+
+export function describeDetection(detection: Detection): AttendanceRecord {
+  const { employee, date, state, shift } = detection
+  const base = describeRecord(
+    {
+      id: 'scheduled:' + employee.id + ':' + date,
+      employee_id: employee.id,
+      employee_name: employee.name,
+      work_date: date,
+      in_time: null,
+      out_time: null,
+      is_absent: false,
+      is_late: false,
+      attendance: null,
+    },
+    employee,
+  )
+  const detected = state === 'possible' || state === 'approval' || state === 'verify'
+  return {
+    ...base,
+    detection,
+    shift,
+    status: absenceLabels[state],
+    tone:
+      state === 'approval' ? 'danger' : detected || state === 'unassigned' ? 'warning' : state === 'waiting' ? 'info' : 'neutral',
+    matches: {
+      ...base.matches,
+      detected,
+      off: state === 'off',
+      waiting: state === 'waiting',
+      upcoming: state === 'upcoming',
+      verify: state === 'verify',
+      pending: detected || state === 'unassigned',
+    },
+  }
+}

@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Download, RefreshCw, Ellipsis } from 'lucide-react'
-import { localPunchTime, deductibleHours } from '../../lib/attendance'
+import { api } from '../../lib/api'
+import { detectMissingAttendance } from '../../lib/absenceDetection'
+import { localPunchTime, shiftCalendarDate, deductibleHours } from '../../lib/attendance'
 import {
   readAttendanceRows,
   describeRecord,
+  describeDetection,
   filters,
   periods,
   recordRange,
@@ -14,7 +17,15 @@ import {
   type RecordFilter,
 } from '../../lib/attendanceRecords'
 import { money, shortDate } from '../../lib/format'
-import type { AttendanceDay, AttendanceHistoryEntry, AttendancePunchPair, Employee, EmployeeShiftRoster } from '../../types/api'
+import type {
+  AttendanceDay,
+  AttendanceRule,
+  ShiftSettings,
+  AttendanceHistoryEntry,
+  AttendancePunchPair,
+  Employee,
+  EmployeeShiftRoster,
+} from '../../types/api'
 import type { AttendancePrefill } from '../AttendanceWorkspace'
 import { Dialog } from '../Dialog'
 import { Badge, Button, EmptyState, ErrorState, Field, Input, LoadingState, Pagination } from '../UI'
@@ -29,6 +40,7 @@ interface Props {
   supervisor: boolean
   canWrite: boolean
   enabled: boolean
+  effectiveDate?: string | undefined
   onEdit: (day: AttendanceDay) => void
   onCreate: (prefill?: AttendancePrefill) => void
 }
@@ -134,6 +146,7 @@ export function AttendanceRecords({ company, year, ...props }: Props) {
     queryKey: ['employees', company, 'attendance-directory'],
     queryFn: ({ signal }) => readAttendanceRows<Employee>('/employees', { fields: 'attendance' }, signal),
     staleTime: 60000,
+    refetchInterval: props.enabled ? 60000 : false,
   })
   function choosePeriod(label: Period) {
     if (label === 'Custom') {
@@ -212,7 +225,19 @@ interface ListProps extends Omit<Props, 'year'> {
   staff: Employee[]
 }
 
-function RecordList({ company, from, to, today, staff, supervisor, canWrite, enabled, onEdit, onCreate }: ListProps) {
+function RecordList({
+  company,
+  from,
+  to,
+  today,
+  staff,
+  supervisor,
+  canWrite,
+  enabled,
+  effectiveDate,
+  onEdit,
+  onCreate,
+}: ListProps) {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<RecordFilter>('all')
   const [shift, setShift] = useState('')
@@ -221,30 +246,69 @@ function RecordList({ company, from, to, today, staff, supervisor, canWrite, ena
   const [detailId, setDetailId] = useState('')
   const [review, setReview] = useState<AttendanceDay | null>(null)
   const [scan, setScan] = useState<AttendanceHistoryEntry | null>(null)
-  const [bulk, setBulk] = useState<{ mode: 'absence' | 'shift'; employee?: string } | null>(null)
+  const [bulk, setBulk] = useState<{ mode: 'absence' | 'shift'; employee?: string; date?: string; candidates?: string[] } | null>(
+    null,
+  )
   const [overtime, setOvertime] = useState<AttendanceDay[]>([])
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState(false)
   const range = { from_date: from, to_date: to }
-  const live = from <= today && today <= to && from === to
+  const detectFrom = effectiveDate && effectiveDate > from ? effectiveDate : from
+  const detecting = enabled && detectFrom <= to && detectFrom <= today
+  const live = from === to && (from === today || (detecting && from === shiftCalendarDate(today, -1440)))
+  const poll = live ? 15000 : false
+  const schedule = useQuery({
+    queryKey: ['attendance-rules', company, 'absence', to],
+    enabled: detecting,
+    queryFn: ({ signal }) => readAttendanceRows<AttendanceRule>('/attendance/rules', { to_date: to }, signal),
+  })
+  const shifts = useQuery({
+    queryKey: ['shift-settings', company, 'absence'],
+    enabled: detecting,
+    queryFn: ({ signal }) => api.list<ShiftSettings>('/shift-settings', { page_size: 1 }, signal),
+  })
+  const sync = useQuery({
+    queryKey: ['attendance-sync-status', company],
+    enabled: detecting,
+    queryFn: ({ signal }) => api.get<{ ready: boolean }>('/attendance/sync-status', undefined, signal),
+    refetchInterval: poll,
+    retry: false,
+  })
   const history = useQuery({
     queryKey: ['attendance-history', company, 'records', from, to],
     queryFn: ({ signal }) => readAttendanceRows<AttendanceHistoryEntry>('/attendance/history', range, signal),
-    refetchInterval: live ? 15000 : false,
+    refetchInterval: poll,
   })
   const roster = useQuery({
     queryKey: ['attendance-roster', company, 'records', from, to],
     queryFn: ({ signal }) => readAttendanceRows<EmployeeShiftRoster>('/attendance/roster', range, signal),
+    refetchInterval: poll,
   })
-  const data = useMemo(() => {
+  const ready = sync.isSuccess && sync.data?.ready === true && !sync.isPaused && !history.isPaused
+  const canDetect = detecting && history.isSuccess && roster.isSuccess && shifts.isSuccess && schedule.isSuccess
+  const data = useMemo<AttendanceRecord[]>(() => {
     const directory = new Map(staff.map((e) => [e.id, e]))
     const assignments = new Map(roster.data?.map((r) => [r.employee_id + ':' + r.work_date, r]))
-    return (
-      history.data?.map((row) =>
-        describeRecord(row, directory.get(row.employee_id ?? ''), assignments.get(row.employee_id + ':' + row.work_date)),
-      ) ?? []
+    const rows = history.data ?? []
+    const actual = rows.map((row) =>
+      describeRecord(row, directory.get(row.employee_id ?? ''), assignments.get(row.employee_id + ':' + row.work_date)),
     )
-  }, [history.data, staff, roster.data])
+    if (!canDetect) return actual
+    const now = localPunchTime(new Date(history.dataUpdatedAt).toISOString())
+    const missing = detectMissingAttendance({
+      from: detectFrom,
+      to,
+      today: now.date,
+      time: now.time,
+      ready,
+      staff,
+      assignments,
+      rules: schedule.data ?? [],
+      shifts: shifts.data?.items[0],
+      recorded: new Set(rows.map((row) => row.employee_id + ':' + row.work_date)),
+    })
+    return [...actual, ...missing.reverse().map(describeDetection)]
+  }, [history.data, history.dataUpdatedAt, staff, roster.data, canDetect, detectFrom, to, ready, schedule.data, shifts.data])
   const query = search.trim().toLowerCase()
   const matches = data.filter(
     (r) =>
@@ -262,7 +326,12 @@ function RecordList({ company, from, to, today, staff, supervisor, canWrite, ena
   const chosen = filtered.filter((r) => ids.has(r.row.id))
   const eligible = chosen.flatMap((r) => (r.day?.ot_pending && !r.matches.locked ? [r.day] : []))
   const detail = data.find((r) => r.row.id === detailId)
-  const recorded = new Set(data.map((r) => r.row.employee_id))
+  const recorded = new Set(history.data?.map((r) => r.employee_id))
+  const candidates = chosen.flatMap((r) => (r.detection?.state === 'approval' ? [r.detection.employee.id] : []))
+  const bulkDate = bulk?.date ?? from
+  const approvedCandidates = new Set(
+    data.flatMap((r) => (r.detection?.state === 'approval' && r.row.work_date === bulkDate ? [r.detection.employee.id] : [])),
+  )
   const saved = new Set(data.filter((r) => r.day).map((r) => r.row.employee_id))
   const active = staff.filter(
     (e) => e.status === 'active' && (!e.joined_date || e.joined_date <= from) && (!e.left_date || e.left_date >= from),
@@ -311,37 +380,48 @@ function RecordList({ company, from, to, today, staff, supervisor, canWrite, ena
     const assign =
       !matches.locked &&
       supervisor &&
-      row.fingerprint_status === 'shift_required' &&
+      (row.fingerprint_status === 'shift_required' || r.detection?.state === 'unassigned') &&
       row.employee_id &&
       single &&
       active.some((e) => e.id === row.employee_id)
-    const primary = assign ? (
-      <Button
-        size="small"
-        onClick={() => {
-          setDetailId('')
-          setBulk({ mode: 'shift', employee: row.employee_id! })
-        }}
-      >
-        Set shift
-      </Button>
-    ) : editable && r.canConfirm ? (
-      <Button size="small" onClick={() => openAction(r, 'scan')}>
-        {row.out_time ? 'Review scans' : 'Mark OUT'}
-      </Button>
-    ) : manual ? (
-      <Button size="small" onClick={() => openAction(r, 'manual')}>
-        {row.in_time ? 'Add OUT' : row.out_time ? 'Add IN' : 'Add times'}
-      </Button>
-    ) : editable && day?.target_pending && !panel ? (
-      <Button size="small" onClick={() => openAction(r, 'edit')}>
-        Set target
-      </Button>
-    ) : reviewable && (panel || matches.pending) ? (
-      <Button size="small" onClick={() => openAction(r, 'review')}>
-        {day.ot_pending ? 'Review OT' : 'Review'}
-      </Button>
-    ) : null
+    const primary =
+      editable && r.detection?.state === 'approval' ? (
+        <Button
+          size="small"
+          onClick={() => {
+            setDetailId('')
+            setBulk({ mode: 'absence', date: row.work_date, candidates: [r.detection!.employee.id] })
+          }}
+        >
+          Review absence
+        </Button>
+      ) : assign ? (
+        <Button
+          size="small"
+          onClick={() => {
+            setDetailId('')
+            setBulk({ mode: 'shift', employee: row.employee_id! })
+          }}
+        >
+          Set shift
+        </Button>
+      ) : editable && r.canConfirm ? (
+        <Button size="small" onClick={() => openAction(r, 'scan')}>
+          {row.out_time ? 'Review scans' : 'Mark OUT'}
+        </Button>
+      ) : manual ? (
+        <Button size="small" onClick={() => openAction(r, 'manual')}>
+          {row.in_time ? 'Add OUT' : row.out_time ? 'Add IN' : 'Add times'}
+        </Button>
+      ) : editable && day?.target_pending && !panel ? (
+        <Button size="small" onClick={() => openAction(r, 'edit')}>
+          Set target
+        </Button>
+      ) : reviewable && (panel || matches.pending) ? (
+        <Button size="small" onClick={() => openAction(r, 'review')}>
+          {day.ot_pending ? 'Review OT' : 'Review'}
+        </Button>
+      ) : null
     return (
       <div className="record-actions">
         {primary}
@@ -389,6 +469,11 @@ function RecordList({ company, from, to, today, staff, supervisor, canWrite, ena
           onClick={() => {
             void history.refetch()
             void roster.refetch()
+            if (detecting) {
+              void shifts.refetch()
+              void schedule.refetch()
+              void sync.refetch()
+            }
           }}
         >
           Refresh
@@ -396,6 +481,25 @@ function RecordList({ company, from, to, today, staff, supervisor, canWrite, ena
         {single && !!active.length && <small>{active.length} active staff</small>}
       </div>
       {roster.isError && <small role="alert">Roster unavailable. Some shifts may show employee defaults.</small>}
+      {detecting && (schedule.isError || shifts.isError || roster.isError) && (
+        <small role="alert">Automatic absence checks unavailable. Refresh to retry.</small>
+      )}
+      {canDetect && (
+        <div className="row-actions">
+          <Button
+            size="small"
+            variant={filter === 'detected' ? 'primary' : 'secondary'}
+            onClick={() => changeFilter(filter === 'detected' ? 'all' : 'detected')}
+          >
+            Missing attendance ({matches.filter((r) => r.matches.detected).length})
+          </Button>
+          <small>
+            {!ready
+              ? 'Fingerprint sync unverified. Check scans before confirming absences.'
+              : 'Automatic checks · Only confirmed absences count toward payroll.'}
+          </small>
+        </div>
+      )}
       <div className="attendance-metrics">
         {summaryFilters.map((key) => (
           <button
@@ -479,6 +583,11 @@ function RecordList({ company, from, to, today, staff, supervisor, canWrite, ena
       {!!chosen.length && (
         <div className="row-actions">
           <strong>{chosen.length} selected</strong>
+          {single && supervisor && canWrite && candidates.length > 0 && (
+            <Button size="small" disabled={candidates.length > 100} onClick={() => setBulk({ mode: 'absence', candidates })}>
+              Review absences ({candidates.length})
+            </Button>
+          )}
           {supervisor && !!eligible.length && (
             <Button size="small" onClick={() => setOvertime(eligible)}>
               Review OT ({eligible.length})
@@ -564,7 +673,8 @@ function RecordList({ company, from, to, today, staff, supervisor, canWrite, ena
                     <td data-label="Work hours">{r.hours}</td>
                     <td data-label="Status">
                       <Badge tone={r.tone}>{r.status}</Badge>
-                      {matches.pending && !/review|missing|required/i.test(r.status) && (
+                      {r.detection && <small className="table-subtext">{r.detection.schedule}</small>}
+                      {!r.detection && matches.pending && !/review|missing|required/i.test(r.status) && (
                         <small className="table-subtext">Needs review</small>
                       )}
                     </td>
@@ -608,8 +718,13 @@ function RecordList({ company, from, to, today, staff, supervisor, canWrite, ena
         <BulkAttendance
           mode={bulk.mode}
           initialEmployee={bulk.employee}
-          date={from}
-          employees={active.filter((e) => !recorded.has(e.id) || (bulk.mode === 'shift' && !saved.has(e.id)))}
+          initialSelection={bulk.candidates}
+          date={bulkDate}
+          employees={
+            bulk.candidates
+              ? staff.filter((e) => bulk.candidates!.includes(e.id) && approvedCandidates.has(e.id))
+              : active.filter((e) => !recorded.has(e.id) || (bulk.mode === 'shift' && !saved.has(e.id)))
+          }
           onClose={() => setBulk(null)}
         />
       )}
@@ -662,6 +777,11 @@ function RecordDetails({
           {matches.locked && <Badge>Locked by payroll</Badge>}
           {row.fingerprint_status && <Badge>{punchPairLabels[row.fingerprint_status]}</Badge>}
         </div>
+        {r.detection && (
+          <small>
+            Schedule · {r.detection.schedule}. No attendance recorded. Check leave, holidays and delayed scans before confirming.
+          </small>
+        )}
         <dl>
           <dt>Shift</dt>
           <dd>
