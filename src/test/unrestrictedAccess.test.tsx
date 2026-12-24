@@ -228,6 +228,7 @@ describe('permission-scoped workspace access', () => {
         </ToastProvider>
       </QueryClientProvider>,
     )
+    await user.click(await screen.findByRole('button', { name: 'Settings' }))
     await user.click(await screen.findByRole('button', { name: 'Device management' }))
     expect(await screen.findByText('TEST-RS9N')).toBeInTheDocument()
     expect(screen.getByText(/ERP employees 3/)).toBeInTheDocument()
@@ -305,13 +306,19 @@ describe('permission-scoped workspace access', () => {
     expect(within(row).getByText('17:30')).toBeInTheDocument()
     expect(within(row).queryByRole('button', { name: 'Review' })).not.toBeInTheDocument()
     const checkedIn = screen.getByRole('row', { name: /Checked-in Employee/ })
-    expect(within(checkedIn).getByText('Present · Pending review')).toBeInTheDocument()
+    expect(within(checkedIn).getByText('Working')).toBeInTheDocument()
     expect(within(checkedIn).getByText('08:25')).toBeInTheDocument()
-    expect(within(checkedIn).getByText('Waiting for OUT')).toBeInTheDocument()
-    expect(list).toHaveBeenCalledWith('/attendance/history', expect.objectContaining({ kind: 'all' }), expect.any(AbortSignal))
-
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Show entries' }), 'present')
-    await waitFor(() => expect(list).toHaveBeenCalledWith('/attendance/history', expect.objectContaining({ kind: 'present' }), expect.any(AbortSignal)))
+    expect(screen.getByRole('button', { name: /Need review 0/ })).toBeInTheDocument()
+    expect(list).toHaveBeenCalledWith('/attendance/history', expect.objectContaining({ page_size: 100 }), expect.any(AbortSignal))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Show entries' }), 'working')
+    expect(screen.queryByRole('row', {name: /On-time Employee/})).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', {name: 'Checked-in Employee'}))
+    const details = screen.getByRole('dialog')
+    expect(within(details).getByText('Waiting for OUT')).toBeInTheDocument()
+    expect(within(details).getByText('Fingerprint history')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', {name: /Present 2/}))
+    expect(screen.getByRole('row', {name: /On-time Employee/})).toBeInTheDocument()
   })
 
   it('prefills Daily Work from a suggested pair without manually selecting scans', async () => {
@@ -344,6 +351,7 @@ describe('permission-scoped workspace access', () => {
       </QueryClientProvider>,
     )
 
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
     await user.click(screen.getByRole('button', { name: 'Fingerprint punches' }))
     const missing = await screen.findByRole('row', { name: /Missing Checkout/ })
     expect(within(missing).getByText('Missing OUT')).toBeInTheDocument()

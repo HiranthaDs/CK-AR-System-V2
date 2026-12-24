@@ -1,17 +1,17 @@
-import { ClipboardCheck, Fingerprint, LogOut, Pencil, UserRoundSearch } from 'lucide-react'
+import { ClipboardCheck, Pencil, UserRoundSearch } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
-import { attendanceLabel, attendanceTone, attendanceRuleForDate, deductibleHours, fingerprintConnection, fingerprintUidRange, formatFingerprintUid, localPunchTime, shiftCalendarDate, shiftTimeline, parseFingerprintUid } from '../lib/attendance'
+import { attendanceLabel, attendanceRuleForDate, deductibleHours, fingerprintConnection, fingerprintUidRange, formatFingerprintUid, localPunchTime, parseFingerprintUid } from '../lib/attendance'
 import { localIsoDate, money, numberValue, shortDate } from '../lib/format'
-import type { AttendanceDay, AttendanceHistoryEntry, AttendancePunch, AttendancePunchPair, AttendanceReconciliationPreview, AttendanceSettings, Employee, FingerprintAssignment, FingerprintDeviceManagement, FingerprintSyncSettings, MutationReceipt } from '../types/api'
+import type { AttendanceDay, AttendancePunch, AttendancePunchPair, AttendanceReconciliationPreview, AttendanceSettings, Employee, FingerprintAssignment, FingerprintDeviceManagement, FingerprintSyncSettings, MutationReceipt } from '../types/api'
 import { useToast } from './Toast'
 import { Dialog } from './Dialog'
 import { FingerprintConnectionStatus } from './FingerprintConnectionStatus'
 import { RemoteSelect } from './RemoteSelect'
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Input, LoadingState, Pagination, SectionTitle, TableWrap } from './UI'
 
-import { ScanDecision } from './attendance/ScanDecision'
+import { AttendanceRecords } from './attendance/AttendanceRecords'
 import { AttendanceReview } from './attendance/AttendanceReview'
 import { AttendanceRulesEditor, AttendanceOverview, AttendanceApprovals, ShiftRoster, punchPairLabels, useAttendanceRules } from './attendance/AttendanceOperations'
 
@@ -24,7 +24,7 @@ export interface AttendancePrefill {
   inTime: string
   outDate: string
   outTime: string
-  punchIds: string[]
+  punchIds?: string[]
   scheduledShift?: 'day' | 'night' | undefined
 }
 
@@ -50,21 +50,24 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
   onCreate: (prefill?: AttendancePrefill) => void
 }) {
   const [section, setSection] = useState('days')
-  const [filter, setFilter] = useState('all')
   const [page, setPage] = useState(1)
-  const [reviewing, setReviewing] = useState<AttendanceDay | null>(null)
-  const [decision, setDecision] = useState<{ company: string; row: AttendanceHistoryEntry } | null>(null)
+  const groups: {label:string;tabs:[string,string][]}[] = [
+    {label:'Attendance records', tabs:[['days','Records']]},
+    {label:'Approvals', tabs:[['approvals','Pending approvals'],['deductions','Late & No Pay']]},
+    {label:'Reports', tabs:[['overview','Overview']]},
+    {label:'Shifts', tabs:[['roster','Shift roster']]},
+    {label:'Settings', tabs:[['punches','Fingerprint punches'],['device-management','Device management'],['setup','Setup']]},
+  ]
+  if (!admin && !supervisor) groups.splice(3,2,{label:'Fingerprint punches',tabs:[['punches','Fingerprint punches']]})
+  const active = groups.find(group=>group.tabs.some(([key])=>key===section))
+  function navigate(next: string) {
+    setSection(next)
+    setPage(1)
+    setSelected([])
+  }
   const [selected, setSelected] = useState<AttendancePunch[]>([])
   const [unmappedOnly, setUnmappedOnly] = useState(false)
   const [resolving, setResolving] = useState<AttendancePunch | null>(null)
-  const days = useQuery({
-    queryKey: ['attendance-history', company, year, page, filter],
-    queryFn: ({ signal }) => api.list<AttendanceHistoryEntry>('/attendance/history', {
-      from_date: year + '-01-01', to_date: year + '-12-31', page, page_size: 25, kind: filter,
-    }, signal),
-    enabled: section === 'days',
-    refetchInterval: 15_000,
-  })
   const punches = useQuery({
     queryKey: ['attendance-punches', company, page, unmappedOnly],
     queryFn: ({ signal }) => api.list<AttendancePunch>('/attendance/punches', { page, page_size: 25, unmapped: unmappedOnly || undefined }, signal),
@@ -87,15 +90,17 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
     <Card>
       <SectionTitle title="Attendance" actions={canWrite ? <Button onClick={() => onCreate()}>Record Daily Work</Button> : undefined} />
       {groupAdmin && <FingerprintConnectionStatus company={company} />}
-      <div className="row-actions">
-        {['days', 'overview', 'approvals', 'deductions', 'punches', ...(admin || supervisor ? ['roster', 'device-management', 'setup'] : [])].map((option) => (
-          <Button key={option} size="small" variant={section === option ? 'primary' : 'secondary'}
-            onClick={() => { setSection(option); setPage(1) }}>
-            {option === 'days' ? 'Attendance records' : option === 'overview' ? 'Overview' : option === 'approvals' ? 'Approvals' : option === 'deductions' ? 'Late & No Pay' : option === 'punches' ? 'Fingerprint punches'
-              : option === 'device-management' ? 'Device management' : option === 'roster' ? 'Shift roster' : 'Setup'}
-          </Button>
-        ))}
-      </div>
+      <nav className="attendance-nav" aria-label="Attendance sections">
+        <select className="input attendance-mobile" aria-label="Section" value={active?.tabs[0]?.[0]} onChange={event=>navigate(event.target.value)}>
+          {groups.map(group=><option key={group.label} value={group.tabs[0]![0]}>{group.label}</option>)}
+        </select>
+        {groups.map(group => <Button key={group.label} size="small" aria-pressed={active === group}
+          variant={active === group ? 'primary' : 'ghost'} onClick={()=>navigate(group.tabs[0]![0])}>{group.label}</Button>)}
+      </nav>
+      {active && active.tabs.length > 1 && <div className="row-actions">
+        {active.tabs.map(([key,label])=><Button key={key} size="small" variant={section===key?'primary':'secondary'}
+          aria-pressed={section===key} onClick={()=>navigate(key)}>{label}</Button>)}
+      </div>}
       {section === 'device-management' && <FingerprintDeviceManagement company={company} admin={admin} supervisor={supervisor} groupAdmin={groupAdmin} />}
       {section === 'roster' && <ShiftRoster company={company} year={year} supervisor={supervisor} />}
       {section === 'setup' && <AttendanceSetup company={company} companyCode={companyCode} year={year} admin={admin} supervisor={supervisor}
@@ -104,74 +109,8 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
       {section === 'approvals' && <AttendanceApprovals company={company} year={year} supervisor={supervisor} canWrite={canWrite} onEdit={onEdit} />}
       {section === 'deductions' && <AttendanceDeductionRegister company={company} year={year}
         supervisor={supervisor} canWrite={canWrite} onEdit={onEdit} onCreate={() => onCreate()} />}
-      {section === 'days' && (
-        <>
-          <Field label="Show entries">
-            <select className="input" value={filter} onChange={(event) => { setFilter(event.target.value); setPage(1) }}>
-              <option value="all">All attendance</option><option value="present">Present</option><option value="late">Late</option>
-              <option value="no_pay">No Pay</option><option value="pending">Pending review</option><option value="ot">Overtime</option>
-            </select>
-          </Field>
-          {days.isLoading ? <LoadingState /> : days.isError ? <ErrorState error={days.error} onRetry={() => void days.refetch()} />
-          : !days.data?.items.length ? <EmptyState title="No attendance entries" message="Daily Work entries for the selected filter will appear here." />
-          : <div className="attendance-records attendance-records--history"><table aria-label="Attendance records">
-            <thead><tr><th>Shift date</th><th>Employee</th><th>In / Out</th><th>Outcome</th><th>Late</th><th>OT</th><th>Deduction</th><th>Actions</th></tr></thead>
-            <tbody>{days.data.items.map((row) => {
-              const entry = row.attendance
-              const fingerprintPending = !!row.fingerprint_status
-              const absent = row.is_absent || entry?.choice === 'absent'
-              const late = entry?.late_minutes ?? row.preview_late_minutes
-              const preview = row.scan_preview
-              const estimate = preview?.options[preview.suggested]
-              const balance = entry?.late_allowance_remaining ?? preview?.balance
-              const last = row.scan_sequence?.at(-1)
-              const times = entry?.shift_start && entry.shift_end && row.in_time && row.out_time
-                ? shiftTimeline(row.in_time, row.out_time, entry.shift_start, entry.shift_end) : null
-              const outDate = times ? shiftCalendarDate(row.work_date, times.departure)
-                : last && row.out_time ? localPunchTime(last.at).date : undefined
-              const canConfirm = preview && row.employee_id && row.in_time && row.last_scan_at && last && last.id !== row.id
-              const outcome = entry ? attendanceLabel(entry) : fingerprintPending ? (row.departure_status === 'half_day' ? 'Half Day · Pending' : row.departure_status === 'early_out' ? 'Early Out · Pending' : row.preview_late_minutes ? 'Late · Pending' : row.in_time ? 'Present · Pending review' : 'Pending review') : row.is_absent ? 'Absent' : row.is_late ? 'Late' : 'Present'
-              return (
-                <tr key={row.id}>
-                  <td data-label="Shift date">{shortDate(row.work_date)}</td><td data-label="Employee"><strong>{row.employee_name}</strong></td>
-                  <td data-label="In / Out"><div className="attendance-time-pair"><PunchTime direction="in" date={times && times.arrival >= 1440 ? shiftCalendarDate(row.work_date, times.arrival) : undefined} time={row.in_time?.slice(0,5)} /><PunchTime direction="out" date={outDate !== row.work_date ? outDate : undefined} time={row.out_time?.slice(0,5)} pending={fingerprintPending && row.fingerprint_status !== 'ready' && row.fingerprint_status !== 'missing_out'} /></div></td>
-                  <td data-label="Outcome"><div><Badge tone={attendanceTone(row)}>{outcome}</Badge>
-                    {row.fingerprint_status && <small className="table-subtext">{punchPairLabels[row.fingerprint_status]}</small>}
-                    {fingerprintPending && <FingerprintScanDetails row={row} />}
-                    {fingerprintPending && !row.in_time && !row.out_time && !row.scan_sequence?.length && row.first_scan_at && <small className="table-subtext">
-                      Scan: {localPunchTime(row.first_scan_at).time}{row.last_scan_at ? ` / ${localPunchTime(row.last_scan_at).time}` : ''}
-                    </small>}
-                    {entry?.leave_remaining != null && entry.choice === 'absent' && <small className="table-subtext">{entry.leave_remaining} leave days left</small>}
-                    {entry?.target_pending && <small className="table-subtext">Daily target review required</small>}
-                    {entry?.reason && <small className="table-subtext">{entry.reason}</small>}
-                  </div></td>
-                  <td data-label="Late"><div>{!absent && late != null ? <Badge tone={late > 0 ? 'danger' : 'success'}>{late} min</Badge> : '—'}
-                    {!absent && entry && deductibleHours(entry) > 0 && <small className="table-subtext">{deductibleHours(entry)} h deductible</small>}
-                    {!absent && balance != null && <small className="table-subtext">{balance} min left</small>}
-                  </div></td>
-                  <td data-label="OT">{absent ? '—' : entry ? `${entry.ot_minutes} min${entry.ot_approved ? ' · approved' : entry.ot_reviewed ? ' · rejected' : entry.ot_pending ? ' · pending' : ''}` : row.preview_ot_minutes != null ? `${row.preview_ot_minutes} min · preview` : '—'}</td>
-                  <td data-label="Deduction"><div><strong className={numberValue(entry?.deduction ?? estimate?.amount) > 0 ? 'attendance-deduction-value' : undefined}>
-                    {entry ? money(entry.deduction) : estimate?.amount != null ? money(estimate.amount) : fingerprintPending ? 'Pending' : '—'}
-                    </strong>{estimate && <small className="table-subtext">{canConfirm ? 'If OUT ' + localPunchTime(last.at).time : 'Late only'}</small>}
-                    {entry?.claimed_payroll_id && <small className="table-subtext">Claimed by payroll</small>}
-                  </div></td>
-                  <td data-label="Actions"><div className="record-actions">
-                    {entry && !entry.claimed_payroll_id && <>
-                      {canWrite && supervisor && <Button size="small" icon={Pencil} onClick={() => onEdit(entry)}>Edit</Button>}
-                      {supervisor && <Button size="small" icon={ClipboardCheck} className="review-action" onClick={() => setReviewing(entry)}>Review</Button>}
-                    </>}
-                    {fingerprintPending && canWrite && supervisor && (canConfirm
-                      ? <Button size="small" variant={row.out_time ? 'primary' : 'success'} icon={row.out_time ? ClipboardCheck : LogOut} className={row.out_time ? 'review-action' : undefined} onClick={() => setDecision({ company, row })}>{row.out_time ? 'Review' : 'Mark as OUT'}</Button>
-                      : <Button size="small" variant="secondary" icon={Fingerprint} onClick={() => { setSection('punches'); setPage(1) }}>View scans</Button>)}
-                    {entry?.claimed_payroll_id ? 'Locked' : !supervisor || (!canWrite && fingerprintPending) ? 'View only' : null}
-                  </div></td>
-                </tr>
-              )
-            })}</tbody>
-          </table></div>}
-          {days.data && <Pagination page={page} pages={days.data.pages} total={days.data.total} onChange={setPage} />}
-        </>
-      )}
+      {section === 'days' && <AttendanceRecords key={company+':'+year} company={company} year={year}
+        canWrite={canWrite} supervisor={supervisor} enabled={!!settings && settings.mode !== 'off'} onEdit={onEdit} onCreate={onCreate} />}
       {section === 'punches' && (
         <>
           <FingerprintPunchSuggestions key={company + ':' + year} company={company} year={year} canWrite={canWrite} onOpen={onCreate} canPrepare={canWrite && supervisor} autoPrepare={settings?.auto_prepare === true} />
@@ -196,9 +135,7 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
           {punches.data && <Pagination page={page} pages={punches.data.pages} total={punches.data.total} onChange={setPage} />}
         </>
       )}
-      {decision?.company === company && decision.row.scan_preview && canWrite && supervisor && <ScanDecision row={decision.row} preview={decision.row.scan_preview} onClose={() => setDecision(null)} />}
       {resolving && <ResolvePunch key={resolving.id} punch={resolving} onClose={()=>setResolving(null)} />}
-      {reviewing && <AttendanceReview key={reviewing.id} row={reviewing} onClose={() => setReviewing(null)} />}
     </Card>
   )
 }

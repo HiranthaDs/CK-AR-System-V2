@@ -3065,7 +3065,7 @@ function DailyWorkDialog({
   const arrivalDate = shiftCalendarDate(workDate, timeline.arrival)
   const departureDate = shiftCalendarDate(workDate, timeline.departure)
   const checkingFingerprintShift = !!prefill && (recordEmployeeQuery.isLoading || shiftQuery.isLoading || rosterAssignment.isLoading)
-  const checkoutOutsideShift = !!prefill && !isAbsent && !checkingFingerprintShift && (
+  const checkoutOutsideShift = !!prefill?.punchIds && !isAbsent && !checkingFingerprintShift && (
     !isFingerprintCheckoutWithinShift(prefill.date, prefill.outDate, prefill.outTime, shiftStart, shiftEnd)
     || arrivalDate !== prefill.date || departureDate !== prefill.outDate
   )
@@ -3111,13 +3111,14 @@ function DailyWorkDialog({
   const dailyTarget = hourlyTarget * targetHours
   const targetPercent = numberValue(form.watch('target_percent'))
   const targetAmount = (dailyTarget * targetPercent) / 100
+  const needsReason = modern && !!(record || (prefill && !prefill.punchIds))
   const submit = () => {
     if (settingsUnavailable || existingAttendance.isFetching || checkingFingerprintShift || checkoutOutsideShift || (modern && !rules.isSuccess)) return
     if (requiresShift && !scheduledShift) {
       form.setError('scheduled_shift', { message: 'Select the actual shift before saving.' })
       return
     }
-    if (modern && record && !form.getValues('attendance_reason')?.trim()) {
+    if (needsReason && !form.getValues('attendance_reason')?.trim()) {
       form.setError('attendance_reason', { message: 'Enter a reason for the correction.' })
       return
     }
@@ -3128,7 +3129,7 @@ function DailyWorkDialog({
       body: {
         ...body,
         attendance_choice: modern ? choice : undefined,
-        attendance_reason: modern && record ? body.attendance_reason : undefined,
+        attendance_reason: needsReason ? body.attendance_reason : undefined,
         scheduled_shift: modern ? (scheduledShift || (roster === 'night' ? 'night' : 'day')) : undefined,
         absence_notice: modern && choice === 'absent' ? body.absence_notice : undefined,
         punch_ids: modern && !body.is_absent ? prefill?.punchIds : undefined,
@@ -3265,7 +3266,7 @@ function DailyWorkDialog({
             <Textarea rows={2} {...form.register('notes')} />
           </Field>
           </>}
-          {modern && record && <Field label="Reason for correction" required error={form.formState.errors.attendance_reason?.message}>
+          {needsReason && <Field label="Reason for correction" required error={form.formState.errors.attendance_reason?.message}>
             <Input maxLength={500} {...form.register('attendance_reason')} />
           </Field>}
           <p className="daily-shift-caption">
@@ -3276,7 +3277,7 @@ function DailyWorkDialog({
         {attendanceRecord?.target_pending && <Card><strong>Daily target review required</strong><p>Enter the actual performance percentage and save the correction.</p></Card>}
         {settingsUnavailable && <Card>Attendance settings are unavailable. Reload settings before recording work.</Card>}
         {modern && rules.isError && <ErrorState error={rules.error} onRetry={() => void rules.refetch()} />}
-        {prefill && <Badge tone="success">Fingerprint times</Badge>}
+        {prefill && <Badge tone={prefill.punchIds ? "success" : "warning"}>{prefill.punchIds ? "Fingerprint times" : "Manual entry · Verify missing times before saving"}</Badge>}
         {onAdvance && activeEmployee && <Field label="Salary advance">
           <label className="daily-attendance-toggle">
             <input type="checkbox" checked={recordAdvance} onChange={(event) => setRecordAdvance(event.target.checked)} />

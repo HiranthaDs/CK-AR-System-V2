@@ -269,7 +269,8 @@ async function listHandler(ctx, spec) {
     requestId: ctx.requestId,
     companyId: ctx.principal.companyId,
     ...page,
-    select: spec.select || '*',
+    select: source === 'employees' && ctx.query.get('fields') === 'attendance'
+      ? 'id,name,employee_no,shift,status,joined_date,left_date' : spec.select || '*',
     order: order(values, spec.allowed, spec.defaultOrder),
     filters: filters(values, {
       dateColumn: spec.dateColumn,
