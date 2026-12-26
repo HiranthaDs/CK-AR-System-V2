@@ -39,6 +39,12 @@ begin
     'advance_date',work_day,'amount',250),'casual-advance-'||worker);
   payload := jsonb_build_object('company_id',company,'employee_id',worker,'salary_month',to_char(work_day,'YYYY-MM'),
     'payroll_date',work_day,'status','payable','daily_work_ids',jsonb_build_array(wage->>'id'),'earnings','[]'::jsonb);
+  begin
+    perform public.erp_execute('payroll.post',payload||'{"expected_totals":{"gross":1250,"deductions":250,"contributions":0,"net":1000}}'::jsonb,'no-preview-'||worker);
+    raise exception 'A guessed total was accepted without verification';
+  exception when unique_violation then
+    if sqlerrm not like 'Payroll verification%' then raise; end if;
+  end;
   preview := public.erp_execute('payroll.preview',payload,'casual-preview-'||worker);
   if (preview#>>'{totals,net}')::numeric <> 1000 then raise exception 'Unexpected payroll preview %',preview; end if;
   posted := public.erp_execute('payroll.post',payload||jsonb_build_object('expected_totals',preview->'totals'),'casual-post-'||worker);
@@ -59,6 +65,12 @@ begin
   if not blocked then raise exception 'Claimed wage could be reversed'; end if;
   if exists(select 1 from public.employee_open_earnings where source_id=(wage->>'id')::uuid) then
     raise exception 'Claimed wage remained open';
+  end if;
+  perform public.erp_execute('employee.delete',jsonb_build_object('company_id',company,'id',worker),'archive-test-'||worker);
+  if not exists(select from private.staff_archive where company_id=company and employee_id=worker and archived_by=actor and profile->>'status'='active')
+    or not exists(select from public.employees where id=worker and status='inactive')
+    or not exists(select from public.payrolls where employee_id=worker and employee_snapshot->>'name'='Test casual worker') then
+    raise exception 'Archiving failed to preserve the original profile and paysheet';
   end if;
 end $$;
 rollback;

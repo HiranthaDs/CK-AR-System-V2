@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { routeManifest } from '../routes.js'
+import { authorize, matchRoute, routeManifest } from '../routes.js'
 
 const expected = `
 GET /health/live
@@ -183,5 +183,13 @@ describe('Node API route parity', () => {
     expect(actual).toHaveLength(expected.length)
     expect(new Set(actual).size).toBe(actual.length)
     expect(actual.sort()).toEqual(expected)
+  })
+})
+
+describe('Payroll access', () => {
+  it('requires payroll access even for reports', () => {
+    const { route } = matchRoute('GET', '/reports/payroll')
+    expect(() => authorize({ permissions: ['reports.read', 'dashboard.read'] }, route)).toThrow(/payroll.read/)
+    expect(() => authorize({ permissions: ['payroll.read'] }, route)).not.toThrow()
   })
 })

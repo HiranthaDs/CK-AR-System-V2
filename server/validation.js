@@ -65,7 +65,7 @@ const emergencyContact = z
     }
   })
 
-const employee = z
+const employeeSchema = (creating) => z
   .object({
     id: optional(uuid),
     employee_no: optional(text(40)),
@@ -91,12 +91,12 @@ const employee = z
     ot_rate: optional(money),
     monthly_incentive: money.default(0),
     pay_effective_from: optional(date),
-    standard_hours_per_day: number(0, 24).default(0),
-    standard_days_per_month: number(0, 31).default(0),
-    employee_epf_rate: number(0, 100).default(0),
-    employer_epf_rate: number(0, 100).default(0),
-    employer_etf_rate: number(0, 100).default(0),
-    payroll_defaults: payrollDefaults.default({}),
+    standard_hours_per_day: creating ? number(0, 24).default(0) : number(0, 24).optional(),
+    standard_days_per_month: creating ? number(0, 31).default(0) : number(0, 31).optional(),
+    employee_epf_rate: creating ? number(0, 100).default(0) : number(0, 100).optional(),
+    employer_epf_rate: creating ? number(0, 100).default(0) : number(0, 100).optional(),
+    employer_etf_rate: creating ? number(0, 100).default(0) : number(0, 100).optional(),
+    payroll_defaults: creating ? payrollDefaults.default({}) : payrollDefaults.optional(),
     pay_notes: optional(text(2000, 0)),
     daily_on_conversion: z.boolean().default(false),
     profile_picture_path: optional(text(500, 0)),
@@ -748,7 +748,8 @@ const adminUser = z
   )
 
 export const schemas = {
-  employee,
+  employee: employeeSchema(true),
+  employeeUpdate: employeeSchema(false),
   conversionType,
   pieceworkRate,
   bulkRmRate,
@@ -798,7 +799,9 @@ export const schemas = {
   sale,
   quotation,
   salePayment,
-  payroll,
+  payroll: payroll.refine(value => !!value.expected_totals, {
+    message: 'Verify payroll before posting', path: ['expected_totals'],
+  }),
   payrollPreview: payroll,
   payrollPayment,
   adjustment,

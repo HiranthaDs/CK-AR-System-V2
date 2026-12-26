@@ -80,7 +80,7 @@ export function contractualMonthlyPay(employee: Employee): number {
 }
 
 /** Builds one clean payroll seed when an employee is deliberately selected. */
-export function seedPayrollForEmployee(employee: Employee): EmployeePayrollSeed {
+export function seedPayrollForEmployee(employee: Employee, wageBase?: number): EmployeePayrollSeed {
   const earnings: PayrollEarningDraft[] = []
   const deductions: PayrollAdjustmentDraft[] = []
   const employerContributions: PayrollAdjustmentDraft[] = []
@@ -118,7 +118,8 @@ export function seedPayrollForEmployee(employee: Employee): EmployeePayrollSeed 
     addUnique(employerContributions, adjustmentFromDefault(component))
   }
 
-  const statutoryBase = contractualMonthlyPay(employee)
+  // An estimated number of working days must never enter a posted paysheet.
+  const statutoryBase = wageBase ?? (employee.pay_model === 'monthly' || employee.pay_model === 'hybrid' ? monthlyRate : 0)
   const employeeEpfRate = numberValue(employee.employee_epf_rate)
   const employerEpfRate = numberValue(employee.employer_epf_rate)
   const employerEtfRate = numberValue(employee.employer_etf_rate)
@@ -192,4 +193,18 @@ export function annualPayrollTotals(payrolls: Payroll[]): AnnualPayrollTotals {
 
 export function payrollEmployeeDisplay(payroll: Payroll): string {
   return payroll.employee?.name || payroll.employee_name || payroll.employee_no || payroll.employee_id
+}
+
+
+/** Preserve explicit overrides and configured fixed components when the wage base changes. */
+export function refreshRateLines(
+  current: PayrollAdjustmentDraft[], previous: PayrollAdjustmentDraft[], next: PayrollAdjustmentDraft[],
+): PayrollAdjustmentDraft[] {
+  const rates = new Set(['employee_epf', 'employer_epf', 'employer_etf'])
+  const remaining = current.filter(line => !rates.has(line.type) || !previous.some(old =>
+    old.type === line.type && old.amount === numberValue(line.amount) && old.description === line.description))
+  for (const line of next) {
+    if (rates.has(line.type)) addUnique(remaining, line)
+  }
+  return remaining
 }

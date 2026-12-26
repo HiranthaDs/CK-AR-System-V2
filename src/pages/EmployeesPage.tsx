@@ -1,3 +1,5 @@
+import { PayrollRun } from '../components/PayrollRun'
+import { fetchStaffRows, salaryMonthRange } from '../lib/staffRows'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -8,7 +10,7 @@ import {
   type UseFieldArrayReturn,
   type UseFormReturn,
 } from 'react-hook-form'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Banknote,
   BriefcaseBusiness,
@@ -87,7 +89,7 @@ import { ActionMenu } from '../components/ActionMenu'
 import { CasualWorkspace } from '../components/attendance/CasualWorkspace'
 import { normalizeNic } from '../lib/casualWorkers'
 import { DailyWorkList } from '../components/attendance/DailyWorkList'
-import { payrollEmployeeDisplay } from './employeesPayroll'
+import { payrollEmployeeDisplay, seedPayrollForEmployee, refreshRateLines } from './employeesPayroll'
 import {
   Badge,
   Button,
@@ -120,19 +122,6 @@ type StaffTab =
   | 'shift-settings'
 interface StaffPage<T> extends Page<T> {
   allRows: T[]
-}
-
-async function fetchStaffRows<T>(
-  path: string,
-  filters: Parameters<typeof api.list<T>>[1],
-  signal: AbortSignal,
-) {
-  const rows: T[] = []
-  for (let page = 1; ; page += 1) {
-    const result = await api.list<T>(path, { ...filters, page, page_size: 100 }, signal)
-    rows.push(...result.items)
-    if (page >= Math.max(1, result.pages || 1)) return rows
-  }
 }
 
 function staffPage<T>(rows: T[], allRows: T[], page: number): StaffPage<T> {
@@ -212,6 +201,10 @@ const employeeSchema = z
     daily_rate: z.coerce.number().min(0),
     ot_rate: z.coerce.number().min(0),
     monthly_incentive: z.coerce.number().min(0),
+    pay_effective_from: z.string().optional(),
+    employee_epf_rate: z.coerce.number().min(0).max(100).optional(),
+    employer_epf_rate: z.coerce.number().min(0).max(100).optional(),
+    employer_etf_rate: z.coerce.number().min(0).max(100).optional(),
     tax_no: z.string().max(80),
     profile_picture_path: z.string().max(500),
     education_qualifications: z.string().max(4000),
@@ -408,6 +401,10 @@ function employeePayload(values: EmployeeValues) {
     daily_rate: values.daily_rate || undefined,
     ot_rate: values.ot_rate || undefined,
     monthly_incentive: values.monthly_incentive || 0,
+    pay_effective_from: values.pay_effective_from || undefined,
+    employee_epf_rate: values.employee_epf_rate,
+    employer_epf_rate: values.employer_epf_rate,
+    employer_etf_rate: values.employer_etf_rate,
     tax_no: values.tax_no || undefined,
     profile_picture_path: values.profile_picture_path || undefined,
     education_qualifications: values.education_qualifications || undefined,
@@ -441,7 +438,7 @@ export function EmployeesPage() {
   const [tab, setTab] = useState<StaffTab>('employees')
   const [page, setPage] = useState(1)
   const [search, setSearch] = useState('')
-  const [employeeStatus, setEmployeeStatus] = useState('')
+  const [employeeStatus, setEmployeeStatus] = useState('active')
   const [employeeShift, setEmployeeShift] = useState('')
   const [employeePayModel, setEmployeePayModel] = useState('')
   const [payrollMonthSelection, setPayrollMonthSelection] = useState(() => localIsoMonth())
@@ -470,6 +467,7 @@ export function EmployeesPage() {
   const [advanceDate, setAdvanceDate] = useState<string | undefined>()
   const [advancePrefillEmployee, setAdvancePrefillEmployee] = useState<Employee | null>(null)
   const [reverseAdvance, setReverseAdvance] = useState<SalaryAdvance | null>(null)
+  const [runOpen, setRunOpen] = useState(false)
   const [payrollOpen, setPayrollOpen] = useState(false)
   const [editingPayroll, setEditingPayroll] = useState<Payroll | null>(null)
   const [paymentPayroll, setPaymentPayroll] = useState<Payroll | null>(null)
@@ -581,9 +579,10 @@ export function EmployeesPage() {
     enabled: tab === 'earnings',
   })
   const payrollMonth = payrollMonthSelection ? monthForFiscalYear(year, payrollMonthSelection) : ''
+  const selectedSalaryMonth = tab === 'employees' ? monthForFiscalYear(year, localIsoMonth()) : payrollMonth
   const payrollQuery = useQuery({
-    queryKey: ['payroll', me.active_company_id, year, 'workspace'],
-    queryFn: ({ signal }) => fetchStaffRows<Payroll>('/payroll', period, signal),
+    queryKey: ['payroll', me.active_company_id, year, selectedSalaryMonth, 'workspace'],
+    queryFn: ({ signal }) => fetchStaffRows<Payroll>('/payroll', selectedSalaryMonth ? { salary_month: selectedSalaryMonth } : { salary_year: year }, signal),
     select: (allRows) => {
       const selectedMonth = tab === 'employees' ? monthForFiscalYear(year, localIsoMonth()) : payrollMonth
       const monthRows = allRows.filter((row) => !selectedMonth || row.salary_month === selectedMonth)
@@ -625,7 +624,8 @@ export function EmployeesPage() {
     },
     select: (exactRows) => {
       const term = search.trim().toLowerCase()
-      const filtered = exactRows.filter((row) => row.reference_no.toLowerCase().includes(term))
+      const filtered = exactRows.filter((row) => [row.reference_no, payrollEmployeeDisplay(row), row.employee?.employee_no]
+        .some(value => value?.toLowerCase().includes(term)))
       return staffPage(filtered, exactRows, page)
     },
     enabled: tab === 'report' && Boolean(reportMonth),
@@ -668,6 +668,7 @@ export function EmployeesPage() {
   const invalidate = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['employees'] }),
+      queryClient.invalidateQueries({ queryKey: ['employee-compensation'] }),
       queryClient.invalidateQueries({ queryKey: ['field-suggestions'] }),
       queryClient.invalidateQueries({ queryKey: ['daily-work'] }),
       queryClient.invalidateQueries({ queryKey: ['casual-wages'] }),
@@ -677,6 +678,8 @@ export function EmployeesPage() {
       queryClient.invalidateQueries({ queryKey: ['fingerprint-jobs'] }),
       queryClient.invalidateQueries({ queryKey: ['fingerprint-device-management'] }),
       queryClient.invalidateQueries({ queryKey: ['employee-daily-log'] }),
+      queryClient.invalidateQueries({ queryKey: ['employee-paysheet'] }),
+      queryClient.invalidateQueries({ queryKey: ['daily-target'] }),
       queryClient.invalidateQueries({ queryKey: ['overtime'] }),
       queryClient.invalidateQueries({ queryKey: ['salary-advances'] }),
       queryClient.invalidateQueries({ queryKey: ['shift-settings'] }),
@@ -697,6 +700,7 @@ export function EmployeesPage() {
     },
     onSuccess: async (_result, { values }) => {
       const reactivated = editingEmployee?.status === 'inactive' && values.status === 'active'
+      if (reactivated) setEmployeeStatus('active')
       setEmployeeOpen(false)
       setCasualNic('')
       setEditingEmployee(null)
@@ -712,11 +716,13 @@ export function EmployeesPage() {
     mutationFn: (employee: Employee) => api.delete<MutationReceipt>(`/employees/${employee.id}`),
     onSuccess: async () => {
       setDeleteEmployee(null)
+      setEmployeeStatus('active')
+      setPage(1)
       await invalidate()
-      toast.success('Employee deactivated', fingerprintDevice ? 'Disable or remove the linked UID at the machine and refresh device inventory.' : 'Historical attendance and payroll records are retained.')
+      toast.success('Employee archived', fingerprintDevice ? 'Disable or remove the linked UID at the machine and refresh device inventory.' : 'Historical attendance and payroll records are retained.')
     },
     onError: (error) =>
-      toast.error('Employee could not be deactivated', error instanceof Error ? error.message : 'Try again.'),
+      toast.error('Employee could not be archived', error instanceof Error ? error.message : 'Try again.'),
   })
   const workMutation = useMutation({
     mutationFn: ({ id, body }: { id?: string | undefined; body: DailyWorkValues }) =>
@@ -1108,6 +1114,14 @@ export function EmployeesPage() {
           }}
         />
       ) : null}
+      {runOpen && payrollMonth && canWritePayroll && <PayrollRun
+        company={me.active_company_id} month={payrollMonth} onClose={() => setRunOpen(false)}
+        onPosted={invalidate} onIndividual={employee => {
+          setRunOpen(false)
+          setPayrollPrefill({ employee, month: payrollMonth })
+          setEditingPayroll(null)
+          setPayrollOpen(true)
+        }} />}
       {tab === 'payroll' || tab === 'report' ? (
         <PayrollList
           canWrite={canWritePayroll}
@@ -1132,6 +1146,7 @@ export function EmployeesPage() {
           }}
           exporting={exportingPayroll}
           onExport={() => void exportMonthlyPayroll()}
+          onRun={() => setRunOpen(true)}
           onProfile={setProfilePayroll}
           onAdd={() => {
             setEditingPayroll(null)
@@ -1296,10 +1311,10 @@ export function EmployeesPage() {
       />
       <ConfirmDialog
         open={Boolean(deleteEmployee)}
-        title="Remove employee from active staff?"
-        message={`${deleteEmployee?.name ?? 'This employee'} will be marked inactive in ERP. Attendance and payroll history are retained.${fingerprintDevice ? ' If a fingerprint UID is linked, disable or delete that UID using the machine menu, then refresh device inventory in Attendance.' : ''}`}
+        title="Delete employee and keep history?"
+        message={`${deleteEmployee?.name ?? 'This employee'} will move to the archive. Their profile, attendance and payroll history will be kept. Restore them from Archived staff.${fingerprintDevice ? ' If a fingerprint UID is linked, disable or delete that UID using the machine menu, then refresh device inventory in Attendance.' : ''}`}
         destructive
-        confirmLabel="Deactivate"
+        confirmLabel="Delete & archive"
         busy={employeeDeleteMutation.isPending}
         onCancel={() => setDeleteEmployee(null)}
         onConfirm={() => {
@@ -1451,7 +1466,7 @@ function EmployeeList({
         <select className="input select" aria-label="Employee status" value={status} onChange={(event) => onStatusChange(event.target.value)}>
           <option value="">All statuses</option>
           <option value="active">Active</option>
-          <option value="inactive">Inactive</option>
+          <option value="inactive">Archived staff</option>
         </select>
         <select className="input select" aria-label="Shift" value={shift} onChange={(event) => onShiftChange(event.target.value)}>
           <option value="">All shifts</option>
@@ -1560,7 +1575,7 @@ function EmployeeList({
                           Edit
                         </Button>}
                         {row.status === 'active' && onDelete && <Button size="small" variant="ghost" icon={Trash2}
-                          onClick={() => onDelete(row)}>Deactivate / remove</Button>}
+                          onClick={() => onDelete(row)}>Delete & archive</Button>}
                         {row.status === 'inactive' && onReactivate && <Button size="small" variant="ghost" icon={RotateCcw}
                           onClick={() => onReactivate(row)}>Reactivate employee</Button>}
                       </ActionMenu>
@@ -2014,6 +2029,7 @@ interface PayrollListProps {
   onReportMonthChange: (value: string) => void
   exporting: boolean
   onExport: () => void
+  onRun: () => void
   onProfile: (row: Payroll) => void
   onAdd: () => void
   onEdit: (row: Payroll) => void
@@ -2034,6 +2050,7 @@ function PayrollList({
   onReportMonthChange,
   exporting,
   onExport,
+  onRun,
   onProfile,
   onAdd,
   onEdit,
@@ -2073,14 +2090,15 @@ function PayrollList({
                 </Button>
               </div>
             ) : (
-              <Button icon={Plus} disabled={!canWrite} onClick={onAdd}>
-                New payroll
-              </Button>
+              <div className="row-actions">
+                {canWrite && reportMonth && <Button variant="secondary" onClick={onRun}>Monthly run</Button>}
+                <Button icon={Plus} disabled={!canWrite} onClick={onAdd}>New payroll</Button>
+              </div>
             )
           }
         />
         <div className="toolbar no-print">
-          <SearchBox value={search} onChange={setSearch} placeholder={report ? "Search payroll reference" : "Employee or payroll reference"} />
+          <SearchBox value={search} onChange={setSearch} placeholder="Employee or payroll reference" />
           <label className="payroll-month-filter">
               <span>Salary month</span>
               <Input type="month" value={reportMonth} onChange={(event) => onReportMonthChange(event.target.value)} />
@@ -2306,16 +2324,6 @@ function employeeValuesWithPayTerms(employee: Employee, terms: EmployeePayTerms)
   }
 }
 
-function salaryMonthRange(month: string) {
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return { from_date: undefined, to_date: undefined }
-  const year = Number(month.slice(0, 4))
-  const monthNumber = Number(month.slice(5, 7))
-  const lastDay = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()
-  return {
-    from_date: `${month}-01`,
-    to_date: `${month}-${String(lastDay).padStart(2, '0')}`,
-  }
-}
 
 function PresetOrCustomSelect({
   label,
@@ -2426,6 +2434,10 @@ function EmployeeDialog({
       daily_rate: numberValue(record?.daily_rate),
       ot_rate: numberValue(record?.ot_rate),
       monthly_incentive: numberValue(record?.monthly_incentive),
+      pay_effective_from: record?.pay_effective_from ?? '',
+      employee_epf_rate: numberValue(record?.employee_epf_rate),
+      employer_epf_rate: numberValue(record?.employer_epf_rate),
+      employer_etf_rate: numberValue(record?.employer_etf_rate),
       tax_no: record?.tax_no ?? '',
       profile_picture_path: record?.profile_picture_path ?? '',
       education_qualifications: record?.education_qualifications ?? '',
@@ -2471,6 +2483,10 @@ function EmployeeDialog({
       daily_rate: numberValue(record?.daily_rate),
       ot_rate: numberValue(record?.ot_rate),
       monthly_incentive: numberValue(record?.monthly_incentive),
+      pay_effective_from: record?.pay_effective_from ?? '',
+      employee_epf_rate: numberValue(record?.employee_epf_rate),
+      employer_epf_rate: numberValue(record?.employer_epf_rate),
+      employer_etf_rate: numberValue(record?.employer_etf_rate),
       tax_no: record?.tax_no ?? '',
       profile_picture_path: record?.profile_picture_path ?? '',
       education_qualifications: record?.education_qualifications ?? '',
@@ -2838,6 +2854,14 @@ function EmployeeDialog({
             <Field label="OT rate">
               <Input type="number" min="0" step="0.01" {...form.register('ot_rate')} />
             </Field>
+            <Field label="Rates effective from" hint="Use the start date of this salary revision.">
+              <Input type="date" min={form.watch('joined_date')} {...form.register('pay_effective_from')} />
+            </Field>
+            {(['employee_epf_rate', 'employer_epf_rate', 'employer_etf_rate'] as const).map((key, index) => (
+              <Field key={key} label={['Employee EPF (%)', 'Employer EPF (%)', 'Employer ETF (%)'][index]!} error={form.formState.errors[key]?.message}>
+                <Input type="number" min="0" max="100" step="0.01" {...form.register(key)} />
+              </Field>
+            ))}
             <Field label="Monthly Incentive" hint="Hourly Target = Monthly Incentive ÷ 200">
               <Input type="number" min="0" step="0.01" {...form.register('monthly_incentive')} />
             </Field>
@@ -3628,20 +3652,21 @@ function PayrollDialog({
     setPayTerms(employeePayTerms(employee))
     setEditPayTerms(false)
     setEditorSection('work')
+    const seed = employee && !record ? seedPayrollForEmployee(employee) : null
     form.reset({
       payroll_date: record?.payroll_date ?? dateForFiscalYear(year, localIsoDate()),
       salary_month: record?.salary_month ?? prefill?.month ?? monthForFiscalYear(year, localIsoMonth()),
       employee_id: record?.employee_id ?? prefill?.employee.id ?? '',
       status: 'payable',
       payment_method: 'salary_payable',
-      earnings: payrollDetails(record, ['earning'])
+      earnings: seed?.earnings ?? payrollDetails(record, ['earning'])
         .filter((line) => !line.source_daily_work_id && !line.source_conversion_worker_id && !line.source_manual_piecework_id
           && !attendancePayrollTypes.has(String(line.earning_type ?? line.type ?? '').toLowerCase()))
         .map(toEditableLine),
-      deductions: payrollDetails(record, ['deduction'])
+      deductions: seed?.deductions ?? payrollDetails(record, ['deduction'])
         .filter((line) => !['salary_advance', ...attendancePayrollTypes].includes(String(line.earning_type ?? line.type ?? '').toLowerCase()))
         .map(toEditableDeduction),
-      employer_contributions: payrollDetails(record, ['employer_contribution']).map(toEditableDeduction),
+      employer_contributions: seed?.employerContributions ?? payrollDetails(record, ['employer_contribution']).map(toEditableDeduction),
       claim_ids: [],
       overtime_ids: [],
       daily_target_ids: [],
@@ -3652,6 +3677,35 @@ function PayrollDialog({
   const salaryMonth = form.watch('salary_month')
   const settlementStatus = form.watch('status')
   const monthRange = salaryMonthRange(salaryMonth)
+  const usePriorRates = Boolean(!record && monthRange.to_date && selectedEmployee?.pay_effective_from &&
+    monthRange.to_date < selectedEmployee.pay_effective_from)
+  const priorRates = useQuery({
+    queryKey: ['employee-compensation', payrollCompany, employeeId, monthRange.to_date],
+    queryFn: ({ signal }) => fetchStaffRows<EmployeeCompensationHistory>(
+      '/employees/' + employeeId + '/compensation-history', { to_date: monthRange.to_date }, signal),
+    enabled: open && usePriorRates && !!employeeId,
+    select: rows => [...rows].sort((a, b) => b.effective_from.localeCompare(a.effective_from)
+      || (b.changed_at ?? '').localeCompare(a.changed_at ?? ''))[0] ?? null,
+  })
+  const rateProfile = useMemo(() => {
+    if (!usePriorRates) return selectedEmployee
+    if (!selectedEmployee || !priorRates.data) return null
+    return { ...selectedEmployee, ...priorRates.data, id: selectedEmployee.id }
+  }, [usePriorRates, selectedEmployee, priorRates.data])
+  const appliedMonth = useRef('')
+  useEffect(() => {
+    if (!open || record || !rateProfile || !employeeId) { appliedMonth.current = ''; return }
+    const key = employeeId + '/' + salaryMonth
+    if (appliedMonth.current === key) return
+    appliedMonth.current = key
+    const seed = seedPayrollForEmployee(rateProfile)
+    setPayTerms(employeePayTerms(rateProfile))
+    setEditPayTerms(false)
+    earnings.replace(seed.earnings)
+    deductions.replace(seed.deductions)
+    contributions.replace(seed.employerContributions)
+  }, [open, record, employeeId, salaryMonth, rateProfile])
+
 
   useEffect(() => {
     if (!record) {
@@ -3662,58 +3716,52 @@ function PayrollDialog({
   }, [employeeId, salaryMonth, record?.id])
 
   const openQuery = useQuery({
-    queryKey: ['open-earnings', 'payroll-dialog', employeeId, salaryMonth],
+    queryKey: ['open-earnings', 'payroll-dialog', payrollCompany, employeeId, salaryMonth],
     queryFn: ({ signal }) =>
-      api.list<OpenEarning>(
+      fetchStaffRows<OpenEarning>(
         '/open-earnings',
         {
           employee_id: employeeId,
           ...monthRange,
-          page: 1,
-          page_size: 100,
           descending: false,
         },
         signal,
-      ),
+      ).then(items => ({ items })),
     enabled: open && Boolean(employeeId) && Boolean(monthRange.from_date) && !record,
   })
 
   const overtimeQuery = useQuery({
-    queryKey: ['overtime', 'payroll-dialog', employeeId, salaryMonth],
+    queryKey: ['overtime', 'payroll-dialog', payrollCompany, employeeId, salaryMonth],
     queryFn: ({ signal }) =>
-      api.list<OvertimeRecord>(
+      fetchStaffRows<OvertimeRecord>(
         '/overtime',
         {
           employee_id: employeeId,
           ...monthRange,
-          page: 1,
-          page_size: 100,
           descending: false,
         },
         signal,
-      ),
+      ).then(items => ({ items })),
     enabled: open && Boolean(employeeId) && Boolean(monthRange.from_date),
   })
 
   const dailyTargetQuery = useQuery({
-    queryKey: ['daily-target', 'payroll-dialog', employeeId, salaryMonth],
+    queryKey: ['daily-target', 'payroll-dialog', payrollCompany, employeeId, salaryMonth],
     queryFn: ({ signal }) =>
-      api.list<DailyWork>(
+      fetchStaffRows<DailyWork>(
         '/daily-work',
         {
           employee_id: employeeId,
           ...monthRange,
-          page: 1,
-          page_size: 100,
           descending: false,
         },
         signal,
-      ),
+      ).then(items => ({ items })),
     enabled: open && Boolean(employeeId) && Boolean(monthRange.from_date),
   })
 
   const salaryAdvancesQuery = useQuery({
-    queryKey: ['salary-advances', 'payroll-dialog', employeeId, salaryMonth],
+    queryKey: ['salary-advances', 'payroll-dialog', payrollCompany, employeeId, salaryMonth],
     queryFn: ({ signal }) => fetchStaffRows<SalaryAdvance>('/salary-advances', {
       employee_id: employeeId, ...monthRange, descending: false,
     }, signal),
@@ -3737,6 +3785,8 @@ function PayrollDialog({
   const attendanceDeductionTotal = [...attendanceLate, ...attendanceNoPay].reduce((sum, row) => sum + numberValue(row.deduction), 0)
   const attendanceOtTotal = attendanceRows.reduce((sum, row) => sum + numberValue(row.overtime_amount), 0)
   const postingAttendance = attendanceSettings.data?.mode === 'payroll'
+  const initialized = useRef(new Set<string>())
+  useEffect(() => { initialized.current.clear() }, [open, employeeId, salaryMonth, record?.id])
   const openClaims = (openQuery.data?.items ?? []).filter((item) => {
     const source = String(item.source_type ?? '').toLowerCase()
     const isOvertime = source === 'overtime' || source === 'ot' || source.includes('overtime')
@@ -3744,6 +3794,8 @@ function PayrollDialog({
   })
 
   useEffect(() => {
+    if (!open || !openQuery.isSuccess || initialized.current.has('work')) return
+    initialized.current.add('work')
     if (open && prefill && !record && employeeId === prefill.employee.id && salaryMonth === prefill.month && openQuery.isSuccess) {
       form.setValue('claim_ids', (openQuery.data.items ?? []).filter(item => item.source_type === 'daily_work').map(item => item.source_id))
     }
@@ -3773,6 +3825,8 @@ function PayrollDialog({
   })
 
   useEffect(() => {
+    if (!open || !dailyTargetQuery.isSuccess || initialized.current.has('target')) return
+    initialized.current.add('target')
     if (!dailyTargetRows.length) {
       if (!record) form.setValue('daily_target_ids', [], { shouldDirty: false })
       return
@@ -3796,9 +3850,11 @@ function PayrollDialog({
         { shouldDirty: false, shouldValidate: true },
       )
     }
-  }, [dailyTargetQuery.dataUpdatedAt, employeeId, salaryMonth, record?.id])
+  }, [open, dailyTargetQuery.dataUpdatedAt, employeeId, salaryMonth, record?.id])
 
   useEffect(() => {
+    if (!open || !overtimeQuery.isSuccess || initialized.current.has('ot')) return
+    initialized.current.add('ot')
     if (!overtimeRows.length) {
       if (!record) form.setValue('overtime_ids', [], { shouldDirty: false })
       return
@@ -3822,7 +3878,7 @@ function PayrollDialog({
         { shouldDirty: false, shouldValidate: true },
       )
     }
-  }, [overtimeQuery.dataUpdatedAt, employeeId, salaryMonth, record?.id])
+  }, [open, overtimeQuery.dataUpdatedAt, employeeId, salaryMonth, record?.id])
 
   const selectedClaims = form.watch('claim_ids') ?? []
   const selectedOvertimeIds = form.watch('overtime_ids') ?? []
@@ -3831,6 +3887,23 @@ function PayrollDialog({
   const watchedDeductions = form.watch('deductions') ?? []
   const watchedContributions = form.watch('employer_contributions') ?? []
   const selectedOpenRows = openClaims.filter((item) => selectedClaims.includes(item.source_id))
+  const wageBase = watchedEarnings.filter(row => row.type === 'monthly_salary')
+    .reduce((sum, row) => sum + numberValue(row.amount), 0)
+    + selectedOpenRows.filter(row => ['daily_work', 'daily_wage'].includes(row.source_type))
+      .reduce((sum, row) => sum + numberValue(row.amount), 0)
+  const lastBase = useRef<{ key: string; amount: number } | null>(null)
+  useEffect(() => {
+    if (!open || record || !rateProfile || !employeeId) { lastBase.current = null; return }
+    const key = employeeId + '/' + salaryMonth
+    const previous = lastBase.current
+    lastBase.current = { key, amount: wageBase }
+    if (previous?.key !== key || previous.amount === wageBase) return
+    const old = seedPayrollForEmployee(rateProfile, previous.amount)
+    const next = seedPayrollForEmployee(rateProfile, wageBase)
+    deductions.replace(refreshRateLines(form.getValues('deductions'), old.deductions, next.deductions))
+    contributions.replace(refreshRateLines(form.getValues('employer_contributions'), old.employerContributions, next.employerContributions))
+  }, [open, record, employeeId, salaryMonth, wageBase, rateProfile, form])
+
   const selectedOvertimeRows = overtimeRows.filter((item) => selectedOvertimeIds.includes(item.id))
   const selectedDailyTargetRows = dailyTargetRows.filter((item) => selectedDailyTargetIds.includes(item.id))
   const selectedOpenTotal = record
@@ -3862,6 +3935,8 @@ function PayrollDialog({
       return api.patch<MutationReceipt, typeof body>(`/employees/${employee.id}`, body)
     },
     onSuccess: async (_, variables) => {
+      if (form.getValues('employee_id') !== variables.employee.id) return
+      syncPayTermsIntoPayroll(variables.terms)
       setSelectedEmployee({ ...variables.employee, ...variables.terms })
       setEditPayTerms(false)
       await queryClient.invalidateQueries({ queryKey: ['employees'] })
@@ -3907,22 +3982,10 @@ function PayrollDialog({
     form.setValue('overtime_ids', [], { shouldDirty: false })
     form.setValue('daily_target_ids', [], { shouldDirty: false })
     if (!record) {
-      deductions.replace([])
-      contributions.replace([])
-      if (employee && (terms.pay_model === 'monthly' || terms.pay_model === 'hybrid') && terms.monthly_rate > 0) {
-        earnings.replace([
-          {
-            type: 'monthly_salary',
-            description: 'Monthly salary',
-            quantity: 1,
-            rate: terms.monthly_rate,
-            amount: terms.monthly_rate,
-            account_code: payrollAccounts.earning[0],
-          },
-        ])
-      } else {
-        earnings.replace([])
-      }
+      const seed = employee ? seedPayrollForEmployee(employee) : null
+      earnings.replace(seed?.earnings ?? [])
+      deductions.replace(seed?.deductions ?? [])
+      contributions.replace(seed?.employerContributions ?? [])
     }
   }
 
@@ -3936,7 +3999,6 @@ function PayrollDialog({
       employee: selectedEmployee,
       terms: payTerms,
     })
-    syncPayTermsIntoPayroll(payTerms)
   }
 
   const selectAllOpenWork = () =>
@@ -3958,7 +4020,24 @@ function PayrollDialog({
       { shouldDirty: true, shouldValidate: true },
     )
 
+  useEffect(() => {
+    const subscription = form.watch(() => setVerified(null))
+    return () => subscription.unsubscribe()
+  }, [form])
+
   const submit = form.handleSubmit(async (values) => {
+    if (usePriorRates && !priorRates.data) {
+      toast.error('Salary history required', 'No verified rates are available for this month.')
+      return
+    }
+    if (netPreview < 0) {
+      toast.error('Deductions exceed earnings', 'Review work and deductions before posting.')
+      return
+    }
+    if (savePayTermsMutation.isPending || (!record && !openQuery.isSuccess) || !dailyTargetQuery.isSuccess || !overtimeQuery.isSuccess) {
+      toast.error('Payroll inputs incomplete', 'Wait for pay terms, work, overtime and target records to load before verifying.')
+      return
+    }
     if (!attendanceSettings.isSuccess) {
       toast.error('Attendance settings unavailable', 'Reload the company settings before verifying payroll.')
       return
@@ -4169,7 +4248,7 @@ function PayrollDialog({
               type="button"
               size="small"
               variant="secondary"
-              disabled={!selectedEmployee || Boolean(record)}
+              disabled={!selectedEmployee || Boolean(record) || usePriorRates}
               onClick={() => setEditPayTerms((value) => !value)}
             >
               {editPayTerms ? 'Done' : 'Edit rates'}
@@ -4279,6 +4358,9 @@ function PayrollDialog({
           ) : null}
         </section>
 
+        {usePriorRates && <p role="status">{priorRates.isPending ? 'Loading historical pay rates…' :
+          priorRates.data ? 'Using pay rates effective ' + shortDate(priorRates.data.effective_from) : 'No salary history available for this month. Posting blocked.'}</p>}
+        {!record && employeeId && <small>EPF / ETF base · {money(wageBase)} from basic salary and selected daily wages. Review any adjustments before posting.</small>}
         <div className="payroll-editor__summary">
           <div className="payroll-editor__metric">
             <span>Gross earnings</span>
@@ -4660,6 +4742,9 @@ function PayrollDialog({
           <section className="payroll-editor__panel staff-payroll-review">
             <SectionTitle title="Review payroll" description="Verify the final amounts with the payroll server before posting." />
             {attendanceSettings.isError && <ErrorState error={attendanceSettings.error} onRetry={() => void attendanceSettings.refetch()} />}
+            {!record && openClaims.length > selectedOpenRows.length && (
+              <p role="alert">{openClaims.length - selectedOpenRows.length} of {openClaims.length} work records will remain unpaid. Review the selection under Work.</p>
+            )}
             {netPreview < 0 && <Card><strong>Deductions exceed estimated gross pay.</strong> Review the deductions before posting.</Card>}
             {verified && <Card><Badge tone="success">Server verified</Badge>
               <dl><div><dt>Gross</dt><dd>{money(verified.totals.gross)}</dd></div>
@@ -4692,7 +4777,7 @@ function PayrollDialog({
             </Button>
             {currentStep > 0 && <Button type="button" variant="secondary" onClick={() => { setVerified(null); setEditorSection(sectionItems[currentStep - 1]!.value) }}>Back</Button>}
             {editorSection === 'review' ? (
-              <Button type="button" loading={mutation.isPending || verifying} disabled={!employeeId || attendanceSettings.isPending || attendanceSettings.isError} onClick={() => void submit()}>
+              <Button type="button" loading={mutation.isPending || verifying} disabled={!employeeId || netPreview < 0 || savePayTermsMutation.isPending || attendanceSettings.isPending || attendanceSettings.isError} onClick={() => void submit()}>
                 {verified ? (record ? 'Save correction' : 'Post payroll') : 'Verify payroll'}
               </Button>
             ) : (
@@ -5007,6 +5092,7 @@ function PayrollPostFollowupDialog({
       toast.error('WhatsApp message not opened', 'Add a valid phone number to the employee profile first.')
       return
     }
+    if (!window.confirm(`Share this confidential paysheet with ${phone}? Check the recipient in the sharing app before sending.`)) return
     const message = payrollWhatsAppMessage({
       employeeName: payrollEmployeeDisplay(payroll),
       companyName,
@@ -5029,7 +5115,7 @@ function PayrollPostFollowupDialog({
         message,
       )
       if (result === 'downloaded') {
-        const fallbackMessage = `${message}\n\nThe paysheet PDF has been downloaded. Please attach it to this WhatsApp chat.`
+        const fallbackMessage = 'Your paysheet is ready. Please see the attached PDF.'
         window.open(
           `https://wa.me/${phone}?text=${encodeURIComponent(fallbackMessage)}`,
           '_blank',
@@ -5296,20 +5382,21 @@ export function EmployeePayrollProfileDialog({
   const employeeId = payroll?.employee_id ?? ''
 
   const employeeMasterQuery = useQuery({
-    queryKey: ['employee-master-paysheet', employeeId],
+    queryKey: ['employee-master-paysheet', getActiveCompanyId(), employeeId],
     queryFn: ({ signal }) => api.get<Employee>(`/employees/${employeeId}`, undefined, signal),
     enabled: Boolean(payroll && employeeId),
     staleTime: 60_000,
   })
 
   const monthlyPayrollQuery = useQuery({
-    queryKey: ['employee-paysheet', employeeId, selectedMonth],
+    queryKey: ['employee-paysheet', getActiveCompanyId(), employeeId, selectedMonth],
     queryFn: async ({ signal }) => {
       const rows: Payroll[] = []
       for (let apiPage = 1; ; apiPage += 1) {
         const result = await api.list<Payroll>(
           '/reports/payroll',
           {
+            employee_id: employeeId,
             salary_month: selectedMonth,
             status: 'posted',
             page: apiPage,
@@ -5364,7 +5451,8 @@ export function EmployeePayrollProfileDialog({
     ['Approved night OT (h)', sumAttendance(row => row.ot_approved && row.scheduled_shift === 'night' ? row.ot_minutes : 0)/60],
   ]
   const payrollEmployeeSnapshot: Partial<Employee> = monthlyPayrolls[0]?.employee ?? payroll.employee ?? {}
-  const employee: Partial<Employee> = employeeMasterQuery.data
+  const hasSnapshot = Boolean(monthlyPayrolls[0]?.has_employee_snapshot)
+  const employee: Partial<Employee> = !hasSnapshot && employeeMasterQuery.data
     ? {
         ...payrollEmployeeSnapshot,
         ...employeeMasterQuery.data,
@@ -5470,7 +5558,7 @@ export function EmployeePayrollProfileDialog({
   const employeeDisplayName = payrollEmployeeDisplay(monthlyPayrolls[0] || payroll)
   const employeeNumber = employee.employee_no || payroll.employee_no || '—'
   const sendPaysheetWhatsApp = async () => {
-    const phone = normalizeWhatsAppPhone(employee.phone)
+    const phone = normalizeWhatsAppPhone(employeeMasterQuery.data?.phone)
     if (!phone) {
       toast.error('WhatsApp message not opened', 'Add a valid phone number to the employee profile first.')
       return
@@ -5479,6 +5567,7 @@ export function EmployeePayrollProfileDialog({
       .map((row) => row.reference_no)
       .filter(Boolean)
       .join(', ')
+    if (!window.confirm(`Share this confidential paysheet with ${phone}? Check the recipient in the sharing app before sending.`)) return
     const message = payrollWhatsAppMessage({
       employeeName: employeeDisplayName,
       companyName,
@@ -5502,7 +5591,7 @@ export function EmployeePayrollProfileDialog({
         message,
       )
       if (result === 'downloaded') {
-        const fallbackMessage = `${message}\n\nThe paysheet PDF has been downloaded. Please attach it to this WhatsApp chat.`
+        const fallbackMessage = 'Your paysheet is ready. Please see the attached PDF.'
         window.open(
           `https://wa.me/${phone}?text=${encodeURIComponent(fallbackMessage)}`,
           '_blank',
@@ -5774,7 +5863,9 @@ export function EmployeePayrollProfileDialog({
                 title="Monthly paysheet overview"
                 description={`Complete posted payroll for ${monthLabel(selectedMonth)}. Multiple payroll postings in the month are combined without hiding their individual references.`}
               />
-              {employeeMasterQuery.isFetching ? (
+              {hasSnapshot ? (
+                <div className="paysheet-master-note">Employee details were saved at posting.</div>
+              ) : employeeMasterQuery.isFetching ? (
                 <div className="paysheet-master-note">Loading the latest employee master record…</div>
               ) : employeeMasterQuery.data ? (
                 <div className="paysheet-master-note">

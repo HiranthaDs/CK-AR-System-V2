@@ -243,9 +243,21 @@ function reversePayload(id, value) {
   return result
 }
 
+function staffProjection(ctx, source, select) {
+  if (source !== 'employees') return select || '*'
+  if (ctx.query.get('fields') === 'attendance') return 'id,name,employee_no,shift,status,joined_date,left_date'
+  const canReadPay = ctx.principal.permissions.some(p => ['payroll.read', 'employees.manage', 'system.admin'].includes(p))
+  return canReadPay ? '*' : 'id,name,employee_no,shift,status,joined_date,left_date,job_role,department,employment_type,pay_model'
+}
+
 function normalize(source, row) {
   if (!row || typeof row !== 'object') return row
   const item = { ...row }
+  if (source === 'payrolls' && item.employee_snapshot) {
+    item.employee = item.employee_snapshot
+    delete item.employee_snapshot
+    item.has_employee_snapshot = true
+  }
   if (source === 'raw_material_purchases' && !item.material_name) item.material_name = item.inventory_items?.name
   if (source === 'conversions') {
     if (!item.source_item_name) item.source_item_name = item.source_item?.name
@@ -269,8 +281,7 @@ async function listHandler(ctx, spec) {
     requestId: ctx.requestId,
     companyId: ctx.principal.companyId,
     ...page,
-    select: source === 'employees' && ctx.query.get('fields') === 'attendance'
-      ? 'id,name,employee_no,shift,status,joined_date,left_date' : spec.select || '*',
+    select: staffProjection(ctx, source, spec.select),
     order: order(values, spec.allowed, spec.defaultOrder),
     filters: filters(values, {
       dateColumn: spec.dateColumn,
@@ -308,7 +319,7 @@ async function detailHandler(ctx, spec) {
     token: ctx.principal.token,
     requestId: ctx.requestId,
     companyId: ctx.principal.companyId,
-    select: spec.select || '*',
+    select: staffProjection(ctx, spec.source, spec.select),
   }
   let record
   try {
@@ -1224,7 +1235,7 @@ const listSpecs = [
   [
     'GET',
     '/salary-advances',
-    ['employees.read', 'payroll.read'],
+    ['payroll.read', 'payroll.write'],
     {
       any: true,
       source: 'employee_salary_advance_view',
@@ -1450,6 +1461,10 @@ const listSpecs = [
       dateColumn: 'payroll_date',
       searchColumn: 'reference_no',
       extra: (ctx) => [
+        ...(ctx.query.get('salary_year') ? [
+          f('salary_month', 'gte', safePattern(ctx.query.get('salary_year'), /^\d{4}$/, 'salary_year') + '-01'),
+          f('salary_month', 'lte', ctx.query.get('salary_year') + '-12'),
+        ] : []),
         ...employeeExtra(ctx),
         ...(ctx.query.get('salary_month') ? [f('salary_month', 'eq', safePattern(ctx.query.get('salary_month'), /^\d{4}-(0[1-9]|1[0-2])$/, 'salary_month'))] : []),
       ],
@@ -1524,7 +1539,7 @@ const listSpecs = [
   [
     'GET',
     '/reports/payroll',
-    ['reports.read'],
+    ['payroll.read'],
     {
       source: 'payrolls',
       select: PAYROLL_SELECT,
@@ -1532,16 +1547,10 @@ const listSpecs = [
       defaultOrder: 'payroll_date',
       dateColumn: 'payroll_date',
       searchColumn: 'reference_no',
-      extra: (ctx) =>
-        ctx.query.get('salary_month')
-          ? [
-              f(
-                'salary_month',
-                'eq',
-                safePattern(ctx.query.get('salary_month'), /^\d{4}-(0[1-9]|1[0-2])$/, 'salary_month'),
-              ),
-            ]
-          : [],
+      extra: (ctx) => [
+        ...employeeExtra(ctx),
+        ...(ctx.query.get('salary_month') ? [f('salary_month', 'eq', safePattern(ctx.query.get('salary_month'), /^\d{4}-(0[1-9]|1[0-2])$/, 'salary_month'))] : []),
+      ],
     },
   ],
   [
@@ -1675,7 +1684,7 @@ for (const [path, permissions, spec] of detailSpecs)
 
 const mutations = [
   ['POST', '/employees', ['employees.write'], schemas.employee, 'employee.upsert', 'body', 201],
-  ['PATCH', '/employees/:employee_id', ['employees.write'], schemas.employee, 'employee.upsert', 'upsert', 200],
+  ['PATCH', '/employees/:employee_id', ['employees.write'], schemas.employeeUpdate, 'employee.upsert', 'upsert', 200],
   ['DELETE', '/employees/:employee_id', ['employees.write'], null, 'employee.delete', 'delete', 200],
   [
     'POST',

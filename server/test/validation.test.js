@@ -189,3 +189,20 @@ function expectValidation(callback, message) {
     expect(error.errors?.map((issue) => issue.msg).join(' ')).toMatch(message)
   }
 }
+
+describe('Staff record integrity', () => {
+  it('does not erase compensation settings omitted by the employee editor', () => {
+    const profile = { name: 'Demo', joined_date: '2026-01-01', pay_model: 'monthly', monthly_rate: 60000 }
+    const edit = parse(schemas.employeeUpdate, profile)
+    for (const key of ['employee_epf_rate', 'employer_epf_rate', 'employer_etf_rate', 'payroll_defaults', 'standard_days_per_month', 'standard_hours_per_day'])
+      expect(edit).not.toHaveProperty(key)
+    expect(parse(schemas.employeeUpdate, { ...profile, employee_epf_rate: 0 })).toHaveProperty('employee_epf_rate', 0)
+  })
+
+  it('accepts unverified drafts only at preview', () => {
+    const draft = { employee_id: ids.employee, status: 'payable', salary_month: '2026-12',
+      payroll_date: '2027-01-03', earnings: [{ type: 'monthly_salary', amount: 60000 }] }
+    expect(parse(schemas.payrollPreview, draft).salary_month).toBe('2026-12')
+    expectValidation(() => parse(schemas.payroll, draft), /Verify payroll/)
+  })
+})

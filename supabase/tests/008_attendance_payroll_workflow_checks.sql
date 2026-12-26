@@ -35,6 +35,10 @@ begin
   perform set_config('request.jwt.claim.sub',actor::text,true);
   perform set_config('app.current_company_id',company::text,true);
   perform set_config('app.erp_rpc_guard','enabled',true);
+  -- The expected five-minute delay assumes an 08:30 start in both test companies.
+  insert into public.company_shift_settings(company_id,day_start,day_end,night_start,night_end)
+    values(company,'08:30','17:30','17:30','08:30')
+    on conflict(company_id) do update set day_start='08:30',day_end='17:30',night_start='17:30',night_end='08:30';
   insert into public.company_attendance_settings(company_id,mode,effective_date)
     values(company,'payroll',d-30) on conflict(company_id) do update set mode='payroll',effective_date=d-30;
   insert into public.employees(id,company_id,employee_no,name,joined_date,pay_effective_from,monthly_rate,monthly_incentive,ot_rate,employment_type,shift)

@@ -196,6 +196,7 @@ describe('Node API handler', () => {
     })))
     responses.push(await fetch(`${origin}/api/v1/payroll/${payrollId}`, mutation('scope-correct-payroll', {
       payroll_date: '2026-11-20', salary_month: '2026-11', employee_id: employeeId, status: 'payable',
+      expected_totals: { gross: 100000, deductions: 0, contributions: 0, net: 100000 },
       earnings: [{ type: 'monthly_salary', amount: 100000 }],
     })))
     responses.push(await fetch(`${origin}/api/v1/employees/${employeeId}`, mutation('scope-edit-employee', {

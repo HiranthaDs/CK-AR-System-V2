@@ -181,6 +181,7 @@ describe('permission-scoped workspace access', () => {
     render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={['/ck/employees']}><ToastProvider>
       <Routes><Route path="/:companyCode" element={<AppShell />}><Route path="employees" element={<EmployeesPage />} /></Route></Routes>
     </ToastProvider></MemoryRouter></QueryClientProvider>)
+    await user.selectOptions(await screen.findByLabelText('Employee status'), 'inactive')
     const row = await screen.findByRole('row', { name: /Returning Employee/ })
     await user.click(within(row).getByRole('button', { name: 'Actions' }))
     await user.click(await screen.findByRole('button', { name: 'Reactivate employee' }))
