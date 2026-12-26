@@ -5892,25 +5892,25 @@ tbody tr:hover {
 .attendance-records .attendance-punch-chip small:last-child { flex-basis: 100%; }
 
 .daily-work-card { container-type: inline-size; }
-.daily-work-split {
+.record-split {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
   gap: 12px;
 }
-.daily-work-split:has(.daily-work-detail) .daily-work-list {
+.record-split:has(.record-panel) .record-list {
   max-height: 32dvh;
   overflow-y: auto;
   scroll-padding-block: 56px 12px;
   scroll-margin-block: 92px 140px;
 }
-.daily-work-list th { position: sticky; top: 0; z-index: 1; }
-.daily-work-list tbody tr:has([aria-expanded="true"]) {
+.record-list th { position: sticky; top: 0; z-index: 1; }
+.record-list tbody tr:has([aria-expanded="true"]) {
   background: var(--primary-soft);
   box-shadow: inset 3px 0 var(--primary);
 }
 .daily-work-list tr:has([aria-expanded="true"]) .work-arrow { color: var(--primary); }
-.daily-work-detail {
+.record-panel {
   display: grid;
   gap: 16px;
   padding: 16px;
@@ -5920,38 +5920,38 @@ tbody tr:hover {
   overflow-wrap: anywhere;
   font-size: 0.82rem;
 }
-.daily-work-detail header {
+.record-panel header {
   display: flex;
   justify-content: space-between;
   gap: 8px;
 }
-.daily-work-detail h3 { margin: 0 0 4px; font-size: 1rem; }
-.daily-work-detail .form-stack { gap: 14px; }
-.daily-work-detail > .row-actions { gap: 8px; }
-.daily-work-detail > .row-actions .button { min-width: 0; flex: 1; padding-inline: 6px; }
+.record-panel h3 { margin: 0 0 4px; font-size: 1rem; }
+.record-panel .form-stack { gap: 14px; }
+.record-panel > .row-actions { gap: 8px; }
+.record-panel > .row-actions .button { min-width: 0; flex: 1; padding-inline: 6px; }
 @container (width >= 640px) {
-  .daily-work-split:has(.daily-work-detail) {
+  .record-split:has(.record-panel) {
     grid-template-columns: minmax(0, 1fr) clamp(300px, 37%, 400px);
   }
-  .daily-work-split:has(.daily-work-detail) .daily-work-list,
-  .daily-work-detail {
+  .record-split:has(.record-panel) .record-list,
+  .record-panel {
     scroll-margin-block: 92px 24px;
     max-height: max(360px, calc(100dvh - 130px));
     overflow-y: auto;
   }
 }
-.daily-work-list {
+.record-list {
   container-type: inline-size;
   border: 1px solid var(--line);
   border-radius: 10px;
   overflow: clip;
 }
-.daily-work-list table { table-layout: auto; font-variant-numeric: tabular-nums; }
-.daily-work-list :is(th, td) { padding: 10px 8px; }
+.record-list table { table-layout: auto; font-variant-numeric: tabular-nums; }
+.record-list :is(th, td) { padding: 10px 8px; }
 .daily-work-list .numeric { overflow-wrap: normal; }
 .daily-work-list .numeric strong { white-space: nowrap; }
 .daily-work-list tbody tr { position: relative; }
-.daily-work-list tbody tr:is(:hover, :focus-within) { background: var(--primary-soft); }
+.record-list tbody tr:is(:hover, :focus-within) { background: var(--primary-soft); }
 .daily-work-list .staff-person { color: var(--primary); }
 .daily-work-list .staff-person::after {
   content: '';
@@ -5973,11 +5973,11 @@ tbody tr:hover {
 @container (width < 310px) {
   .daily-work-list .work-attendance-inline { display: none; }
 }
-.daily-work-detail dl + dl {
+.record-panel dl + dl {
   border-top: 1px solid var(--line);
   padding-top: 16px;
 }
-.daily-work-detail small { color: var(--muted); line-height: 1.5; }
+.record-panel small { color: var(--muted); line-height: 1.5; }
 
 /* Dense staff registers need more space than the shorter attendance lists. */
 @media screen {
@@ -6203,6 +6203,22 @@ tbody tr:hover {
 @container (width < 570px) {
   .attendance-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+.attendance-compact tbody tr { cursor: pointer; }
+.attendance-compact :is(th, td):nth-child(n+5) { display: none; }
+.attendance-compact .attendance-person > div { min-width: 0; }
+.attendance-compact .attendance-person button { overflow-wrap: anywhere; }
+.attendance-compact .badge { white-space: normal; }
+.attendance-compact input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--primary); }
+.record-panel > .record-actions { display: flex; flex-wrap: wrap; max-width: none; }
+.record-panel > .record-actions:empty { display: none; }
+.record-panel > .record-actions .button { flex: 1; white-space: nowrap; }
+@container (width < 490px) {
+  .attendance-compact :is(th, td):nth-child(3) { display: none; }
+  .attendance-compact :is(th, td) { padding-inline: 5px; }
+}
+@container (width < 360px) {
+  .attendance-compact :is(th, td):nth-child(2) { display: none; }
+}
 .attendance-grid tbody tr { cursor:pointer }
 .attendance-grid .record-actions { max-width:none; gap:4px }
 .attendance-person { flex-wrap:nowrap }
@@ -6218,8 +6234,6 @@ tbody tr:hover {
 .attendance-scan { display:flex; justify-content:space-between; border-bottom:1px solid var(--line); padding:8px 0 }
 .attendance-bulk-list { max-height:35vh; overflow:auto; display:grid; gap:8px }
 .attendance-bulk-list .row-actions { justify-content:flex-start; align-items:center; gap:8px; padding:6px; cursor:pointer }
-.dialog-backdrop:has(.attendance-detail) { justify-items:end; padding:0 }
-.dialog:has(.attendance-detail) { width:min(100vw,465px); height:100dvh; max-height:100dvh; border-radius:16px 0 0 16px }
 @container (width >= 820px) {
   .attendance-grid { max-height:65vh; overflow:auto }
   .attendance-grid table { min-width: 0; }

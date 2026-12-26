@@ -1,9 +1,11 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import type { UseQueryResult } from '@tanstack/react-query'
-import { ChevronRight, Plus, Pencil, RotateCcw, X } from 'lucide-react'
+import { ChevronRight, Plus, Pencil, RotateCcw } from 'lucide-react'
 import type { Page, DailyWork } from '../../types/api'
 import { money, quantity, shortDate, titleCase } from '../../lib/format'
 import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, Pagination, SectionTitle } from '../UI'
+import { RecordPanel } from './RecordPanel'
+import { useRecordDetails } from './useRecordDetails'
 
 function employeeName(row: DailyWork) {
   return row.employee_name || row.employee_no || row.employee_id.slice(0, 8)
@@ -47,23 +49,12 @@ export function DailyWorkList({
   onReverse: (work: DailyWork) => void
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const detailId = useId()
-  const activeButton = useRef<HTMLButtonElement>(null)
   const rows = query.data?.items ?? []
   const selected = rows.find(row => row.id === selectedId)
   const locked = !canWrite || !selected || (!!selected.attendance_day_id && !supervisor) ||
     isClaimed(selected) || selected.status === 'reversed'
 
-  useLayoutEffect(() => {
-    // Opening the split view can move a lower row outside the shorter list.
-    activeButton.current?.closest('tr')?.scrollIntoView?.({ block: 'nearest' })
-    activeButton.current?.closest('.daily-work-list')?.scrollIntoView?.({ block: 'nearest' })
-  }, [selectedId])
-
-  function closeDetails() {
-    activeButton.current?.focus()
-    setSelectedId(null)
-  }
+  const { panelId, rowProps, closeDetails } = useRecordDetails(selected?.id, () => setSelectedId(null))
 
   return (
     <Card className="daily-work-card">
@@ -82,10 +73,10 @@ export function DailyWorkList({
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       ) : rows.length ? (
         <>
-          <div className="daily-work-split" onKeyDown={event => {
+          <div className="record-split" onKeyDown={event => {
             if (selected && event.key === 'Escape') closeDetails()
           }}>
-            <div className="daily-work-list">
+            <div className="record-list daily-work-list">
               <table aria-label="Daily work">
                 <thead>
                   <tr>
@@ -102,9 +93,7 @@ export function DailyWorkList({
                   {rows.map(row => (
                     <tr key={row.id}>
                       <td>
-                        <button type="button" className="staff-person" ref={selected === row ? activeButton : undefined}
-                          aria-expanded={selected === row}
-                          aria-controls={selected === row ? detailId : undefined}
+                        <button type="button" className="staff-person" {...rowProps(row.id)}
                           aria-label={`View daily work for ${employeeName(row)} on ${shortDate(row.work_date)}`}
                           onClick={() => setSelectedId(row.id)}>
                           <strong>{employeeName(row)}</strong>
@@ -140,16 +129,9 @@ export function DailyWorkList({
               </table>
             </div>
             {selected && (
-              <aside key={selected.id} id={detailId} className="daily-work-detail" aria-label="Daily work details">
-                <header>
-                  <div aria-live="polite">
-                    <h3>{employeeName(selected)}</h3>
-                    <small>{[selected.employee_no, shortDate(selected.work_date), selected.reference_no].filter(Boolean).join(' · ')}</small>
-                  </div>
-                  <button type="button" className="icon-button" aria-label="Close details" onClick={closeDetails}>
-                    <X size={18} />
-                  </button>
-                </header>
+              <RecordPanel key={selected.id} id={panelId} label="Daily work details"
+                name={employeeName(selected)} onClose={closeDetails}
+                description={[selected.employee_no, shortDate(selected.work_date), selected.reference_no].filter(Boolean).join(' · ')}>
                 <div className="attendance-detail form-stack">
                   <div className="row-actions">
                     <Badge>{attendance(selected)}</Badge>
@@ -183,7 +165,7 @@ export function DailyWorkList({
                       onClick={() => { setSelectedId(null); onEdit(selected) }}>Correct</Button>
                   </div>
                 )}
-              </aside>
+              </RecordPanel>
             )}
           </div>
           <Pagination

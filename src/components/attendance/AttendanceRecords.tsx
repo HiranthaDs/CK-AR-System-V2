@@ -27,7 +27,8 @@ import type {
   EmployeeShiftRoster,
 } from '../../types/api'
 import type { AttendancePrefill } from '../AttendanceWorkspace'
-import { Dialog } from '../Dialog'
+import { RecordPanel } from './RecordPanel'
+import { useRecordDetails } from './useRecordDetails'
 import { Badge, Button, EmptyState, ErrorState, Field, Input, LoadingState, Pagination, StatCard } from '../UI'
 import { AttendanceReview } from './AttendanceReview'
 import { ScanDecision } from './ScanDecision'
@@ -335,7 +336,8 @@ function RecordList({
   const ids = new Set(selected)
   const chosen = filtered.filter((r) => ids.has(r.row.id))
   const eligible = chosen.flatMap((r) => (r.day?.ot_pending && !r.matches.locked ? [r.day] : []))
-  const detail = data.find((r) => r.row.id === detailId)
+  const detail = visible.find((r) => r.row.id === detailId)
+  const { panelId, rowProps, closeDetails } = useRecordDetails(detail?.row.id, () => setDetailId(''))
   const recorded = new Set(history.data?.map((r) => r.employee_id))
   const candidates = chosen.flatMap((r) => (r.detection?.state === 'approval' ? [r.detection.employee.id] : []))
   const bulkDate = bulk?.date ?? from
@@ -359,6 +361,7 @@ function RecordList({
     }
   }
   function reset() {
+    setDetailId('')
     setSelected([])
     setPage(1)
   }
@@ -627,114 +630,121 @@ function RecordList({
         ) : !visible.length ? (
           <EmptyState title="No matching attendance" message="Try a different date, employee or status." />
         ) : (
-          <div className="attendance-records attendance-grid">
-            <table aria-label="Attendance records">
-              <thead>
-                <tr>
-                  <th>
-                    <input
-                      type="checkbox"
-                      aria-label="Select page"
-                      checked={visible.every((r) => ids.has(r.row.id))}
-                      onChange={(e) => {
-                        const next = new Set(selected)
-                        for (const r of visible) {
-                          if (e.target.checked) next.add(r.row.id)
-                          else next.delete(r.row.id)
-                        }
-                        setSelected([...next])
-                      }}
-                    />{' '}
-                    Employee
-                  </th>
-                  <th>IN / OUT</th>
-                  <th>Work hours</th>
-                  <th>Status</th>
-                  <th>Late</th>
-                  <th>OT</th>
-                  <th>Deduction</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visible.map((r) => {
-                  const { row, day, matches, late, ot } = r
-                  return (
-                    <tr
-                      key={row.id}
-                      onClick={(e) => {
-                        if (!(e.target as HTMLElement).closest('button,input')) setDetailId(row.id)
-                      }}
-                    >
-                      <td>
-                        <div className="attendance-person">
-                          <input
-                            type="checkbox"
-                            aria-label={'Select ' + row.employee_name + ' ' + row.work_date}
-                            checked={ids.has(row.id)}
-                            onChange={(e) =>
-                              setSelected(e.target.checked ? [...selected, row.id] : selected.filter((id) => id !== row.id))
-                            }
-                          />
-                          <div>
-                            <button onClick={() => setDetailId(row.id)}>{row.employee_name}</button>
-                            <small className="table-subtext">
-                              {[r.employeeNo, !single && shortDate(row.work_date), day?.template_label || r.shift]
-                                .filter(Boolean)
-                                .join(' · ')}
-                            </small>
+          <div className="record-split" onKeyDown={event => {
+            if (detail && event.key === 'Escape') closeDetails()
+          }}>
+            <div className={detail ? 'record-list attendance-compact' : 'attendance-records attendance-grid'}>
+              <table aria-label="Attendance records">
+                <thead>
+                  <tr>
+                    <th>
+                      <input
+                        type="checkbox"
+                        aria-label="Select page"
+                        checked={visible.every((r) => ids.has(r.row.id))}
+                        onChange={(e) => {
+                          const next = new Set(selected)
+                          for (const r of visible) {
+                            if (e.target.checked) next.add(r.row.id)
+                            else next.delete(r.row.id)
+                          }
+                          setSelected([...next])
+                        }}
+                      />{' '}
+                      Employee
+                    </th>
+                    <th>IN / OUT</th>
+                    <th>Work hours</th>
+                    <th>Status</th>
+                    <th>Late</th>
+                    <th>OT</th>
+                    <th>Deduction</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visible.map((r) => {
+                    const { row, day, matches, late, ot } = r
+                    return (
+                      <tr
+                        key={row.id}
+                        onClick={(e) => {
+                          if (!(e.target as HTMLElement).closest('button,input')) setDetailId(row.id)
+                        }}
+                      >
+                        <td>
+                          <div className="attendance-person">
+                            <input
+                              type="checkbox"
+                              aria-label={'Select ' + row.employee_name + ' ' + row.work_date}
+                              checked={ids.has(row.id)}
+                              onChange={(e) =>
+                                setSelected(e.target.checked ? [...selected, row.id] : selected.filter((id) => id !== row.id))
+                              }
+                            />
+                            <div>
+                              <button {...rowProps(row.id)} onClick={() => setDetailId(row.id)}>{row.employee_name}</button>
+                              <small className="table-subtext">
+                                {[r.employeeNo, !single && shortDate(row.work_date), day?.template_label || r.shift]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </small>
+                            </div>
                           </div>
-                        </div>
-                      </td>
-                      <td data-label="IN / OUT">
-                        <div className="attendance-times">
-                          <span>{punch(row.in_time, r.inDate, row.work_date)}</span>
-                          <span>{punch(row.out_time, r.outDate, row.work_date)}</span>
-                        </div>
-                      </td>
-                      <td data-label="Work hours">{r.hours}</td>
-                      <td data-label="Status">
-                        <Badge tone={r.tone}>{r.status}</Badge>
-                        {r.detection && <small className="table-subtext">{r.detection.schedule}</small>}
-                        {!r.detection && matches.pending && !/review|missing|required/i.test(r.status) && (
-                          <small className="table-subtext">Needs review</small>
-                        )}
-                      </td>
-                      <td data-label="Late">{late && !matches.absent ? late + 'm' : '—'}</td>
-                      <td data-label="OT">
-                        {ot && !matches.absent ? (
-                          <>
-                            {ot}m<small className="table-subtext">{otStatus(day)}</small>
-                          </>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      <td data-label="Deduction">
-                        {r.amount != null ? (
-                          <>
-                            <strong className={Number(r.amount) > 0 ? 'attendance-deduction-value' : ''}>{money(r.amount)}</strong>
-                            <small className="table-subtext">{r.deductionType}</small>
-                          </>
-                        ) : (
-                          r.deductionType
-                        )}
-                      </td>
-                      <td>{actions(r)}</td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
+                        </td>
+                        <td data-label="IN / OUT">
+                          <div className="attendance-times">
+                            <span>{punch(row.in_time, r.inDate, row.work_date)}</span>
+                            <span>{punch(row.out_time, r.outDate, row.work_date)}</span>
+                          </div>
+                        </td>
+                        <td data-label="Work hours">{r.hours}</td>
+                        <td data-label="Status">
+                          <Badge tone={r.tone}>{r.status}</Badge>
+                          {r.detection && <small className="table-subtext">{r.detection.schedule}</small>}
+                          {!r.detection && matches.pending && !/review|missing|required/i.test(r.status) && (
+                            <small className="table-subtext">Needs review</small>
+                          )}
+                        </td>
+                        <td data-label="Late">{late && !matches.absent ? late + 'm' : '—'}</td>
+                        <td data-label="OT">
+                          {ot && !matches.absent ? (
+                            <>
+                              {ot}m<small className="table-subtext">{otStatus(day)}</small>
+                            </>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td data-label="Deduction">
+                          {r.amount != null ? (
+                            <>
+                              <strong className={Number(r.amount) > 0 ? 'attendance-deduction-value' : ''}>{money(r.amount)}</strong>
+                              <small className="table-subtext">{r.deductionType}</small>
+                            </>
+                          ) : (
+                            r.deductionType
+                          )}
+                        </td>
+                        <td>{!detail && actions(r)}</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {detail && (
+              <RecordDetails key={detail.row.id} panelId={panelId} company={company} record={detail} onClose={closeDetails}>
+                {actions(detail, true)}
+              </RecordDetails>
+            )}
           </div>
         )}
-        <Pagination page={current} pages={pages} total={filtered.length} onChange={setPage} />
+        <Pagination page={current} pages={pages} total={filtered.length} onChange={next => {
+          setDetailId('')
+          setPage(next)
+        }} />
       </div>
-      {detail && (
-        <RecordDetails company={company} record={detail} onClose={() => setDetailId('')}>
-          {actions(detail, true)}
-        </RecordDetails>
-      )}
       {review && <AttendanceReview row={review} onClose={() => setReview(null)} />}
       {scan?.scan_preview && <ScanDecision row={scan} preview={scan.scan_preview} onClose={() => setScan(null)} />}
       {bulk && (
@@ -757,17 +767,20 @@ function RecordList({
 }
 
 function RecordDetails({
+  panelId,
   company,
   record: r,
   onClose,
   children,
 }: {
   company: string
+  panelId: string
   record: AttendanceRecord
   onClose: () => void
   children: React.ReactNode
 }) {
   const { row, day, matches } = r
+  const deductionHours = day ? deductibleHours(day) : null
   const balance = day?.late_allowance_remaining ?? row.scan_preview?.balance
   const pairs = useQuery({
     queryKey: ['attendance-punch-pairs', company, 'detail', row.employee_id, row.work_date],
@@ -786,14 +799,14 @@ function RecordDetails({
   const scans = row.scan_sequence?.length ? row.scan_sequence : (pairs.data?.flatMap((pair) => pair.scan_sequence ?? []) ?? [])
   const last = scans.at(-1)
   return (
-    <Dialog
-      open
-      size="small"
-      title={row.employee_name}
+    <RecordPanel
+      id={panelId}
+      label="Attendance details"
+      name={row.employee_name}
       description={[r.employeeNo, shortDate(row.work_date)].filter(Boolean).join(' · ')}
       onClose={onClose}
-      footer={children}
     >
+      {children}
       <div className="attendance-detail form-stack">
         <div className="row-actions">
           <Badge tone={r.tone}>{r.status}</Badge>
@@ -827,7 +840,7 @@ function RecordDetails({
           {day && (
             <>
               <dt>Deductible hours</dt>
-              <dd>{deductibleHours(day)} h</dd>
+              <dd>{Number.isFinite(deductionHours) ? deductionHours + " h" : "—"}</dd>
             </>
           )}
           <dt>Overtime</dt>
@@ -869,6 +882,6 @@ function RecordDetails({
           </small>
         )}
       </div>
-    </Dialog>
+    </RecordPanel>
   )
 }
