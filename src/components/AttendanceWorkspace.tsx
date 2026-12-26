@@ -1,4 +1,4 @@
-import { ClipboardCheck, Pencil, UserRoundSearch } from 'lucide-react'
+import { Clock3, Timer, Hourglass, ClipboardCheck, Pencil, UserRoundSearch } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
@@ -9,7 +9,7 @@ import { useToast } from './Toast'
 import { Dialog } from './Dialog'
 import { FingerprintConnectionStatus } from './FingerprintConnectionStatus'
 import { RemoteSelect } from './RemoteSelect'
-import { Badge, Button, Card, EmptyState, ErrorState, Field, Input, LoadingState, Pagination, SectionTitle, TableWrap } from './UI'
+import { Badge, Button, Card, EmptyState, ErrorState, Field, Input, LoadingState, Pagination, StatCard, SectionTitle, TableWrap } from './UI'
 
 import { AttendanceRecords } from './attendance/AttendanceRecords'
 import { AttendanceReview } from './attendance/AttendanceReview'
@@ -87,9 +87,12 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
       outDate: departure.date, outTime: departure.time, punchIds: [first.id, last.id] })
   }
   return (
-    <Card>
-      <SectionTitle title="Attendance" actions={canWrite ? <Button onClick={() => onCreate()}>Record Daily Work</Button> : undefined} />
-      {groupAdmin && <FingerprintConnectionStatus company={company} />}
+    <div className="attendance-workspace">
+      <header className="attendance-heading">
+        <h2>Attendance</h2>
+        {groupAdmin && <FingerprintConnectionStatus company={company} />}
+        {canWrite && <Button onClick={() => onCreate()}>Record Daily Work</Button>}
+      </header>
       <nav className="attendance-nav" aria-label="Attendance sections">
         <select className="input attendance-mobile" aria-label="Section" value={active?.tabs[0]?.[0]} onChange={event=>navigate(event.target.value)}>
           {groups.map(group=><option key={group.label} value={group.tabs[0]![0]}>{group.label}</option>)}
@@ -97,46 +100,48 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
         {groups.map(group => <Button key={group.label} size="small" aria-pressed={active === group}
           variant={active === group ? 'primary' : 'ghost'} onClick={()=>navigate(group.tabs[0]![0])}>{group.label}</Button>)}
       </nav>
-      {active && active.tabs.length > 1 && <div className="row-actions">
+      {active && active.tabs.length > 1 && <div className="attendance-subnav">
         {active.tabs.map(([key,label])=><Button key={key} size="small" variant={section===key?'primary':'secondary'}
           aria-pressed={section===key} onClick={()=>navigate(key)}>{label}</Button>)}
       </div>}
-      {section === 'device-management' && <FingerprintDeviceManagement company={company} admin={admin} supervisor={supervisor} groupAdmin={groupAdmin} />}
-      {section === 'roster' && <ShiftRoster company={company} year={year} supervisor={supervisor} />}
-      {section === 'setup' && <AttendanceSetup company={company} companyCode={companyCode} year={year} admin={admin} supervisor={supervisor}
-        groupAdmin={groupAdmin} settings={settings} />}
-      {section === 'overview' && <AttendanceOverview company={company} year={year} canWrite={canWrite && settings?.mode !== 'off' && !!settings} />}
-      {section === 'approvals' && <AttendanceApprovals company={company} year={year} supervisor={supervisor} canWrite={canWrite} onEdit={onEdit} />}
-      {section === 'deductions' && <AttendanceDeductionRegister company={company} year={year}
-        supervisor={supervisor} canWrite={canWrite} onEdit={onEdit} onCreate={() => onCreate()} />}
-      {section === 'days' && <AttendanceRecords key={company+':'+year} company={company} year={year}
-        canWrite={canWrite} supervisor={supervisor} enabled={!!settings && settings.mode !== 'off'} effectiveDate={settings?.effective_date} onEdit={onEdit} onCreate={onCreate} />}
-      {section === 'punches' && (
-        <>
-          <FingerprintPunchSuggestions key={company + ':' + year} company={company} year={year} canWrite={canWrite} onOpen={onCreate} canPrepare={canWrite && supervisor} autoPrepare={settings?.auto_prepare === true} />
-          <SectionTitle title="Individual scans" actions={<label><input type="checkbox" checked={unmappedOnly} onChange={event=>{setUnmappedOnly(event.target.checked);setSelected([]);setPage(1)}} /> Show unmapped only</label>} />
-          {canWrite && <Button disabled={!canPair} onClick={openPair}>Review selected IN / OUT pair</Button>}
-          {punches.isLoading ? <LoadingState /> : punches.isError ? <ErrorState error={punches.error} onRetry={() => void punches.refetch()} />
-          : !punches.data?.items.length ? <EmptyState title="No fingerprint punches" message="Scans will appear here when the collector delivers them." />
-          : <div className="attendance-records"><table aria-label="Fingerprint scans"><thead><tr><th>Select</th><th>Machine UID</th><th>Employee</th><th>Device time</th><th>Actions</th></tr></thead>
-            <tbody>{punches.data.items.map((punch) => {
-              const checked = selected.some(({ id }) => id === punch.id)
-              const local = localPunchTime(punch.punch_at)
-              return <tr key={punch.id}>
-                <td data-label="Select"><input type="checkbox" aria-label={'Select scan at ' + local.time} checked={checked}
-                  disabled={!canWrite || !punch.employee_id || (!checked && selected.length === 2)}
-                  onChange={() => setSelected((items) => checked ? items.filter((item) => item.id !== punch.id) : [...items, punch])} /></td>
-                <td data-label="Machine UID" className="mono">{formatFingerprintUid(punch.device_user_id)} · {punch.device_id}</td>
-                <td data-label="Employee">{punch.employee?.name || (punch.employee_id ? 'Assigned' : 'Unmapped')}</td>
-                <td data-label="Device time">{local.date} {local.time}</td><td data-label="Actions">{supervisor && !punch.employee_id && <Button size="small" icon={UserRoundSearch} onClick={()=>setResolving(punch)}>Resolve employee</Button>}</td>
-              </tr>
-            })}</tbody>
-          </table></div>}
-          {punches.data && <Pagination page={page} pages={punches.data.pages} total={punches.data.total} onChange={setPage} />}
-        </>
-      )}
+      <div className={section === 'days' ? 'attendance-body' : 'card attendance-body'}>
+        {section === 'device-management' && <FingerprintDeviceManagement company={company} admin={admin} supervisor={supervisor} groupAdmin={groupAdmin} />}
+        {section === 'roster' && <ShiftRoster company={company} year={year} supervisor={supervisor} />}
+        {section === 'setup' && <AttendanceSetup company={company} companyCode={companyCode} year={year} admin={admin} supervisor={supervisor}
+          groupAdmin={groupAdmin} settings={settings} />}
+        {section === 'overview' && <AttendanceOverview company={company} year={year} canWrite={canWrite && settings?.mode !== 'off' && !!settings} />}
+        {section === 'approvals' && <AttendanceApprovals company={company} year={year} supervisor={supervisor} canWrite={canWrite} onEdit={onEdit} />}
+        {section === 'deductions' && <AttendanceDeductionRegister company={company} year={year}
+          supervisor={supervisor} canWrite={canWrite} onEdit={onEdit} onCreate={() => onCreate()} />}
+        {section === 'days' && <AttendanceRecords key={company+':'+year} company={company} year={year}
+          canWrite={canWrite} supervisor={supervisor} enabled={!!settings && settings.mode !== 'off'} effectiveDate={settings?.effective_date} onEdit={onEdit} onCreate={onCreate} />}
+        {section === 'punches' && (
+          <>
+            <FingerprintPunchSuggestions key={company + ':' + year} company={company} year={year} canWrite={canWrite} onOpen={onCreate} canPrepare={canWrite && supervisor} autoPrepare={settings?.auto_prepare === true} />
+            <SectionTitle title="Individual scans" actions={<label><input type="checkbox" checked={unmappedOnly} onChange={event=>{setUnmappedOnly(event.target.checked);setSelected([]);setPage(1)}} /> Show unmapped only</label>} />
+            {canWrite && <Button disabled={!canPair} onClick={openPair}>Review selected IN / OUT pair</Button>}
+            {punches.isLoading ? <LoadingState /> : punches.isError ? <ErrorState error={punches.error} onRetry={() => void punches.refetch()} />
+            : !punches.data?.items.length ? <EmptyState title="No fingerprint punches" message="Scans will appear here when the collector delivers them." />
+            : <div className="attendance-records"><table aria-label="Fingerprint scans"><thead><tr><th>Select</th><th>Machine UID</th><th>Employee</th><th>Device time</th><th>Actions</th></tr></thead>
+              <tbody>{punches.data.items.map((punch) => {
+                const checked = selected.some(({ id }) => id === punch.id)
+                const local = localPunchTime(punch.punch_at)
+                return <tr key={punch.id}>
+                  <td data-label="Select"><input type="checkbox" aria-label={'Select scan at ' + local.time} checked={checked}
+                    disabled={!canWrite || !punch.employee_id || (!checked && selected.length === 2)}
+                    onChange={() => setSelected((items) => checked ? items.filter((item) => item.id !== punch.id) : [...items, punch])} /></td>
+                  <td data-label="Machine UID" className="mono">{formatFingerprintUid(punch.device_user_id)} · {punch.device_id}</td>
+                  <td data-label="Employee">{punch.employee?.name || (punch.employee_id ? 'Assigned' : 'Unmapped')}</td>
+                  <td data-label="Device time">{local.date} {local.time}</td><td data-label="Actions">{supervisor && !punch.employee_id && <Button size="small" icon={UserRoundSearch} onClick={()=>setResolving(punch)}>Resolve employee</Button>}</td>
+                </tr>
+              })}</tbody>
+            </table></div>}
+            {punches.data && <Pagination page={page} pages={punches.data.pages} total={punches.data.total} onChange={setPage} />}
+          </>
+        )}
+      </div>
       {resolving && <ResolvePunch key={resolving.id} punch={resolving} onClose={()=>setResolving(null)} />}
-    </Card>
+    </div>
   )
 }
 
@@ -444,25 +449,25 @@ function AttendanceDeductionRegister({ company, year, supervisor, canWrite, onEd
     <SectionTitle title="Late & No Pay register"
       description="Review dated automatic deductions and supervisor adjustments."
       actions={supervisor && canWrite ? <Button onClick={onCreate}>Add manual attendance</Button> : undefined} />
-    <div className="row-actions">
+    <div className="attendance-filters">
       <RemoteSelect<Employee> label="Employee" endpoint="/employees" queryKey="deduction-employee" query={{status:'active'}}
         value={employee} onChange={value=>{setEmployee(value);setPage(1)}} optionValue={row=>row.id} optionLabel={row=>row.name} />
       {employee && <Field label="Month"><Input type="month" value={month} onChange={event=>{if(event.target.value){setMonth(event.target.value);setPage(1)}}} /></Field>}
+      <Field label="Deduction type">
+        <select className="input" value={kind} onChange={(event) => { setKind(event.target.value); setPage(1) }}>
+          <option value="register">All deductions and pending decisions</option>
+          <option value="late">Late arrivals</option><option value="no_pay">No Pay</option>
+          <option value="pending">Pending review</option><option value="manual">Manual overrides</option>
+          <option value="waived">Waived deductions</option>
+        </select>
+      </Field>
       {employee && <Button variant="secondary" onClick={()=>{setEmployee('');setPage(1)}}>All employees</Button>}
     </div>
-    {employee && balance.isSuccess && monthRules.isSuccess && <div className="daily-target-summary">
-      <Card><span>Monthly allowance</span><strong>{used+remaining} min</strong></Card>
-      <Card><span>Used</span><strong>{used} min</strong></Card>
-      <Card><span>Remaining</span><strong>{remaining} min</strong></Card>
+    {employee && balance.isSuccess && monthRules.isSuccess && <div className="staff-summary">
+      <StatCard label="Monthly allowance" value={`${used+remaining} min`} icon={Clock3} tone="blue" />
+      <StatCard label="Used" value={`${used} min`} icon={Timer} tone="amber" />
+      <StatCard label="Remaining" value={`${remaining} min`} icon={Hourglass} tone="green" />
     </div>}
-    <Field label="Deduction type">
-      <select className="input" value={kind} onChange={(event) => { setKind(event.target.value); setPage(1) }}>
-        <option value="register">All deductions and pending decisions</option>
-        <option value="late">Late arrivals</option><option value="no_pay">No Pay</option>
-        <option value="pending">Pending review</option><option value="manual">Manual overrides</option>
-        <option value="waived">Waived deductions</option>
-      </select>
-    </Field>
     {query.isLoading ? <LoadingState /> : query.isError ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       : !query.data?.items.length ? <EmptyState title="No matching deductions" message="Recorded attendance deductions will appear here." />
       : <div className="attendance-records"><table aria-label="Attendance deductions">

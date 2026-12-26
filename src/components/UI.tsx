@@ -79,6 +79,7 @@ export function StatCard({
   tone = 'blue',
   onClick,
   ariaLabel,
+  pressed,
 }: {
   label: string
   value: ReactNode
@@ -87,6 +88,7 @@ export function StatCard({
   tone?: 'blue' | 'green' | 'amber' | 'red' | 'purple' | 'slate' | undefined
   onClick?: (() => void) | undefined
   ariaLabel?: string | undefined
+  pressed?: boolean | undefined
 }) {
   const content = (
     <>
@@ -99,7 +101,7 @@ export function StatCard({
     </>
   )
   if (onClick) return (
-    <button type="button" className="card stat-card stat-card--interactive" onClick={onClick} aria-label={ariaLabel ?? `View ${label} details`}>
+    <button type="button" className="card stat-card stat-card--interactive" onClick={onClick} aria-pressed={pressed} aria-label={ariaLabel ?? `View ${label} details`}>
       {content}
     </button>
   )

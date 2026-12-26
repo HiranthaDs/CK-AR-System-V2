@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Download, RefreshCw, Ellipsis } from 'lucide-react'
+import { Download, RefreshCw, Ellipsis, Users, UserCheck, UserX, Clock3, Timer, ClipboardCheck } from 'lucide-react'
 import { api } from '../../lib/api'
 import { detectMissingAttendance } from '../../lib/absenceDetection'
 import { localPunchTime, shiftCalendarDate, deductibleHours } from '../../lib/attendance'
@@ -28,11 +28,20 @@ import type {
 } from '../../types/api'
 import type { AttendancePrefill } from '../AttendanceWorkspace'
 import { Dialog } from '../Dialog'
-import { Badge, Button, EmptyState, ErrorState, Field, Input, LoadingState, Pagination } from '../UI'
+import { Badge, Button, EmptyState, ErrorState, Field, Input, LoadingState, Pagination, StatCard } from '../UI'
 import { AttendanceReview } from './AttendanceReview'
 import { ScanDecision } from './ScanDecision'
 import { punchPairLabels } from './AttendanceOperations'
 import { BulkAttendance, BulkOvertime } from './BulkAttendance'
+
+const summaryIcons = {
+  all: { icon: Users, tone: 'blue' },
+  present: { icon: UserCheck, tone: 'green' },
+  absent: { icon: UserX, tone: 'red' },
+  late: { icon: Clock3, tone: 'amber' },
+  ot: { icon: Timer, tone: 'purple' },
+  pending: { icon: ClipboardCheck, tone: 'slate' },
+} as const
 
 interface Props {
   company: string
@@ -157,7 +166,7 @@ export function AttendanceRecords({ company, year, ...props }: Props) {
   }
   return (
     <section className="attendance-board">
-      <div className="row-actions">
+      <div className="attendance-period">
         {current && (
           <select
             className="input attendance-mobile"
@@ -239,6 +248,7 @@ function RecordList({
   onCreate,
 }: ListProps) {
   const [search, setSearch] = useState('')
+  const [toolsOpen, setToolsOpen] = useState(false)
   const [filter, setFilter] = useState<RecordFilter>('all')
   const [shift, setShift] = useState('')
   const [page, setPage] = useState(1)
@@ -485,7 +495,7 @@ function RecordList({
         <small role="alert">Automatic absence checks unavailable. Refresh to retry.</small>
       )}
       {canDetect && (
-        <div className="row-actions">
+        <div className="attendance-check">
           <Button
             size="small"
             variant={filter === 'detected' ? 'primary' : 'secondary'}
@@ -500,213 +510,226 @@ function RecordList({
           </small>
         </div>
       )}
-      <div className="attendance-metrics">
-        {summaryFilters.map((key) => (
-          <button
+      <div className="staff-summary attendance-summary">
+        {summaryFilters.map(key => (
+          <StatCard
             key={key}
-            className={'metric-' + key}
-            aria-label={filters[key] + ' ' + counts[key]}
-            aria-pressed={filter === key}
+            {...summaryIcons[key]}
+            label={filters[key]}
+            value={counts[key]}
+            ariaLabel={filters[key] + ' ' + counts[key]}
+            pressed={filter === key}
             onClick={() => changeFilter(key === filter ? 'all' : key)}
-          >
-            {filters[key]}
-            <strong>{counts[key]}</strong>
-          </button>
+          />
         ))}
       </div>
-      <div className="attendance-tools">
-        <Field label="Employee">
-          <Input
-            type="search"
-            placeholder="Search by name or ID"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value)
-              reset()
-            }}
-          />
-        </Field>
-        <Field label="Shift">
-          <select
-            className="input"
-            value={shift}
-            onChange={(e) => {
-              setShift(e.target.value)
-              reset()
-            }}
-          >
-            <option value="">All shifts</option>
-            {[...new Set(['day', 'night', ...data.map((r) => r.shift.toLowerCase()).filter(Boolean)])].map((s) => (
-              <option key={s} value={s}>
-                {s[0]?.toUpperCase()}
-                {s.slice(1)}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Show entries">
-          <select className="input" value={filter} onChange={(e) => changeFilter(e.target.value as RecordFilter)}>
-            {Object.entries(filters).map(([key, label]) => (
-              <option key={key} value={key}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <div className="attendance-commands">
-          <Button
-            variant="secondary"
-            icon={Download}
-            loading={exporting}
-            disabled={!filtered.length}
-            onClick={() => void download()}
-          >
-            {chosen.length ? 'Export selected (' + chosen.length + ')' : 'Export Excel'}
-          </Button>
-          {single && active.length > 0 && history.isSuccess && (
-            <>
-              {canWrite && enabled && from <= today && (
-                <Button variant="secondary" onClick={() => setBulk({ mode: 'absence' })}>
-                  Bulk absence
-                </Button>
-              )}
-              {supervisor && (
-                <Button variant="secondary" onClick={() => setBulk({ mode: 'shift' })}>
-                  Assign shifts
-                </Button>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-      {exportError && <p role="alert">Excel export failed. Please retry.</p>}
-      {!!chosen.length && (
-        <div className="row-actions">
-          <strong>{chosen.length} selected</strong>
-          {single && supervisor && canWrite && candidates.length > 0 && (
-            <Button size="small" disabled={candidates.length > 100} onClick={() => setBulk({ mode: 'absence', candidates })}>
-              Review absences ({candidates.length})
+      <div className="card attendance-register">
+        <button
+          type="button"
+          className="button button--secondary attendance-toggle"
+          aria-expanded={toolsOpen}
+          aria-controls="attendance-tools"
+          onClick={() => setToolsOpen(!toolsOpen)}
+        >
+          {toolsOpen ? 'Hide filters & actions' : 'Search, filters & actions'}
+          {!toolsOpen && (search || shift || filter !== 'all') && <small>
+            {[search, shift, filter !== 'all' && filters[filter]].filter(Boolean).join(' · ')}
+          </small>}
+        </button>
+        <div id="attendance-tools" className="attendance-tools" data-open={toolsOpen}>
+          <Field label="Employee">
+            <Input
+              type="search"
+              placeholder="Search by name or ID"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value)
+                reset()
+              }}
+            />
+          </Field>
+          <Field label="Shift">
+            <select
+              className="input"
+              value={shift}
+              onChange={(e) => {
+                setShift(e.target.value)
+                reset()
+              }}
+            >
+              <option value="">All shifts</option>
+              {[...new Set(['day', 'night', ...data.map((r) => r.shift.toLowerCase()).filter(Boolean)])].map((s) => (
+                <option key={s} value={s}>
+                  {s[0]?.toUpperCase()}
+                  {s.slice(1)}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Show entries">
+            <select className="input" value={filter} onChange={(e) => changeFilter(e.target.value as RecordFilter)}>
+              {Object.entries(filters).map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <div className="attendance-commands">
+            <Button
+              variant="secondary"
+              icon={Download}
+              loading={exporting}
+              disabled={!filtered.length}
+              onClick={() => void download()}
+            >
+              {chosen.length ? 'Export selected (' + chosen.length + ')' : 'Export Excel'}
             </Button>
-          )}
-          {supervisor && !!eligible.length && (
-            <Button size="small" onClick={() => setOvertime(eligible)}>
-              Review OT ({eligible.length})
-            </Button>
-          )}
-          <Button variant="ghost" size="small" onClick={() => setSelected([])}>
-            Clear selection
-          </Button>
+            {single && active.length > 0 && history.isSuccess && (
+              <>
+                {canWrite && enabled && from <= today && (
+                  <Button variant="secondary" onClick={() => setBulk({ mode: 'absence' })}>
+                    Bulk absence
+                  </Button>
+                )}
+                {supervisor && (
+                  <Button variant="secondary" onClick={() => setBulk({ mode: 'shift' })}>
+                    Assign shifts
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
         </div>
-      )}
-      {history.isLoading ? (
-        <LoadingState />
-      ) : history.isError ? (
-        <ErrorState error={history.error} onRetry={() => void history.refetch()} />
-      ) : !visible.length ? (
-        <EmptyState title="No matching attendance" message="Try a different date, employee or status." />
-      ) : (
-        <div className="attendance-records attendance-grid">
-          <table aria-label="Attendance records">
-            <thead>
-              <tr>
-                <th>
-                  <input
-                    type="checkbox"
-                    aria-label="Select page"
-                    checked={visible.every((r) => ids.has(r.row.id))}
-                    onChange={(e) => {
-                      const next = new Set(selected)
-                      for (const r of visible) {
-                        if (e.target.checked) next.add(r.row.id)
-                        else next.delete(r.row.id)
-                      }
-                      setSelected([...next])
-                    }}
-                  />{' '}
-                  Employee
-                </th>
-                <th>IN / OUT</th>
-                <th>Work hours</th>
-                <th>Status</th>
-                <th>Late</th>
-                <th>OT</th>
-                <th>Deduction</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {visible.map((r) => {
-                const { row, day, matches, late, ot } = r
-                return (
-                  <tr
-                    key={row.id}
-                    onClick={(e) => {
-                      if (!(e.target as HTMLElement).closest('button,input')) setDetailId(row.id)
-                    }}
-                  >
-                    <td>
-                      <div className="attendance-person">
-                        <input
-                          type="checkbox"
-                          aria-label={'Select ' + row.employee_name + ' ' + row.work_date}
-                          checked={ids.has(row.id)}
-                          onChange={(e) =>
-                            setSelected(e.target.checked ? [...selected, row.id] : selected.filter((id) => id !== row.id))
-                          }
-                        />
-                        <div>
-                          <button onClick={() => setDetailId(row.id)}>{row.employee_name}</button>
-                          <small className="table-subtext">
-                            {[r.employeeNo, !single && shortDate(row.work_date), day?.template_label || r.shift]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </small>
+        {exportError && <p role="alert">Excel export failed. Please retry.</p>}
+        {!!chosen.length && (
+          <div className="row-actions">
+            <strong>{chosen.length} selected</strong>
+            {single && supervisor && canWrite && candidates.length > 0 && (
+              <Button size="small" disabled={candidates.length > 100} onClick={() => setBulk({ mode: 'absence', candidates })}>
+                Review absences ({candidates.length})
+              </Button>
+            )}
+            {supervisor && !!eligible.length && (
+              <Button size="small" onClick={() => setOvertime(eligible)}>
+                Review OT ({eligible.length})
+              </Button>
+            )}
+            <Button variant="ghost" size="small" onClick={() => setSelected([])}>
+              Clear selection
+            </Button>
+          </div>
+        )}
+        {history.isLoading ? (
+          <LoadingState />
+        ) : history.isError ? (
+          <ErrorState error={history.error} onRetry={() => void history.refetch()} />
+        ) : !visible.length ? (
+          <EmptyState title="No matching attendance" message="Try a different date, employee or status." />
+        ) : (
+          <div className="attendance-records attendance-grid">
+            <table aria-label="Attendance records">
+              <thead>
+                <tr>
+                  <th>
+                    <input
+                      type="checkbox"
+                      aria-label="Select page"
+                      checked={visible.every((r) => ids.has(r.row.id))}
+                      onChange={(e) => {
+                        const next = new Set(selected)
+                        for (const r of visible) {
+                          if (e.target.checked) next.add(r.row.id)
+                          else next.delete(r.row.id)
+                        }
+                        setSelected([...next])
+                      }}
+                    />{' '}
+                    Employee
+                  </th>
+                  <th>IN / OUT</th>
+                  <th>Work hours</th>
+                  <th>Status</th>
+                  <th>Late</th>
+                  <th>OT</th>
+                  <th>Deduction</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map((r) => {
+                  const { row, day, matches, late, ot } = r
+                  return (
+                    <tr
+                      key={row.id}
+                      onClick={(e) => {
+                        if (!(e.target as HTMLElement).closest('button,input')) setDetailId(row.id)
+                      }}
+                    >
+                      <td>
+                        <div className="attendance-person">
+                          <input
+                            type="checkbox"
+                            aria-label={'Select ' + row.employee_name + ' ' + row.work_date}
+                            checked={ids.has(row.id)}
+                            onChange={(e) =>
+                              setSelected(e.target.checked ? [...selected, row.id] : selected.filter((id) => id !== row.id))
+                            }
+                          />
+                          <div>
+                            <button onClick={() => setDetailId(row.id)}>{row.employee_name}</button>
+                            <small className="table-subtext">
+                              {[r.employeeNo, !single && shortDate(row.work_date), day?.template_label || r.shift]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </small>
+                          </div>
                         </div>
-                      </div>
-                    </td>
-                    <td data-label="IN / OUT">
-                      <div className="attendance-times">
-                        <span>{punch(row.in_time, r.inDate, row.work_date)}</span>
-                        <span>{punch(row.out_time, r.outDate, row.work_date)}</span>
-                      </div>
-                    </td>
-                    <td data-label="Work hours">{r.hours}</td>
-                    <td data-label="Status">
-                      <Badge tone={r.tone}>{r.status}</Badge>
-                      {r.detection && <small className="table-subtext">{r.detection.schedule}</small>}
-                      {!r.detection && matches.pending && !/review|missing|required/i.test(r.status) && (
-                        <small className="table-subtext">Needs review</small>
-                      )}
-                    </td>
-                    <td data-label="Late">{late && !matches.absent ? late + 'm' : '—'}</td>
-                    <td data-label="OT">
-                      {ot && !matches.absent ? (
-                        <>
-                          {ot}m<small className="table-subtext">{otStatus(day)}</small>
-                        </>
-                      ) : (
-                        '—'
-                      )}
-                    </td>
-                    <td data-label="Deduction">
-                      {r.amount != null ? (
-                        <>
-                          <strong className={Number(r.amount) > 0 ? 'attendance-deduction-value' : ''}>{money(r.amount)}</strong>
-                          <small className="table-subtext">{r.deductionType}</small>
-                        </>
-                      ) : (
-                        r.deductionType
-                      )}
-                    </td>
-                    <td>{actions(r)}</td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-      <Pagination page={current} pages={pages} total={filtered.length} onChange={setPage} />
+                      </td>
+                      <td data-label="IN / OUT">
+                        <div className="attendance-times">
+                          <span>{punch(row.in_time, r.inDate, row.work_date)}</span>
+                          <span>{punch(row.out_time, r.outDate, row.work_date)}</span>
+                        </div>
+                      </td>
+                      <td data-label="Work hours">{r.hours}</td>
+                      <td data-label="Status">
+                        <Badge tone={r.tone}>{r.status}</Badge>
+                        {r.detection && <small className="table-subtext">{r.detection.schedule}</small>}
+                        {!r.detection && matches.pending && !/review|missing|required/i.test(r.status) && (
+                          <small className="table-subtext">Needs review</small>
+                        )}
+                      </td>
+                      <td data-label="Late">{late && !matches.absent ? late + 'm' : '—'}</td>
+                      <td data-label="OT">
+                        {ot && !matches.absent ? (
+                          <>
+                            {ot}m<small className="table-subtext">{otStatus(day)}</small>
+                          </>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td data-label="Deduction">
+                        {r.amount != null ? (
+                          <>
+                            <strong className={Number(r.amount) > 0 ? 'attendance-deduction-value' : ''}>{money(r.amount)}</strong>
+                            <small className="table-subtext">{r.deductionType}</small>
+                          </>
+                        ) : (
+                          r.deductionType
+                        )}
+                      </td>
+                      <td>{actions(r)}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <Pagination page={current} pages={pages} total={filtered.length} onChange={setPage} />
+      </div>
       {detail && (
         <RecordDetails company={company} record={detail} onClose={() => setDetailId('')}>
           {actions(detail, true)}

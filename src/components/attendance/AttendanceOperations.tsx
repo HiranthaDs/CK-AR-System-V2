@@ -1,4 +1,4 @@
-import { CalendarPlus, Check, ClipboardCheck } from 'lucide-react'
+import { CalendarPlus, Check, ClipboardCheck, UserCheck, UserX, Clock3, Timer, CalendarDays, Calculator, Fingerprint, Wallet, Banknote } from 'lucide-react'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../lib/api'
@@ -9,7 +9,7 @@ import { useToast } from '../Toast'
 import { BulkAttendance, BulkOvertime } from './BulkAttendance'
 import { readAttendanceRows, describeRecord } from '../../lib/attendanceRecords'
 import { RemoteSelect } from '../RemoteSelect'
-import { Badge, Button, Card, EmptyState, ErrorState, Field, Input, LoadingState, Pagination, SectionTitle, TableWrap } from '../UI'
+import { Badge, Button, StatCard, EmptyState, ErrorState, Field, Input, LoadingState, Pagination, SectionTitle, TableWrap } from '../UI'
 import { AttendanceReview } from './AttendanceReview'
 
 export function useAttendanceRules(company: string, enabled = true, date?: string) {
@@ -133,12 +133,12 @@ export function AttendanceRulesEditor({ company, admin }: { company: string; adm
   return <section className="form-stack">
     <SectionTitle title="Attendance calculation rules" description="New rules apply by work date. Annual leave entitlement applies from January 1 of each year." />
     {rules.isError && <ErrorState error={rules.error} onRetry={() => void rules.refetch()} />}
-    <div className="daily-target-summary">
-      <Card><span>Monthly late allowance</span><strong>{current.monthly_late_allowance ?? 0} minutes</strong></Card>
-      <Card><span>Late rounding</span><strong>{current.rounding_minutes} minutes</strong></Card>
-      <Card><span>Salary divisor</span><strong>{current.salary_divisor}</strong></Card>
-      <Card><span>No Pay per day</span><strong>{money(current.no_pay_rate)}</strong></Card>
-      <Card><span>Annual leave policy</span><strong>{current.annual_leave} days</strong></Card>
+    <div className="staff-summary">
+      <StatCard label="Monthly late allowance" value={<>{current.monthly_late_allowance ?? 0} minutes</>} icon={Clock3} tone="blue" />
+      <StatCard label="Late rounding" value={<>{current.rounding_minutes} minutes</>} icon={Timer} tone="amber" />
+      <StatCard label="Salary divisor" value={<>{current.salary_divisor}</>} icon={Calculator} tone="slate" />
+      <StatCard label="No Pay per day" value={<>{money(current.no_pay_rate)}</>} icon={Banknote} tone="red" />
+      <StatCard label="Annual leave policy" value={<>{current.annual_leave} days</>} icon={CalendarDays} tone="green" />
     </div>
     {admin && rules.isSuccess && <form className="form-grid" key={JSON.stringify(draft)} onSubmit={event => {
       event.preventDefault()
@@ -254,13 +254,6 @@ export function AttendanceOverview({ company, year, canWrite }: { company: strin
   const rows = overview.data?.history ?? []
   const present = rows.filter(row => !row.is_absent && !row.fingerprint_status)
   const provisional = rows.filter(row => row.fingerprint_status && describeRecord(row).matches.pending)
-  const metrics = [
-    ['Recorded present', present.length], ['Late arrivals', present.filter(row => row.is_late).length],
-    ['Recorded absent', rows.filter(row => row.is_absent).length], ['No Pay', rows.filter(row => row.attendance?.outcome === 'no_pay').length],
-    ['Fingerprint review', provisional.length], ['Pending OT', rows.filter(row => row.attendance?.ot_pending).length],
-    ['OT hours', (rows.reduce((sum,row) => sum + (row.attendance?.ot_minutes ?? 0), 0)/60).toFixed(2)],
-    ['Advances', money((overview.data?.advances ?? []).reduce((sum,row) => sum+numberValue(row.amount),0))],
-  ]
   return <>
     <SectionTitle title="Attendance overview" actions={<div className="row-actions">
       <Input aria-label="Attendance overview date" type="date" min={year+'-01-01'} max={year+'-12-31'} value={date} onChange={event => {if(event.target.value)setDate(event.target.value)}} />
@@ -269,7 +262,16 @@ export function AttendanceOverview({ company, year, canWrite }: { company: strin
       <Button size="small" variant="secondary" loading={exporting} onClick={()=>void exportMonth('pdf')}>Monthly PDF</Button>
     </div>} />
     {overview.isLoading ? <LoadingState /> : overview.isError ? <ErrorState error={overview.error} onRetry={() => void overview.refetch()} /> : <>
-      <div className="daily-target-summary">{metrics.map(([label,value]) => <Card key={String(label)}><span>{label}</span><strong>{value}</strong></Card>)}</div>
+      <div className="staff-summary attendance-overview-summary">
+        <StatCard label="Recorded present" value={present.length} icon={UserCheck} tone="green" />
+        <StatCard label="Late arrivals" value={present.filter(row => row.is_late).length} icon={Clock3} tone="amber" />
+        <StatCard label="Recorded absent" value={rows.filter(row => row.is_absent).length} icon={UserX} tone="red" />
+        <StatCard label="No Pay" value={rows.filter(row => row.attendance?.outcome === 'no_pay').length} icon={Banknote} tone="red" />
+        <StatCard label="Fingerprint review" value={provisional.length} icon={Fingerprint} />
+        <StatCard label="Pending OT" value={rows.filter(row => row.attendance?.ot_pending).length} icon={ClipboardCheck} tone="slate" />
+        <StatCard label="OT hours" value={(rows.reduce((sum,row) => sum + (row.attendance?.ot_minutes ?? 0), 0)/60).toFixed(2)} icon={Timer} tone="purple" />
+        <StatCard label="Advances" value={money((overview.data?.advances ?? []).reduce((sum,row) => sum+numberValue(row.amount),0))} icon={Wallet} tone="green" />
+      </div>
       <SectionTitle title="Attendance activity" description={overview.data?.staff.length + ' currently active employees'} />
       <TableWrap layout="records"><table><thead><tr><th>Employee</th><th>IN</th><th>OUT</th><th>Outcome</th><th>Deduction</th></tr></thead>
         <tbody>{rows.map(row => <tr key={row.id}><td>{row.employee_name}</td><td>{row.in_time?.slice(0,5) ?? '—'}</td><td>{row.out_time?.slice(0,5) ?? '—'}</td>
@@ -295,13 +297,15 @@ export function AttendanceApprovals({ company, year, supervisor, canWrite, onEdi
   })
   return <>
     <SectionTitle title="Pending approvals" />
-    <Field label="Review queue"><select className="input" value={kind} onChange={event => {setKind(event.target.value);setPage(1);setSelected([])}}>
-      <option value="ot_pending">Overtime</option><option value="pending">Attendance and covering</option><option value="target_pending">Daily target performance</option>
-    </select></Field>
-    {supervisor && kind === 'ot_pending' && <div className="row-actions">
-      <Button disabled={!selected.length} onClick={()=>setOvertime((rows.data?.items ?? []).filter(day=>selected.includes(day.id) && !day.claimed_payroll_id && day.ot_pending))}>Review selected ({selected.length})</Button>
-      {!!overtime.length && <BulkOvertime days={overtime} onClose={()=>setOvertime([])} onSaved={()=>setSelected([])}/>}
-    </div>}
+    <div className="attendance-filters">
+      <Field label="Review queue"><select className="input" value={kind} onChange={event => {setKind(event.target.value);setPage(1);setSelected([])}}>
+        <option value="ot_pending">Overtime</option><option value="pending">Attendance and covering</option><option value="target_pending">Daily target performance</option>
+      </select></Field>
+      {supervisor && kind === 'ot_pending' && <div className="row-actions">
+        <Button disabled={!selected.length} onClick={()=>setOvertime((rows.data?.items ?? []).filter(day=>selected.includes(day.id) && !day.claimed_payroll_id && day.ot_pending))}>Review selected ({selected.length})</Button>
+        {!!overtime.length && <BulkOvertime days={overtime} onClose={()=>setOvertime([])} onSaved={()=>setSelected([])}/>}
+      </div>}
+    </div>
     {rows.isLoading ? <LoadingState /> : rows.isError ? <ErrorState error={rows.error} onRetry={() => void rows.refetch()} />
       : !rows.data?.items.length ? <EmptyState title="No pending items" message="New items requiring a decision will appear here." />
       : <TableWrap layout="records"><table><thead><tr><th>Employee</th><th>Date</th><th>Status</th><th>OT</th><th>Actions</th></tr></thead>
