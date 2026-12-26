@@ -1483,7 +1483,7 @@ function EmployeeList({
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       ) : rows.length ? (
         <>
-          <TableWrap>
+          <TableWrap layout="records">
             <table>
               <thead>
                 <tr>
@@ -1706,7 +1706,7 @@ function EmployeeOvertimeDialog({
                 <th className="numeric">Target Hours</th>
                 <th className="numeric">Target amount</th>
                 <th>Payroll / status</th>
-                <th />
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -1832,7 +1832,7 @@ function OvertimeList({
                   <th className="numeric">Target amount</th>
                   <th>Payroll</th>
                   <th>Status</th>
-                  <th />
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -1947,7 +1947,7 @@ function EarningsList({
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       ) : rows.length ? (
         <>
-          <TableWrap>
+          <TableWrap layout="records">
             <table>
               <thead>
                 <tr>

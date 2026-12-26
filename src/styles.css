@@ -1863,18 +1863,6 @@ code,
   border-radius: 10px;
 }
 
-@media (min-width: 681px) {
-  .staff-workspace .table-wrap {
-    overflow-x: auto;
-    overflow-y: hidden;
-  }
-
-  .staff-workspace .table-wrap table {
-    min-width: 1160px;
-    table-layout: auto;
-  }
-}
-
 table {
   width: 100%;
   min-width: 0;
@@ -5617,27 +5605,6 @@ tbody tr:hover {
   color: var(--danger);
   font-weight: 700;
 }
-@media (min-width: 681px) {
-  .staff-workspace .staff-employee-list .table-wrap table {
-    min-width: 740px;
-  }
-  .staff-workspace .staff-payroll-list .table-wrap table {
-    min-width: 920px;
-  }
-  .staff-employee-list th:last-child,
-  .staff-employee-list td:last-child,
-  .staff-payroll-list th.no-print:last-child,
-  .staff-payroll-list td[data-label="Actions"] {
-    position: sticky;
-    right: 0;
-    background: #fff;
-    box-shadow: -1px 0 var(--line-soft);
-  }
-  .staff-employee-list th:last-child,
-  .staff-payroll-list th.no-print:last-child {
-    background: #f7f9fc;
-  }
-}
 .employee-editor-form > .section-title {
   margin: 5px 0 0;
   padding-top: 12px;
@@ -5703,16 +5670,12 @@ tbody tr:hover {
     min-width: 0;
     width: 100%;
   }
-  .staff-employee-list td[data-label="Employee"] {
-    grid-template-columns: 1fr !important;
+  .staff-workspace .section-title {
+    flex-direction: column;
+    gap: 10px;
   }
-  .staff-employee-list td[data-label="Employee"]::before {
-    display: none;
-  }
-}
-@media print {
-  .staff-workspace .staff-payroll-list .table-wrap table {
-    min-width: 0;
+  .staff-payroll-list .payroll-month-filter {
+    grid-column: 1 / -1;
   }
 }
 .staff-table-loading {
@@ -5826,7 +5789,7 @@ tbody tr:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  min-width: 180px;
+  min-width: 0;
 }
 @media (max-width: 900px) {
   .casual-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -5855,17 +5818,6 @@ tbody tr:hover {
 .casual-qr-card img { max-width: 100%; object-fit: contain; background: white; border-radius: 8px; }
 .casual-qr-video { width: 100%; max-height: 320px; object-fit: contain; background: #111; border-radius: 8px; }
 
-@media (min-width: 681px) {
-  .staff-workspace .casual-workspace .table-wrap table {
-    min-width: 0;
-    table-layout: auto;
-  }
-  .casual-workspace .table-wrap td,
-  .casual-workspace .table-wrap th {
-    padding-inline: 9px;
-    overflow-wrap: normal;
-  }
-}
 .casual-money {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -5938,6 +5890,129 @@ tbody tr:hover {
 
 .attendance-records .attendance-punch-chip { max-width: 100%; flex-wrap: wrap; white-space: normal; }
 .attendance-records .attendance-punch-chip small:last-child { flex-basis: 100%; }
+
+.daily-work-list {
+  container-type: inline-size;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: clip;
+}
+.daily-work-list table { table-layout: auto; font-variant-numeric: tabular-nums; }
+.daily-work-list :is(th, td) { padding: 10px 8px; }
+.daily-work-list .numeric { overflow-wrap: normal; }
+.daily-work-list .numeric strong { white-space: nowrap; }
+.daily-work-list tbody tr { position: relative; }
+.daily-work-list tbody tr:is(:hover, :focus-within) { background: var(--primary-soft); }
+.daily-work-list .staff-person { color: var(--primary); }
+.daily-work-list .staff-person::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.daily-work-list .work-arrow { width: 28px; padding-inline: 4px; color: var(--muted); }
+.daily-work-list :is(.work-date-inline, .work-attendance-inline, .work-status-inline) { display: none; }
+@container (width < 700px) {
+  .daily-work-list :is(.work-date, .work-number) { display: none; }
+  .daily-work-list .work-date-inline { display: block; }
+}
+@container (width < 560px) {
+  .daily-work-list :is(.work-status, .work-attendance) { display: none; }
+  .daily-work-list :is(.work-attendance-inline, .work-status-inline) { display: block; }
+  .daily-work-list :is(th, td) { padding-inline: 5px; }
+  .daily-work-list .work-arrow { width: 18px; padding: 0; }
+}
+@container (width < 310px) {
+  .daily-work-list .work-attendance-inline { display: none; }
+}
+.dialog:has(.daily-work-detail) .dialog__footer .row-actions { gap: 8px; }
+.dialog:has(.daily-work-detail) .dialog__footer .button { min-width: 0; flex: 1; padding-inline: 6px; }
+.daily-work-detail dl + dl {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.daily-work-detail, .dialog:has(.daily-work-detail) .dialog__header { overflow-wrap: anywhere; }
+.daily-work-detail small { color: var(--muted); line-height: 1.5; }
+
+/* Dense staff registers need more space than the shorter attendance lists. */
+@media screen {
+  .staff-workspace .section-title .button {
+    white-space: nowrap;
+  }
+  .staff-workspace .section-title .row-actions {
+    gap: 8px;
+  }
+  .staff-workspace .table-wrap {
+    container-type: inline-size;
+    border: 0;
+    overflow: visible;
+  }
+  .staff-workspace :is(.table-wrap, .attendance-records:not(.attendance-grid)) table {
+    table-layout: auto;
+  }
+  .staff-workspace .table-wrap :is(th, td) {
+    padding: 9px 6px;
+  }
+  .staff-workspace :is(.table-wrap, .attendance-records) td .button {
+    white-space: nowrap;
+    width: max-content;
+    flex-shrink: 0;
+  }
+  .staff-workspace :is(.table-wrap, .attendance-records) td[data-label="Actions"]:has(.action-menu)::before {
+    display: none;
+  }
+  .staff-workspace .action-menu {
+    min-width: max-content;
+  }
+  .staff-workspace .staff-person > :last-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  @container (width >= 1020px) {
+    .staff-workspace .table-wrap table {
+      border: 1px solid var(--line);
+    }
+  }
+  @container (width < 1020px) {
+    .staff-workspace .table-wrap table,
+    .staff-workspace .table-wrap table tbody {
+      display: block;
+    }
+    .staff-workspace .table-wrap thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      clip-path: inset(50%);
+      overflow: hidden;
+    }
+    .staff-workspace .table-wrap table tbody tr {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(124px, 50%), 1fr));
+      padding: 6px;
+      margin-block: 8px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    .staff-workspace .table-wrap table tbody tr td[data-label] {
+      display: block;
+      min-width: 0;
+      padding: 8px 6px;
+      border: 0;
+      text-align: left;
+    }
+    .staff-workspace .table-wrap table tbody tr td[data-label]::before {
+      display: block;
+      content: attr(data-label);
+      margin-bottom: 4px;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: none;
+    }
+    .staff-workspace .table-wrap td:has(.casual-actions) {
+      grid-column: 1 / -1;
+    }
+  }
+}
 
 /* Shared interactive table styles. Keep print layouts and menu items independent. */
 @media screen {

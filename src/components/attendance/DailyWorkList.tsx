@@ -1,9 +1,32 @@
+import { useState } from 'react'
 import type { UseQueryResult } from '@tanstack/react-query'
-import { Plus, Pencil, RotateCcw } from 'lucide-react'
+import { ChevronRight, Plus, Pencil, RotateCcw } from 'lucide-react'
 import type { Page, DailyWork } from '../../types/api'
 import { money, quantity, shortDate, titleCase } from '../../lib/format'
-import { ActionMenu } from '../ActionMenu'
-import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, Pagination, SectionTitle, TableWrap } from '../UI'
+import { Dialog } from '../Dialog'
+import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, Pagination, SectionTitle } from '../UI'
+
+function employeeName(row: DailyWork) {
+  return row.employee_name || row.employee_no || row.employee_id.slice(0, 8)
+}
+
+function isClaimed(row: DailyWork) {
+  return Boolean(row.claimed_payroll_id || row.claimed_payroll_reference || row.attendance_claimed_payroll_id)
+}
+
+function attendance(row: DailyWork) {
+  switch (row.attendance_outcome) {
+    case 'no_pay': return 'No pay'
+    case 'paid_leave': return 'Paid leave'
+    case 'covered': return 'Covered'
+    case 'pending': return 'Pending review'
+    default: return row.is_absent ? 'Absent' : row.is_late ? 'Late' : 'Present'
+  }
+}
+
+function hours(value: DailyWork['total_hours']) {
+  return value == null ? '—' : quantity(value) + 'h'
+}
 
 export function DailyWorkList({
   query,
@@ -24,12 +47,17 @@ export function DailyWorkList({
   onEdit: (work: DailyWork) => void
   onReverse: (work: DailyWork) => void
 }) {
+  const [selectedId, setSelectedId] = useState<string | null>(null)
   const rows = query.data?.items ?? []
+  const selected = rows.find(row => row.id === selectedId)
+  const locked = !canWrite || !selected || (!!selected.attendance_day_id && !supervisor) ||
+    isClaimed(selected) || selected.status === 'reversed'
+
   return (
     <Card>
       <SectionTitle
         title="Daily Work · adjustable target hours"
-        description="Hourly Target is Monthly Incentive ÷ 200. Daily Target is Target Hours × Hourly Target, with a maximum of 8 hours."
+        description="Select a row to view attendance, target calculations and payroll details."
         actions={canWrite ?
           <Button icon={Plus} onClick={onAdd}>
             Record Daily Target
@@ -42,96 +70,97 @@ export function DailyWorkList({
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       ) : rows.length ? (
         <>
-          <TableWrap>
-            <table>
+          <div className="daily-work-list">
+            <table aria-label="Daily work">
               <thead>
                 <tr>
-                  <th>Date / reference</th>
                   <th>Employee</th>
-                  <th>Attendance</th>
-                  <th>In / Out</th>
-                  <th className="numeric">Working hours</th>
-                  <th>Daily activity</th>
-                  <th className="numeric">Target hours</th>
-                  <th className="numeric">Hourly Target</th>
-                  <th className="numeric">Daily Target</th>
-                  <th className="numeric">Target %</th>
+                  <th className="work-date">Date</th>
+                  <th className="work-attendance">Attendance</th>
+                  <th className="numeric">Hours</th>
                   <th className="numeric">Target amount</th>
-                  <th>Payroll / status</th>
-                  <th />
+                  <th className="work-status">Status</th>
+                  <th className="work-arrow" aria-label="Details" />
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row) => {
-                  const claimed = Boolean(row.claimed_payroll_id || row.claimed_payroll_reference || row.attendance_claimed_payroll_id)
-                  return (
-                    <tr key={row.id}>
-                      <td data-label="Date / reference">
-                        <strong className="mono">{row.reference_no}</strong>
-                        <span className="table-subtext">{shortDate(row.work_date)}</span>
-                      </td>
-                      <td data-label="Employee">
-                        <strong>{row.employee_name || row.employee_id.slice(0, 8)}</strong>
-                        <span className="table-subtext">{row.employee_no || 'Employee'}</span>
-                      </td>
-                      <td data-label="Attendance">
-                        <Badge tone={row.is_absent ? 'danger' : row.is_late ? 'warning' : 'success'}>
-                          {row.attendance_outcome === 'no_pay' ? 'No Pay' : row.attendance_outcome === 'paid_leave' ? 'Paid leave' : row.attendance_outcome === 'covered' ? 'Covered' : row.attendance_outcome === 'pending' ? 'Pending review' : row.is_absent ? 'Absent' : row.is_late ? 'Late' : 'Present'}
-                        </Badge>
-                      </td>
-                      <td data-label="In / Out">
-                        {row.is_absent ? '—' : `${row.in_time?.slice(0, 5) ?? ''} / ${row.out_time?.slice(0, 5) ?? ''}`}
-                      </td>
-                      <td className="numeric" data-label="Working hours">
-                        {quantity(row.total_hours, 2)}h
-                        <span className="table-subtext">
-                          Day {quantity(row.day_hours, 2)}h · OT {quantity(row.night_ot_hours, 2)}h
-                        </span>
-                      </td>
-                      <td data-label="Activity">{row.activity || '—'}</td>
-                      <td className="numeric" data-label="Target hours">{quantity(row.target_hours, 2)}</td>
-                      <td className="numeric" data-label="Hourly target">{money(row.hourly_target)}</td>
-                      <td className="numeric" data-label="Daily target">{money(row.daily_target)}</td>
-                      <td className="numeric" data-label="Target percent">{quantity(row.target_percent, 2)}%{row.target_pending && <small className="table-subtext">Review required</small>}</td>
-                      <td className="numeric" data-label="Target amount">
-                        <strong>{money(row.target_amount)}</strong>
-                      </td>
-                      <td data-label="Payroll / status">
-                        {row.claimed_payroll_reference || (claimed ? 'Claimed' : 'Not claimed')}
-                        <span className="table-subtext">
-                          <Badge tone={claimed ? 'warning' : row.status === 'reversed' ? 'neutral' : 'success'}>
-                            {titleCase(claimed ? 'claimed' : row.status)}
-                          </Badge>
-                        </span>
-                      </td>
-                      <td data-label="Actions">
-                        <ActionMenu>
-                          <Button
-                            size="small"
-                            variant="ghost"
-                            icon={Pencil}
-                            disabled={!canWrite || (!!row.attendance_day_id && !supervisor) || claimed || row.status === 'reversed'}
-                            onClick={() => onEdit(row)}
-                          >
-                            Correct
-                          </Button>
-                          <Button
-                            size="small"
-                            variant="ghost"
-                            icon={RotateCcw}
-                            disabled={!canWrite || (!!row.attendance_day_id && !supervisor) || claimed || row.status === 'reversed'}
-                            onClick={() => onReverse(row)}
-                          >
-                            Reverse
-                          </Button>
-                        </ActionMenu>
-                      </td>
-                    </tr>
-                  )
-                })}
+                {rows.map(row => (
+                  <tr key={row.id}>
+                    <td>
+                      <button type="button" className="staff-person" aria-haspopup="dialog"
+                        aria-label={`View daily work for ${employeeName(row)} on ${shortDate(row.work_date)}`}
+                        onClick={() => setSelectedId(row.id)}>
+                        <strong>{employeeName(row)}</strong>
+                      </button>
+                      {row.employee_no && <small className="table-subtext work-number">{row.employee_no}</small>}
+                      <small className="table-subtext work-date-inline">{shortDate(row.work_date)}</small>
+                      {row.status === 'reversed' && <small className="table-subtext work-status-inline">Reversed</small>}
+                      {row.target_pending && <small className="table-subtext staff-balance-due">Review required</small>}
+                    </td>
+                    <td className="work-date">{shortDate(row.work_date)}</td>
+                    <td className="work-attendance">
+                      <Badge tone={row.is_absent ? 'danger' : row.is_late || row.attendance_outcome === 'pending' ? 'warning' : 'success'}>
+                        {attendance(row)}
+                      </Badge>
+                    </td>
+                    <td className="numeric">
+                      {hours(row.total_hours)}
+                      <small className="table-subtext work-attendance-inline">{attendance(row)}</small>
+                    </td>
+                    <td className="numeric">
+                      <strong>{money(row.target_amount)}</strong>
+                      <small className="table-subtext">{quantity(row.target_percent)}%</small>
+                    </td>
+                    <td className="work-status">
+                      <Badge tone={isClaimed(row) ? 'warning' : row.status === 'reversed' ? 'neutral' : 'success'}>
+                        {titleCase(isClaimed(row) ? 'claimed' : row.status)}
+                      </Badge>
+                    </td>
+                    <td className="work-arrow"><ChevronRight aria-hidden="true" size={16} /></td>
+                  </tr>
+                ))}
               </tbody>
             </table>
-          </TableWrap>
+          </div>
+          {selected && (
+            <Dialog open size="small" title={employeeName(selected)}
+              description={[selected.employee_no, shortDate(selected.work_date), selected.reference_no].filter(Boolean).join(' · ')}
+              onClose={() => setSelectedId(null)}
+              footer={canWrite && (
+                <div className="row-actions">
+                  <Button variant="secondary" icon={RotateCcw} disabled={locked}
+                    onClick={() => { setSelectedId(null); onReverse(selected) }}>Reverse</Button>
+                  <Button icon={Pencil} disabled={locked}
+                    onClick={() => { setSelectedId(null); onEdit(selected) }}>Correct</Button>
+                </div>
+              )}>
+              <div className="attendance-detail daily-work-detail form-stack">
+                <div className="row-actions">
+                  <Badge>{attendance(selected)}</Badge>
+                  <Badge>{titleCase(selected.status)}</Badge>
+                  {selected.target_pending && <Badge tone="warning">Review required</Badge>}
+                </div>
+                <dl>
+                  <dt>In / Out</dt>
+                  <dd>{selected.is_absent ? '—' : [selected.in_time, selected.out_time].map(time => time?.slice(0, 5) || '—').join(' / ')}</dd>
+                  <dt>Working hours</dt><dd>{hours(selected.total_hours)}</dd>
+                  <dt>Day hours</dt><dd>{hours(selected.day_hours)}</dd>
+                  <dt>Overtime</dt><dd>{hours(selected.night_ot_hours)}</dd>
+                  <dt>Daily activity</dt><dd>{selected.activity || '—'}</dd>
+                  <dt>Notes</dt><dd>{selected.notes || '—'}</dd>
+                </dl>
+                <dl>
+                  <dt>Target hours</dt><dd>{hours(selected.target_hours)}</dd>
+                  <dt>Hourly target</dt><dd>{money(selected.hourly_target)}</dd>
+                  <dt>Daily target</dt><dd>{money(selected.daily_target)}</dd>
+                  <dt>Target percent</dt><dd>{quantity(selected.target_percent)}%</dd>
+                  <dt>Target amount</dt><dd>{money(selected.target_amount)}</dd>
+                  <dt>Payroll</dt><dd>{selected.claimed_payroll_reference || (isClaimed(selected) ? 'Claimed' : 'Not claimed')}</dd>
+                </dl>
+                <small>Hourly target is monthly incentive ÷ 200. Daily target is target hours × hourly target, up to 8 hours.</small>
+              </div>
+            </Dialog>
+          )}
           <Pagination
             page={page}
             pages={query.data?.pages ?? 0}

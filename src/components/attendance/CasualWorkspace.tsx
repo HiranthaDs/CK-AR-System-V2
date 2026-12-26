@@ -240,7 +240,7 @@ export function CasualWorkspace({ company, year, today, canRegister, canPay, can
     <Card>
       <h3>Wage register · {month}</h3>
       <p className="table-subtext">Record verified work once per day. Use advances for daily or weekly payments, then prepare payroll after the last work day of the month.</p>
-      <TableWrap><table><thead><tr><th>Date</th><th>Worker</th><th>Units</th><th>Rate</th><th>Amount</th><th>Status</th><th>Notes</th><th /></tr></thead><tbody>
+      <TableWrap><table><thead><tr><th>Date</th><th>Worker</th><th>Units</th><th>Rate</th><th>Amount</th><th>Status</th><th>Notes</th><th>Actions</th></tr></thead><tbody>
         {dailyRows.map(wage => <tr key={wage.id}><td>{shortDate(wage.work_date)}</td><td>{directory.find(worker => worker.id === wage.employee_id)?.name}</td><td>{wage.work_units}</td><td>{money(wage.daily_rate)}</td><td>{money(wage.base_amount)}</td><td><Badge tone={openIds.has(wage.id) ? 'warning' : 'success'}>{openIds.has(wage.id) ? 'Unclaimed' : 'In payroll'}</Badge></td><td>{wage.notes || '—'}</td><td>{canPay && openIds.has(wage.id) && !wage.auto_created && <Button size="small" variant="ghost" onClick={() => setReverse(wage)}>Reverse</Button>}</td></tr>)}
       </tbody></table></TableWrap>
       {!dailyRows.length && <EmptyState title="No wages recorded this month" message="Select a worker and record their verified work." />}
