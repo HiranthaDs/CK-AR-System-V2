@@ -3,7 +3,8 @@ import type { AttendanceDay, AttendanceHistoryEntry, Employee, ShiftSettings, At
 
 export const attendancePayrollTypes = new Set(['attendance_late', 'attendance_no_pay', 'attendance_overtime'])
 
-export function formatFingerprintUid(uid: number) {
+export function formatFingerprintUid(uid: number | null) {
+  if (uid === null) return '—'
   return String(uid).padStart(8, '0')
 }
 

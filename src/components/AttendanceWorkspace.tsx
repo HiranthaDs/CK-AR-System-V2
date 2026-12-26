@@ -11,6 +11,7 @@ import { FingerprintConnectionStatus } from './FingerprintConnectionStatus'
 import { RemoteSelect } from './RemoteSelect'
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Input, LoadingState, Pagination, StatCard, SectionTitle, TableWrap } from './UI'
 
+import { AttendanceClock } from './attendance/AttendanceClock'
 import { AttendanceRecords } from './attendance/AttendanceRecords'
 import { AttendanceReview } from './attendance/AttendanceReview'
 import { AttendanceRulesEditor, AttendanceOverview, AttendanceApprovals, ShiftRoster, punchPairLabels, useAttendanceRules } from './attendance/AttendanceOperations'
@@ -65,6 +66,8 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
     setPage(1)
     setSelected([])
   }
+  const [clockCompany, setClockCompany] = useState<string | null>(null)
+  const canMark = supervisor && canWrite && settings && settings.mode !== 'off'
   const [selected, setSelected] = useState<AttendancePunch[]>([])
   const [unmappedOnly, setUnmappedOnly] = useState(false)
   const [resolving, setResolving] = useState<AttendancePunch | null>(null)
@@ -91,7 +94,12 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
       <header className="attendance-heading">
         <h2>Attendance</h2>
         {groupAdmin && <FingerprintConnectionStatus company={company} />}
-        {canWrite && <Button onClick={() => onCreate()}>Record Daily Work</Button>}
+        {canWrite && <div className="row-actions">
+          {canMark && <Button icon={Clock3} onClick={() => setClockCompany(company)}>Mark attendance</Button>}
+          <Button variant="secondary" onClick={() => onCreate()}>Record Daily Work</Button>
+        </div>}
+        {canMark && clockCompany === company && <AttendanceClock company={company} onClose={() => setClockCompany(null)}
+          onManual={() => { setClockCompany(null); onCreate() }} />}
       </header>
       <nav className="attendance-nav" aria-label="Attendance sections">
         <select className="input attendance-mobile" aria-label="Section" value={active?.tabs[0]?.[0]} onChange={event=>navigate(event.target.value)}>
@@ -121,8 +129,8 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
             <SectionTitle title="Individual scans" actions={<label><input type="checkbox" checked={unmappedOnly} onChange={event=>{setUnmappedOnly(event.target.checked);setSelected([]);setPage(1)}} /> Show unmapped only</label>} />
             {canWrite && <Button disabled={!canPair} onClick={openPair}>Review selected IN / OUT pair</Button>}
             {punches.isLoading ? <LoadingState /> : punches.isError ? <ErrorState error={punches.error} onRetry={() => void punches.refetch()} />
-            : !punches.data?.items.length ? <EmptyState title="No fingerprint punches" message="Scans will appear here when the collector delivers them." />
-            : <div className="attendance-records"><table aria-label="Fingerprint scans"><thead><tr><th>Select</th><th>Machine UID</th><th>Employee</th><th>Device time</th><th>Actions</th></tr></thead>
+            : !punches.data?.items.length ? <EmptyState title="No attendance punches" message="Fingerprint and system punches appear here." />
+            : <div className="attendance-records"><table aria-label="Attendance punches"><thead><tr><th>Select</th><th>Source / UID</th><th>Employee</th><th>Local time</th><th>Actions</th></tr></thead>
               <tbody>{punches.data.items.map((punch) => {
                 const checked = selected.some(({ id }) => id === punch.id)
                 const local = localPunchTime(punch.punch_at)
@@ -130,9 +138,9 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
                   <td data-label="Select"><input type="checkbox" aria-label={'Select scan at ' + local.time} checked={checked}
                     disabled={!canWrite || !punch.employee_id || (!checked && selected.length === 2)}
                     onChange={() => setSelected((items) => checked ? items.filter((item) => item.id !== punch.id) : [...items, punch])} /></td>
-                  <td data-label="Machine UID" className="mono">{formatFingerprintUid(punch.device_user_id)} · {punch.device_id}</td>
+                  <td data-label="Source / UID" className="mono">{punch.system_direction ? 'System · ' + punch.system_direction.toUpperCase() : formatFingerprintUid(punch.device_user_id) + ' · ' + punch.device_id}</td>
                   <td data-label="Employee">{punch.employee?.name || (punch.employee_id ? 'Assigned' : 'Unmapped')}</td>
-                  <td data-label="Device time">{local.date} {local.time}</td><td data-label="Actions">{supervisor && !punch.employee_id && <Button size="small" icon={UserRoundSearch} onClick={()=>setResolving(punch)}>Resolve employee</Button>}</td>
+                  <td data-label="Local time">{local.date} {local.time}</td><td data-label="Actions">{supervisor && !punch.employee_id && <Button size="small" icon={UserRoundSearch} onClick={()=>setResolving(punch)}>Resolve employee</Button>}</td>
                 </tr>
               })}</tbody>
             </table></div>}
@@ -479,7 +487,7 @@ function AttendanceDeductionRegister({ company, year, supervisor, canWrite, onEd
           <td data-label="Calculated"><span className={numberValue(row.calculated_deduction) > 0 ? 'attendance-deduction-value' : undefined}>{money(row.calculated_deduction)}</span></td>
           <td data-label="Final deduction"><strong className={numberValue(row.deduction) > 0 ? 'attendance-deduction-value' : undefined}>{money(row.deduction)}</strong><small className="table-subtext">{row.override_deduction != null ? 'Manual override' : 'Automatic'}</small>
             {row.reason && <small className="table-subtext">{row.reason}</small>}</td>
-          <td data-label="Source">{row.punch_ids?.length ? 'Fingerprint' : 'Manual attendance'}</td>
+          <td data-label="Source">{row.punch_source ?? (row.punch_ids?.length ? 'Fingerprint' : 'Manual attendance')}</td>
           <td data-label="Payroll">{row.claimed_payroll_id ? 'Posted' : 'Unclaimed'}</td>
           <td data-label="Actions">{row.claimed_payroll_id ? 'Locked' : !supervisor ? 'View only' : <div className="record-actions">
             {canWrite && supervisor && <Button size="small" icon={Pencil} onClick={() => onEdit(row)}>Edit</Button>}

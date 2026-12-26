@@ -859,12 +859,12 @@ function RecordDetails({
         )}
         {day?.target_pending && <strong>Daily target review required</strong>}
         {day?.reason && <p>{day.reason}</p>}
-        <strong>Fingerprint history</strong>
+        <strong>Punch history</strong>
         {scans.map((scan) => {
           const time = localPunchTime(scan.at)
           return (
             <div className="attendance-scan" key={scan.id}>
-              <span>{scan.direction.replace('_', ' ').toUpperCase()}</span>
+              <span>{(scan.system_direction ?? scan.direction).replace('_', ' ').toUpperCase()} · {scan.source ?? 'Fingerprint'}</span>
               {shortDate(time.date)} · {time.time}
             </div>
           )

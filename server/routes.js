@@ -537,7 +537,7 @@ add('GET', '/attendance/device-management', {
     ctx.gateway.selectAll('attendance_punches', {
       ...common, order: 'punch_at.desc', maxRows: 100,
       select: 'id,device_id,device_user_id,employee_id,punch_at,io_mode,verify_mode,retained',
-      filters: [f('retained', 'eq', true)],
+      filters: [f('retained', 'eq', true), f('device_id', 'not.is', 'null')],
     }),
   ])
   const setting = settings.items[0] ?? null
@@ -669,7 +669,7 @@ add('POST', '/attendance/reconciliation/preview', {
       filters: [
         f('punch_at', 'gte', data.from_date + 'T00:00:00+05:30'),
         f('punch_at', 'lt', data.to_date + 'T23:59:59.999+05:30'),
-        f('retained', 'eq', true),
+        f('retained', 'eq', true), f('device_id', 'not.is', 'null'),
       ],
     }),
     ctx.gateway.selectAll('attendance_assignments', {
@@ -723,6 +723,22 @@ add('POST', '/attendance/reconciliation/replay', {
   throw new ApiError(409, 'Replay is disabled until the Phase 02 migration, terminal clock and employee mappings are verified.', {
     code: 'recovery_verification_required',
   })
+})
+
+const clockPermissions = ['attendance.supervise', 'employees.write']
+add('GET', '/attendance/clock', { permissions: clockPermissions }, async (ctx) => ({
+  body: await ctx.gateway.selectPage('attendance_clock', {
+    ...pagination(ctx.query, ctx.config), token: ctx.principal.token, requestId: ctx.requestId,
+    companyId: ctx.principal.companyId, select: '*', filters: [], order: 'name.asc',
+  }),
+}))
+add('POST', '/attendance/clock', { permissions: clockPermissions }, async (ctx) => {
+  const data = body(ctx, z.object({
+    employee_ids: z.array(z.uuid()).min(1).max(100),
+    direction: z.enum(['in','out']),
+    work_date: z.iso.date(),
+  }).strict())
+  return { body: await execute(ctx, 'attendance.mark', data) }
 })
 
 const attendanceCollections = [

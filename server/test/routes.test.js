@@ -28,6 +28,8 @@ GET /attendance/reviews
 GET /attendance/roster
 GET /attendance/rules
 GET /attendance/settings
+GET /attendance/clock
+POST /attendance/clock
 GET /attendance/history
 GET /attendance/days
 GET /attendance/assignments
@@ -191,5 +193,16 @@ describe('Payroll access', () => {
     const { route } = matchRoute('GET', '/reports/payroll')
     expect(() => authorize({ permissions: ['reports.read', 'dashboard.read'] }, route)).toThrow(/payroll.read/)
     expect(() => authorize({ permissions: ['payroll.read'] }, route)).not.toThrow()
+  })
+})
+
+describe('System attendance', () => {
+  it.each(['GET','POST'])('requires supervisor and write access for %s', (method) => {
+    const { route } = matchRoute(method, '/attendance/clock')
+    for (const permission of ['employees.write','attendance.supervise','payroll.read']) {
+      expect(() => authorize({ permissions: [permission] }, route)).toThrow()
+    }
+    expect(() => authorize({ permissions: ['employees.write','attendance.supervise'] }, route)).not.toThrow()
+    expect(() => authorize({ permissions: ['system.admin'] }, route)).not.toThrow()
   })
 })

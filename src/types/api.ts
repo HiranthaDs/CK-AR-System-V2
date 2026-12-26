@@ -561,6 +561,7 @@ export interface AttendanceDay extends JsonRecord {
   id: Id
   daily_work_id: Id
   punch_ids?: Id[]
+  punch_source?: string
   employee_id: Id
   employee_name: string
   work_date: string
@@ -634,9 +635,11 @@ export interface AttendanceHistoryEntry {
 }
 
 export interface AttendancePunch extends JsonRecord {
+  system_direction?: string | null
+  marked_by?: Id | null
   id: Id
-  device_id: string
-  device_user_id: number
+  device_id: string | null
+  device_user_id: number | null
   employee_id: Id | null
   punch_at: string
   employee?: Pick<Employee, 'name' | 'employee_no'> | null
@@ -719,6 +722,8 @@ export interface AttendanceReconciliationPreview {
 }
 
 export interface AttendanceFingerprintScan {
+  source?: string
+  system_direction?: string | null
   id: Id
   at: string
   direction: 'in' | 'out' | 'break_out' | 'break_in' | 'unclassified'

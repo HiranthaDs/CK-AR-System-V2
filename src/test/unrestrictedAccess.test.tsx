@@ -278,6 +278,33 @@ describe('permission-scoped workspace access', () => {
     expect(screen.queryByRole('row', { name: /CK Employee/ })).not.toBeInTheDocument()
   })
 
+  it('marks multiple employees together using server time and keeps checkout separate', async () => {
+    const user = userEvent.setup()
+    setActiveCompanyId('ck')
+    const post = vi.spyOn(api, 'post').mockResolvedValue({})
+    const work_date = '2026-12-25'
+    vi.spyOn(api, 'list').mockImplementation(path => Promise.resolve({
+      items: path === '/attendance/clock' ? ['Asha', 'Nimal', 'Ravi'].map((name, index) => ({
+        name, employee_id: name, shift: 'day', work_date, action: index === 2 ? 'out' : 'in',
+      })) : [], page: 1, pages: 1, page_size: 100, total: 3,
+    }))
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <ToastProvider>
+        <AttendanceWorkspace company="ck" companyCode="CK" year={2026} canWrite supervisor admin groupAdmin={false}
+          settings={{ company_id: 'ck', mode: 'attendance', effective_date: work_date }} onEdit={vi.fn()} onCreate={vi.fn()} />
+      </ToastProvider>
+    </QueryClientProvider>)
+    await user.click(screen.getByRole('button', { name: 'Mark attendance' }))
+    await user.click(await screen.findByLabelText('Select Asha'))
+    expect(screen.getByLabelText('Select Ravi')).toBeDisabled()
+    await user.click(screen.getByLabelText('Select Nimal'))
+    await user.click(screen.getByRole('button', { name: 'Check in selected (2)' }))
+    expect(post).toHaveBeenCalledWith('/attendance/clock', { employee_ids: ['Asha','Nimal'], work_date, direction: 'in' })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Check out' })).toBeEnabled())
+    await user.click(screen.getByRole('button', { name: 'Check out' }))
+    expect(post).toHaveBeenCalledWith('/attendance/clock', { employee_ids: ['Ravi'], work_date, direction: 'out' })
+  })
+
   it('shows an on-time Daily Work record in All attendance even without a payroll attendance decision', async () => {
     const user = userEvent.setup()
     const list = vi.spyOn(api, 'list').mockResolvedValue({
@@ -314,10 +341,10 @@ describe('permission-scoped workspace access', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Show entries' }), 'working')
     expect(screen.queryByRole('row', {name: /On-time Employee/})).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', {name: 'Checked-in Employee'}))
-    const details = screen.getByRole('dialog')
+    const details = screen.getByRole('complementary', { name: 'Attendance details' })
     expect(within(details).getByText('Waiting for OUT')).toBeInTheDocument()
-    expect(within(details).getByText('Fingerprint history')).toBeInTheDocument()
-    await user.keyboard('{Escape}')
+    expect(within(details).getByText('Punch history')).toBeInTheDocument()
+    await user.click(within(details).getByRole('button', { name: 'Close details' }))
     await user.click(screen.getByRole('button', {name: /Present 2/}))
     expect(screen.getByRole('row', {name: /On-time Employee/})).toBeInTheDocument()
   })
