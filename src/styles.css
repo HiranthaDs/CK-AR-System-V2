@@ -5891,6 +5891,55 @@ tbody tr:hover {
 .attendance-records .attendance-punch-chip { max-width: 100%; flex-wrap: wrap; white-space: normal; }
 .attendance-records .attendance-punch-chip small:last-child { flex-basis: 100%; }
 
+.daily-work-card { container-type: inline-size; }
+.daily-work-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+}
+.daily-work-split:has(.daily-work-detail) .daily-work-list {
+  max-height: 32dvh;
+  overflow-y: auto;
+  scroll-padding-block: 56px 12px;
+  scroll-margin-block: 92px 140px;
+}
+.daily-work-list th { position: sticky; top: 0; z-index: 1; }
+.daily-work-list tbody tr:has([aria-expanded="true"]) {
+  background: var(--primary-soft);
+  box-shadow: inset 3px 0 var(--primary);
+}
+.daily-work-list tr:has([aria-expanded="true"]) .work-arrow { color: var(--primary); }
+.daily-work-detail {
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  overflow-wrap: anywhere;
+  font-size: 0.82rem;
+}
+.daily-work-detail header {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.daily-work-detail h3 { margin: 0 0 4px; font-size: 1rem; }
+.daily-work-detail .form-stack { gap: 14px; }
+.daily-work-detail > .row-actions { gap: 8px; }
+.daily-work-detail > .row-actions .button { min-width: 0; flex: 1; padding-inline: 6px; }
+@container (width >= 640px) {
+  .daily-work-split:has(.daily-work-detail) {
+    grid-template-columns: minmax(0, 1fr) clamp(300px, 37%, 400px);
+  }
+  .daily-work-split:has(.daily-work-detail) .daily-work-list,
+  .daily-work-detail {
+    scroll-margin-block: 92px 24px;
+    max-height: max(360px, calc(100dvh - 130px));
+    overflow-y: auto;
+  }
+}
 .daily-work-list {
   container-type: inline-size;
   border: 1px solid var(--line);
@@ -5924,13 +5973,10 @@ tbody tr:hover {
 @container (width < 310px) {
   .daily-work-list .work-attendance-inline { display: none; }
 }
-.dialog:has(.daily-work-detail) .dialog__footer .row-actions { gap: 8px; }
-.dialog:has(.daily-work-detail) .dialog__footer .button { min-width: 0; flex: 1; padding-inline: 6px; }
 .daily-work-detail dl + dl {
   border-top: 1px solid var(--line);
   padding-top: 16px;
 }
-.daily-work-detail, .dialog:has(.daily-work-detail) .dialog__header { overflow-wrap: anywhere; }
 .daily-work-detail small { color: var(--muted); line-height: 1.5; }
 
 /* Dense staff registers need more space than the shorter attendance lists. */
