@@ -6308,3 +6308,95 @@ tbody tr:hover {
   }
   .bottom-nav__item { flex: 1 0 max(20%, 78px); font-size: 0.68rem; padding-inline: 4px; }
 }
+
+/* Attendance setup uses a side rail below the existing workspace navigation. */
+.attendance-body .attendance-setup {
+  grid-template-columns: 174px minmax(0, 1fr);
+  align-items: start;
+  gap: 22px;
+}
+.attendance-setup [hidden] { display: none !important; }
+.attendance-setup .tabs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--surface-soft);
+  border-color: var(--line-soft);
+  padding: 6px;
+}
+.attendance-setup .tabs__item {
+  justify-content: flex-start;
+  text-align: left;
+  min-height: 42px;
+  gap: 10px;
+  padding: 8px 11px;
+}
+.attendance-setup .tabs__item:hover { color: var(--primary); }
+.attendance-setup .tabs__item--active {
+  color: var(--primary-hover);
+  background: var(--primary-soft);
+  box-shadow: none;
+}
+.attendance-setup .setup-content { container-type: inline-size; }
+.attendance-setup .staff-summary { grid-template-columns: repeat(auto-fit, minmax(min(150px,100%), 1fr)); }
+.attendance-setup fieldset {
+  margin: 0;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+}
+.attendance-setup legend { padding-inline: 6px; font-size: 1rem; font-weight: 750; }
+.setup-fields, .setup-ranges .form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px,100%), 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.setup-policy-header {
+  display: grid;
+  grid-template-columns: minmax(195px, 1fr) 2fr;
+  align-items: center;
+  gap: 18px;
+  background: var(--surface-soft);
+  padding: 14px;
+  border-radius: 10px;
+}
+.setup-policy-header > small, .setup-ranges small { color: var(--muted); line-height: 1.55; }
+.setup-ot-heading, .setup-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid var(--line-soft);
+  padding-top: 14px;
+}
+.setup-actions { justify-content: flex-end; }
+.attendance-setup label:has(> input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: .85rem;
+  font-weight: 600;
+}
+.attendance-setup .form-grid > .button { justify-self: end; align-self: end; }
+.setup-ranges {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  min-width: 0;
+}
+.setup-ranges summary { font-size: .86rem; font-weight: 700; cursor: pointer; }
+.setup-ranges[open] > * + * { margin-top: 12px; }
+.setup-ranges small { display: block; }
+.setup-ranges .form-grid { align-items: end; }
+@container (max-width: 580px) {
+  .attendance-setup :is(.setup-policy-header, .form-grid--two) { grid-template-columns: minmax(0,1fr); gap: 12px; }
+  .attendance-setup :is(.setup-actions, .form-grid, .setup-ranges) > .button { width: 100%; }
+}
+@media (max-width: 900px) {
+  .attendance-body .attendance-setup { grid-template-columns: minmax(0,1fr); gap: 14px; }
+  .attendance-setup .tabs { grid-template-columns: repeat(auto-fit, minmax(min(135px,100%),1fr)); }
+  .attendance-setup .tabs__item { padding-inline: 7px; gap: 6px; }
+}
+@container (min-width: 750px) {
+  .attendance-setup .setup-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

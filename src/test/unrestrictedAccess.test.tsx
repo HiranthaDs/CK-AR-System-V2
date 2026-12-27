@@ -360,6 +360,46 @@ describe('permission-scoped workspace access', () => {
     })))
   })
 
+  it('keeps shift drafts across setup tabs and reveals invalid fields before scheduling', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, 'list').mockResolvedValue({ items: [], page: 1, page_size: 25, total: 0, pages: 1 })
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ok:true})
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={client}><ToastProvider>
+      <AttendanceWorkspace company="ck" companyCode="CK" year={2026} canWrite supervisor admin groupAdmin
+        settings={undefined} onEdit={vi.fn()} onCreate={vi.fn()} />
+    </ToastProvider></QueryClientProvider>)
+    await user.click(screen.getByRole('button', {name:'Settings'}))
+    await user.click(screen.getByRole('button', {name:'Setup'}))
+    const select = (name:string) => user.click(screen.getByRole('tab', {name}))
+    expect(screen.getByRole('tab', {name:'General'})).toHaveAttribute('aria-selected','true')
+    expect(screen.queryByRole('button',{name:'Schedule policy'})).toBeNull()
+    await select('Day shift')
+    const input = () => screen.getByRole('spinbutton', {name:/Minimum OT minutes/})
+    fireEvent.change(screen.getByLabelText(/Policy effective date/), {target:{value:'2099-01-01'}})
+    fireEvent.change(input(), {target:{value:'15'}})
+    await select('Night shift')
+    fireEvent.change(input(), {target:{value:'-1'}})
+    await select('Day shift')
+    expect(input()).toHaveValue(15)
+    await user.click(screen.getByRole('button',{name:'Schedule policy'}))
+    expect(screen.getByRole('tab',{name:'Night shift'})).toHaveAttribute('aria-selected','true')
+    expect(post).not.toHaveBeenCalled()
+    fireEvent.change(input(), {target:{value:'30'}})
+    await select('Opening leave')
+    expect(screen.getByRole('button',{name:'Save opening leave usage'})).toBeDisabled()
+    await select('Pay & leave')
+    await user.click(screen.getByRole('button',{name:'Schedule policy'}))
+    await waitFor(() => expect(post.mock.calls[0]?.[0]).toBe('/attendance/rules'))
+    expect(post.mock.calls[0]?.[1]).toMatchObject({
+      effective_date: '2099-01-01',
+      shift_policies: {
+        day: { ot_minimum_minutes: 15 },
+        night: { ot_minimum_minutes: 30 },
+      },
+    })
+  })
+
   it('shows equivalent CK device management and keeps historical recovery disabled', async () => {
     const user = userEvent.setup()
     vi.spyOn(api, 'get').mockImplementation((path) => Promise.resolve(path === '/attendance/device-management' ? {

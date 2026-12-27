@@ -1,4 +1,4 @@
-import { Clock3, Timer, Hourglass, ClipboardCheck, Pencil, UserRoundSearch } from 'lucide-react'
+import { SlidersHorizontal, Banknote, Sun, Moon, Layers, Fingerprint, CalendarDays, Clock3, Timer, Hourglass, ClipboardCheck, Pencil, UserRoundSearch } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
@@ -9,7 +9,7 @@ import { useToast } from './Toast'
 import { Dialog } from './Dialog'
 import { FingerprintConnectionStatus } from './FingerprintConnectionStatus'
 import { RemoteSelect } from './RemoteSelect'
-import { Badge, Button, Card, EmptyState, ErrorState, Field, Input, LoadingState, Pagination, StatCard, SectionTitle, TableWrap } from './UI'
+import { Badge, Button, Card, EmptyState, ErrorState, Field, Input, LoadingState, Pagination, StatCard, SectionTitle, TableWrap, Tabs } from './UI'
 
 import { AttendanceClock } from './attendance/AttendanceClock'
 import { AttendanceRecords } from './attendance/AttendanceRecords'
@@ -115,7 +115,7 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
       <div className={section === 'days' ? 'attendance-body' : 'card attendance-body'}>
         {section === 'device-management' && <FingerprintDeviceManagement company={company} admin={admin} supervisor={supervisor} groupAdmin={groupAdmin} />}
         {section === 'roster' && <ShiftRoster company={company} year={year} supervisor={supervisor} />}
-        {section === 'setup' && <AttendanceSetup company={company} companyCode={companyCode} year={year} admin={admin} supervisor={supervisor}
+        {section === 'setup' && <AttendanceSetup key={company+":"+year} company={company} companyCode={companyCode} year={year} admin={admin} supervisor={supervisor}
           groupAdmin={groupAdmin} settings={settings} />}
         {section === 'overview' && <AttendanceOverview company={company} year={year} canWrite={canWrite && settings?.mode !== 'off' && !!settings} />}
         {section === 'approvals' && <AttendanceApprovals company={company} year={year} supervisor={supervisor} canWrite={canWrite} onEdit={onEdit} />}
@@ -580,6 +580,20 @@ function AttendanceSetup({ company, companyCode, year, admin, supervisor, groupA
 }) {
   const client = useQueryClient()
   const toast = useToast()
+  const [tab, setTab] = useState('general')
+  const [leaveEmployee, setLeaveEmployee] = useState('')
+  const tabs = [
+    {value:'general', label:'General', icon:SlidersHorizontal},
+    ...(admin ? [
+      {value:'pay', label:'Pay & leave', icon:Banknote},
+      {value:'day', label:'Day shift', icon:Sun},
+      {value:'night', label:'Night shift', icon:Moon},
+      {value:'templates', label:'Templates', icon:Layers},
+      {value:'fingerprint', label:'Fingerprint', icon:Fingerprint},
+    ] : []),
+    ...(supervisor ? [{value:'opening', label:'Opening leave', icon:CalendarDays}] : []),
+  ]
+  const active = tabs.find(item=>item.value===tab)?.value ?? 'general'
   const [device, setDevice] = useState('')
   const [employee, setEmployee] = useState('')
   const [token, setToken] = useState('')
@@ -638,10 +652,14 @@ function AttendanceSetup({ company, companyCode, year, admin, supervisor, groupA
       device_id: selectedDevice, employee_id: employee,
       device_user_id: formatFingerprintUid(assignmentUid), remove: endAssignment,
     } })
-    if (url === 'leave-opening') save.mutate({ url, body: { employee_id: employee, year, days_used: Number(data.get('days_used')) } })
+    if (url === 'leave-opening') save.mutate({ url, body: { employee_id: leaveEmployee, year, days_used: Number(data.get('days_used')) } })
   }
-  return <div className="form-stack">
-    {admin && <form className="form-grid" onSubmit={(event) => submit(event, 'settings')}>
+  return <div className="form-stack attendance-setup">
+    <Tabs ariaLabel="Attendance setup" items={tabs} value={active} onChange={setTab} />
+    <div className="form-stack setup-content" role="tabpanel" aria-label={tabs.find(item=>item.value===active)?.label}>
+    {admin && <section hidden={active !== 'general'} className="form-stack">
+      <SectionTitle title="Company attendance" description="Choose how attendance affects payroll and when the change starts." />
+      <form className="form-grid form-grid--two" onSubmit={(event) => submit(event, 'settings')}>
       <Field label="Company attendance mode"><select className="input" name="mode" value={mode || settings?.mode || 'off'} onChange={(event) => setMode(event.target.value as AttendanceSettings['mode'])}>
         <option value="off">Off</option><option value="attendance">Attendance only</option>
         <option value="preview">Payroll preview</option><option value="payroll">Payroll enabled</option>
@@ -649,12 +667,14 @@ function AttendanceSetup({ company, companyCode, year, admin, supervisor, groupA
       <Field label="Effective date"><Input type="date" name="effective_date" value={effective || settings?.effective_date || localIsoDate()} onChange={(event) => setEffective(event.target.value)} required /></Field>
       <label><input type="checkbox" name="auto_prepare" defaultChecked={settings?.auto_prepare === true} /> Automatically prepare completed fingerprint shifts</label>
       <Button type="submit" loading={save.isPending}>Save attendance settings</Button>
-    </form>}
-    <AttendanceRulesEditor company={company} admin={admin} />
-    {admin && <SectionTitle title="Shared fingerprint configuration (CK & AR)" />}
-    {admin && <Field label="Terminal identifier"><Input readOnly={!groupAdmin} value={selectedDevice} onChange={(event) => {
+      </form>
+    </section>}
+    <AttendanceRulesEditor company={company} admin={admin} tab={active} onTab={setTab} />
+    {admin && <section hidden={active !== 'fingerprint'} className="form-stack">
+    <SectionTitle title="Shared fingerprint configuration" description="Terminal and sync settings apply to both CK and AR." />
+    <Field label="Terminal identifier"><Input readOnly={!groupAdmin} value={selectedDevice} onChange={(event) => {
       setDevice(event.target.value); setToken(''); setUidDraft(null); setEndAssignment(false)
-    }} placeholder="Device ID from the terminal" /></Field>}
+    }} placeholder="Device ID from the terminal" /></Field>
     {groupAdmin && <div className="row-actions">
       <Button disabled={!selectedDevice.trim()} loading={save.isPending} onClick={() => save.mutate({ url: 'devices', body: { device_id: selectedDevice.trim() } })}>Register / rotate token</Button>
       <Button variant="secondary" disabled={!selectedDevice.trim()} loading={save.isPending} onClick={() => save.mutate({ url: 'devices', body: { device_id: selectedDevice.trim(), revoke: true } })}>Revoke token</Button>
@@ -670,12 +690,13 @@ function AttendanceSetup({ company, companyCode, year, admin, supervisor, groupA
     </form>}
     {admin && !groupAdmin && <Badge tone={syncNewEmployees ? 'success' : 'neutral'}>Automatic sync {syncNewEmployees ? 'enabled' : 'disabled'}</Badge>}
     {syncSettings.isError && <ErrorState error={syncSettings.error} onRetry={() => void syncSettings.refetch()} />}
+    <SectionTitle title="Employee assignment" description="Link an employee to their user ID on the selected terminal." />
     <RemoteSelect<Employee> label="Employee" endpoint="/employees" queryKey="attendance-setup-employee"
       query={{ status: 'active' }} value={employee} onChange={(value) => {
         setEmployee(value); setUidDraft(null); setEndAssignment(false)
       }}
       optionValue={(row) => row.id} optionLabel={(row) => row.name} />
-    {admin && <form className="form-grid" onSubmit={(event) => submit(event, 'assignments')}>
+    <form className="form-grid form-grid--two" onSubmit={(event) => submit(event, 'assignments')}>
       <Field label="Machine UID" hint={rangeLabel ? `${rangeLabel}. Enter the employee’s UID from the terminal.` : undefined}
         error={uidDraft && parsedUid === null ? 'Enter a UID in this company’s range.' : undefined}>
         <Input type="text" name="device_user_id" inputMode="numeric" maxLength={8}
@@ -690,12 +711,21 @@ function AttendanceSetup({ company, companyCode, year, admin, supervisor, groupA
       <Button type="submit" disabled={!employee || !selectedDevice.trim() || assignmentUid == null ||
         assignment.isFetching || assignment.isError || (!endAssignment && assignmentUid === activeUid)}
         loading={save.isPending}>{endAssignment ? 'End UID assignment' : 'Save fingerprint assignment'}</Button>
-    </form>}
-    {supervisor && <form className="form-grid" onSubmit={(event) => submit(event, 'leave-opening')}>
-      <Field label={'Leave already used in ' + year}><Input type="number" name="days_used" min="0" max="366" required /></Field>
-      <Button type="submit" disabled={!employee} loading={save.isPending}>Save opening leave usage</Button>
-    </form>}
-    {save.error && <ErrorState error={save.error} />}
+    </form>
+    </section>}
+    {supervisor && <section hidden={active !== 'opening'} className="form-stack">
+      <SectionTitle title={'Opening leave usage · '+year} description="Enter annual leave already taken before attendance tracking began for this year." />
+      <form className="form-grid form-grid--two" onSubmit={(event) => submit(event, 'leave-opening')}>
+      <RemoteSelect<Employee> label="Employee" endpoint="/employees" queryKey="attendance-leave-employee"
+        query={{status:'active'}} value={leaveEmployee} onChange={setLeaveEmployee}
+        optionValue={row=>row.id} optionLabel={row=>row.name} />
+      <Field label={'Leave already used in ' + year}><Input key={leaveEmployee} disabled={!leaveEmployee} type="number" name="days_used" min="0" max="366" required /></Field>
+      <Button type="submit" disabled={!leaveEmployee} loading={save.isPending}>Save opening leave usage</Button>
+      </form>
+    </section>}
+    {save.error && active === (save.variables?.url==='leave-opening' ? 'opening' : save.variables?.url==='settings' ? 'general' : 'fingerprint') &&
+      <ErrorState error={save.error} />}
+    </div>
   </div>
 }
 

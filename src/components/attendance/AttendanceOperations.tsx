@@ -31,9 +31,8 @@ function ShiftPayRanges({ shift, policy }: { shift: string; policy: ShiftAttenda
   return <div className="form-stack">
     <input type="hidden" name={shift+'_departure_bands'} value={JSON.stringify(departures)} />
     <input type="hidden" name={shift+'_ot_bands'} value={JSON.stringify(overtime)} />
-    <Field label="Minimum OT minutes"><Input name={shift+'_ot_minimum'} type="number" min="0" max="720" defaultValue={policy?.ot_minimum_minutes ?? 0} required /></Field>
-    <Field label="Round OT down to minutes"><Input name={shift+'_ot_rounding'} type="number" min="1" max="60" defaultValue={policy?.ot_rounding_minutes ?? 1} required /></Field>
-    <strong>Departure deduction ranges</strong>
+    <details open={departures.length>0} className="setup-ranges">
+    <summary>Departure deduction ranges ({departures.length})</summary>
     <small>Minutes elapsed from shift start. Unlisted times use the Half Day or Early Out rule above.</small>
     {departures.map((band,index) => <div className="form-grid" key={index}>
       <Field label="From minute"><Input type="number" min="0" value={band.from_minute} onChange={event=>setDepartures(rows=>rows.map((row,i)=>i===index?{...row,from_minute:Number(event.target.value)}:row))} required /></Field>
@@ -45,7 +44,9 @@ function ShiftPayRanges({ shift, policy }: { shift: string; policy: ShiftAttenda
       <Button type="button" variant="secondary" onClick={()=>setDepartures(rows=>rows.filter((_,i)=>i!==index))}>Remove range</Button>
     </div>)}
     <Button type="button" variant="secondary" onClick={()=>setDepartures(rows=>[...rows,{from_minute:rows.at(-1)?.to_minute??0,to_minute:(rows.at(-1)?.to_minute??0)+60,action:'paid',amount:0}])}>Add deduction range</Button>
-    <strong>Overtime rate ranges</strong>
+    </details>
+    <details open={overtime.length>0} className="setup-ranges">
+    <summary>Overtime rate ranges ({overtime.length})</summary>
     <small>Minutes after shift end. Unlisted times use the shift or employee rate.</small>
     {overtime.map((band,index) => <div className="form-grid" key={index}>
       <Field label="From minute"><Input type="number" min="0" value={band.from_minute} onChange={event=>setOvertime(rows=>rows.map((row,i)=>i===index?{...row,from_minute:Number(event.target.value)}:row))} required /></Field>
@@ -54,11 +55,14 @@ function ShiftPayRanges({ shift, policy }: { shift: string; policy: ShiftAttenda
       <Button type="button" variant="secondary" onClick={()=>setOvertime(rows=>rows.filter((_,i)=>i!==index))}>Remove range</Button>
     </div>)}
     <Button type="button" variant="secondary" onClick={()=>setOvertime(rows=>[...rows,{from_minute:rows.at(-1)?.to_minute??0,to_minute:(rows.at(-1)?.to_minute??0)+60,hourly_rate:0}])}>Add OT range</Button>
+    </details>
   </div>
 }
 
 function ShiftPolicyFields({prefix,shift,policy}: {prefix:string;shift:'day'|'night';policy:ShiftAttendancePolicy|undefined}) {
   return <>
+          <strong>Attendance &amp; deductions</strong>
+          <div className="setup-fields">
           <Field label="Half-day cutoff"><Input name={prefix+'_cutoff'} type="time" defaultValue={policy?.half_day_cutoff ?? (shift === 'day' ? '12:00' : '00:00')} required /></Field>
           {(['half_day','early_out'] as const).map(action => <Field key={action} label={action === 'half_day' ? 'Half-day deduction' : 'Early-out deduction'}>
             <select name={prefix+'_'+action} className="input" defaultValue={policy?.[action] ?? (action === 'half_day' ? 'half_pay' : 'missing_hours')}>
@@ -68,11 +72,17 @@ function ShiftPolicyFields({prefix,shift,policy}: {prefix:string;shift:'day'|'ni
           </Field>)}
           <Field label="Daily late grace (minutes)"><Input name={prefix+'_late_grace'} type="number" min="0" max="120" defaultValue={policy?.late_grace_minutes ?? 0} required /></Field>
           <Field label="Early departure grace (minutes)"><Input name={prefix+'_early_grace'} type="number" min="0" max="120" defaultValue={policy?.early_grace_minutes ?? 0} required /></Field>
-          <label><input name={prefix+'_ot_enabled'} type="checkbox" defaultChecked={policy?.ot_enabled ?? shift === 'day'} /> Enable OT</label>
-          <Field label="OT scan window after shift (minutes)" hint="Later scans require review. Confirmed hours count in full."><Input name={prefix+'_ot_window'} type="number" min="0" max="720" defaultValue={policy?.ot_window_minutes ?? (shift === 'day' ? 210 : 150)} required /></Field>
+          </div>
+          <div className="setup-ot-heading"><strong>Overtime</strong>
+          <label><input name={prefix+'_ot_enabled'} type="checkbox" defaultChecked={policy?.ot_enabled ?? shift === 'day'} /> Enable OT</label></div>
+          <div className="setup-fields">
+          <Field label="OT scan window (minutes)" hint="Minutes after shift end. Later scans need review."><Input name={prefix+'_ot_window'} type="number" min="0" max="720" defaultValue={policy?.ot_window_minutes ?? (shift === 'day' ? 210 : 150)} required /></Field>
           <Field label="Sync delay (minutes)"><Input name={prefix+'_sync_delay'} type="number" min="0" max="120" defaultValue={policy?.sync_delay_minutes ?? 15} required /></Field>
           <Field label="Shift OT hourly rate" hint="A fixed employee OT rate takes priority over shift rates and ranges."><Input name={prefix+'_ot_rate'} type="number" min="0" step="0.01" defaultValue={policy?.ot_rate ?? ''} /></Field>
           <Field label="OT salary multiplier (optional)" hint="Defaults to 1.5 when both fixed rates are blank or zero."><Input name={prefix+'_ot_multiplier'} placeholder="1.5" type="number" min="0" max="10" step="0.01" defaultValue={policy?.ot_multiplier ?? ''} /></Field>
+          <Field label="Minimum OT minutes"><Input name={prefix+'_ot_minimum'} type="number" min="0" max="720" defaultValue={policy?.ot_minimum_minutes ?? 0} required /></Field>
+          <Field label="Round OT down to minutes"><Input name={prefix+'_ot_rounding'} type="number" min="1" max="60" defaultValue={policy?.ot_rounding_minutes ?? 1} required /></Field>
+          </div>
           <ShiftPayRanges shift={prefix} policy={policy} />
   </>
 }
@@ -101,15 +111,18 @@ function NamedTemplateFields({initial}: {initial:Record<string,NamedShiftTemplat
   return <section className="form-stack">
     <SectionTitle title="Named shift templates" description="Create reusable schedules with their own hours and attendance pay rules." />
     <input type="hidden" name="template_keys" value={templates.map(row=>row.key).join(',')} />
-    {templates.map(template=><fieldset className="form-stack" key={template.key}>
-      <legend>{template.name || 'New shift template'}</legend>
+    {templates.map(template=><details className="setup-ranges" key={template.key} open={!initial[template.key]}>
+      <summary>{template.name || 'New shift template'} · {template.shift === 'day' ? 'Day' : 'Night'}</summary>
+      <div className="form-stack">
+      <div className="setup-fields">
       <Field label="Template name"><Input name={template.key+'_name'} value={template.name} onChange={event=>setTemplates(rows=>rows.map(row=>row.key===template.key?{...row,name:event.target.value}:row))} required maxLength={80} /></Field>
       <Field label="Shift type"><select className="input" name={template.key+'_shift'} value={template.shift} onChange={event=>setTemplates(rows=>rows.map(row=>row.key===template.key?{...row,shift:event.target.value==='night'?'night':'day'}:row))}><option value="day">Day</option><option value="night">Night</option></select></Field>
       <Field label="Start time"><Input type="time" name={template.key+'_start'} defaultValue={template.start} required /></Field>
       <Field label="End time"><Input type="time" name={template.key+'_end'} defaultValue={template.end} required /></Field>
+      </div>
       <ShiftPolicyFields prefix={template.key} shift={template.shift} policy={template.policy} />
       <Button type="button" variant="secondary" onClick={()=>setTemplates(rows=>rows.filter(row=>row.key!==template.key))}>Remove template</Button>
-    </fieldset>)}
+    </div></details>)}
     <Button type="button" variant="secondary" onClick={()=>setTemplates(rows=>[...rows,{
       key:crypto.randomUUID(),name:'',shift:'day',start:'08:30',end:'17:30',
       policy:{half_day_cutoff:'12:00',half_day:'half_pay',early_out:'missing_hours',ot_enabled:true,ot_window_minutes:210,sync_delay_minutes:15,ot_rate:null},
@@ -117,7 +130,10 @@ function NamedTemplateFields({initial}: {initial:Record<string,NamedShiftTemplat
   </section>
 }
 
-export function AttendanceRulesEditor({ company, admin }: { company: string; admin: boolean }) {
+export function AttendanceRulesEditor({ company, admin, tab, onTab }: {
+  company: string; admin: boolean; tab: string; onTab: (tab: string) => void
+}) {
+  const editing = ['pay','day','night','templates'].includes(tab)
   const rules = useAttendanceRules(company)
   const current = attendanceRuleForDate(rules.data?.items, localIsoDate())
   const draft = rules.data?.items[0] ?? current
@@ -130,9 +146,11 @@ export function AttendanceRulesEditor({ company, admin }: { company: string; adm
       toast.success('Attendance policy scheduled')
     },
   })
-  return <section className="form-stack">
-    <SectionTitle title="Attendance calculation rules" description="New rules apply by work date. Annual leave entitlement applies from January 1 of each year." />
-    {rules.isError && <ErrorState error={rules.error} onRetry={() => void rules.refetch()} />}
+  if (rules.isPending) return editing || tab==='general' ? <LoadingState /> : null
+  if (rules.isError) return editing || tab==='general' ? <ErrorState error={rules.error} onRetry={() => void rules.refetch()} /> : null
+  return <section className="form-stack" hidden={!editing && tab!=='general'}>
+    <div className="form-stack" hidden={tab!=='general'}>
+    <SectionTitle title="Current policy" description="Annual leave entitlement applies from January 1 of each year." />
     <div className="staff-summary">
       <StatCard label="Monthly late allowance" value={<>{current.monthly_late_allowance ?? 0} minutes</>} icon={Clock3} tone="blue" />
       <StatCard label="Late rounding" value={<>{current.rounding_minutes} minutes</>} icon={Timer} tone="amber" />
@@ -140,8 +158,29 @@ export function AttendanceRulesEditor({ company, admin }: { company: string; adm
       <StatCard label="No Pay per day" value={<>{money(current.no_pay_rate)}</>} icon={Banknote} tone="red" />
       <StatCard label="Annual leave policy" value={<>{current.annual_leave} days</>} icon={CalendarDays} tone="green" />
     </div>
-    {admin && rules.isSuccess && <form className="form-grid" key={JSON.stringify(draft)} onSubmit={event => {
+    {!!rules.data.items.length && <details className="setup-ranges">
+      <summary>Policy history &amp; scheduled changes</summary>
+    <TableWrap layout="records"><table>
+      <thead><tr><th>Effective date</th><th>Rounding</th><th>Salary divisor</th><th>No Pay</th><th>Annual leave</th></tr></thead>
+      <tbody>{rules.data.items.map(rule => <tr key={rule.effective_date}>
+        <td>{shortDate(rule.effective_date)}</td><td>{rule.rounding_minutes} min</td><td>{rule.salary_divisor}</td><td>{money(rule.no_pay_rate)}</td><td>{rule.annual_leave}</td>
+      </tr>)}</tbody>
+    </table></TableWrap>
+    </details>}
+    </div>
+    {admin && <form hidden={!editing} className="form-stack" key={JSON.stringify(draft)} noValidate onSubmit={event => {
       event.preventDefault()
+      // All tabs save together. Reveal a hidden invalid control before focusing it.
+      const invalid = event.currentTarget.querySelector<HTMLInputElement | HTMLSelectElement>('input:invalid, select:invalid')
+      if (invalid) {
+        const panel = invalid.closest<HTMLElement>('[data-policy-tab]')
+        if (panel?.dataset.policyTab) onTab(panel.dataset.policyTab)
+        for (let parent = invalid.parentElement; parent && parent !== event.currentTarget; parent = parent.parentElement) {
+          if (parent instanceof HTMLDetailsElement) parent.open = true
+        }
+        requestAnimationFrame(()=>invalid.reportValidity())
+        return
+      }
       const fields = new FormData(event.currentTarget)
       save.mutate({
         effective_date: fields.get('effective_date'),
@@ -158,29 +197,35 @@ export function AttendanceRulesEditor({ company, admin }: { company: string; adm
 
       })
     }}>
-      <Field label="Effective date" hint="Choose the first day of a future month for a monthly allowance policy."><Input type="date" name="effective_date" required /></Field>
+      <div className="setup-policy-header">
+        <Field label="Policy effective date" hint="Choose the first day of a future month." required>
+          <Input type="date" name="effective_date" min={localIsoDate()} required />
+        </Field>
+        <small>Pay, leave, day shift, night shift and templates are scheduled together. {rules.data.items[0] && 'Based on the policy dated '+shortDate(rules.data.items[0].effective_date)+'.'}</small>
+      </div>
+      <section className="form-stack" hidden={tab!=='pay'} data-policy-tab="pay">
+      <SectionTitle title="Pay & leave rules" description="Set the amounts and limits used for attendance deductions." />
+      <div className="setup-fields">
       <Field label="Late rounding"><Input name="rounding_minutes" type="number" min="1" max="60" defaultValue={draft.rounding_minutes} required /></Field>
       <Field label="Salary divisor"><Input name="salary_divisor" type="number" min="1" max="1000" defaultValue={draft.salary_divisor} required /></Field>
       <Field label="No Pay per day (LKR)"><Input name="no_pay_rate" type="number" min="0" max="1000000" step="0.01" defaultValue={draft.no_pay_rate} required /></Field>
       <Field label="Annual leave"><Input name="annual_leave" type="number" min="0" max="366" defaultValue={draft.annual_leave} required /></Field>
       <Field label="Monthly late allowance (minutes)"><Input name="monthly_late_allowance" type="number" min="0" max="44640" defaultValue={draft.shift_policies?.day ? draft.monthly_late_allowance ?? 30 : 30} required /></Field>
+      </div>
+      </section>
       {(['day','night'] as const).map(shift => {
         const policy = draft.shift_policies?.[shift]
-        return <fieldset key={shift} className="form-stack">
+        return <fieldset hidden={tab!==shift} data-policy-tab={shift} key={shift} className="form-stack">
           <legend>{shift === 'day' ? 'Day shift' : 'Night shift'} rules</legend>
           <ShiftPolicyFields prefix={shift} shift={shift} policy={policy} />
         </fieldset>
       })}
-      <NamedTemplateFields initial={draft.shift_templates ?? {}} />
-      <Button type="submit" loading={save.isPending}>Schedule policy</Button>
+      <div hidden={tab!=='templates'} data-policy-tab="templates">
+        <NamedTemplateFields initial={draft.shift_templates ?? {}} />
+      </div>
+      <div className="setup-actions"><Button type="submit" loading={save.isPending}>Schedule policy</Button></div>
       {save.isError && <ErrorState error={save.error} />}
     </form>}
-    {!!rules.data?.items.length && <TableWrap layout="records"><table>
-      <thead><tr><th>Effective date</th><th>Rounding</th><th>Salary divisor</th><th>No Pay</th><th>Annual leave</th></tr></thead>
-      <tbody>{rules.data.items.map(rule => <tr key={rule.effective_date}>
-        <td>{shortDate(rule.effective_date)}</td><td>{rule.rounding_minutes} min</td><td>{rule.salary_divisor}</td><td>{money(rule.no_pay_rate)}</td><td>{rule.annual_leave}</td>
-      </tr>)}</tbody>
-    </table></TableWrap>}
   </section>
 }
 
