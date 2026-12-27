@@ -33,8 +33,8 @@ import {
 } from 'lucide-react'
 import { z } from 'zod/v3'
 import { api, getActiveCompanyId } from '../lib/api'
-import { AttendanceWorkspace, FingerprintPunchSuggestions, useAttendanceSettings, useAttendanceRules, type AttendancePrefill } from '../components/AttendanceWorkspace'
-import { attendancePayrollTypes, attendanceRuleForDate, deductibleHours, calculateAttendance, payForHours, manualOtMinutes, previewOtPay, type OtPricing, formatFingerprintUid, isFingerprintCheckoutWithinShift, shiftTimeline, shiftCalendarDate, lateAmount } from '../lib/attendance'
+import { AttendanceWorkspace, FingerprintScanDetails, FingerprintPunchSuggestions, useAttendanceSettings, useAttendanceRules, type AttendancePrefill } from '../components/AttendanceWorkspace'
+import { attendancePayrollTypes, attendanceRuleForDate, deductibleHours, calculateAttendance, payForHours, manualOtMinutes, previewOtPay, type OtPricing, formatFingerprintUid, localPunchTime, isFingerprintCheckoutWithinShift, shiftTimeline, shiftCalendarDate, lateAmount } from '../lib/attendance'
 import { supabase } from '../lib/supabase'
 import { dateForFiscalYear, monthForFiscalYear } from '../lib/fiscalYear'
 import {
@@ -54,6 +54,7 @@ import { sharePayrollPaysheetPdf } from '../lib/payrollPaysheetPdf'
 import { normalizeWhatsAppPhone } from '../lib/salesInvoice'
 import type {
   AttendanceDay,
+  AttendancePunchPair,
   NamedShiftTemplate,
   AttendanceSettings,
   VerifiedPayrollTotals,
@@ -3122,6 +3123,28 @@ function DailyWorkDialog({
     enabled: open && modern && !!activeEmployee?.id && !!rule.monthly_late_allowance,
   })
   const choice = form.watch('attendance_choice') ?? (form.watch('is_absent') ? 'absent' : 'present')
+  const lookupScans = open && modern && !!employeeId && !!workDate && !record && !prefill
+  const scans = useQuery({
+    queryKey: ['attendance-punch-pairs', company, 'daily-work', employeeId, workDate],
+    queryFn: async ({signal}) => {
+      const result = await api.list<AttendancePunchPair>('/attendance/punch-pairs', {
+        employee_id: employeeId, from_date: workDate, to_date: workDate, page_size: 1,
+      }, signal)
+      return result.items.find(row => row.employee_id === employeeId && row.work_date === workDate) ?? null
+    },
+    enabled: lookupScans,
+    staleTime: 0,
+    refetchInterval: lookupScans ? 15000 : false,
+  })
+  const pair = lookupScans ? scans.data : undefined
+  const scannedIn = pair?.in_at ? localPunchTime(pair.in_at) : null
+  const scannedOut = pair?.out_at ? localPunchTime(pair.out_at) : null
+  const editedTimes = useRef({in:false, out:false, shift:false})
+  function resetScanSelection() {
+    editedTimes.current = {in:false, out:false, shift:false}
+    form.setValue('scheduled_shift', undefined)
+    form.clearErrors(['in_time','out_time','scheduled_shift'])
+  }
   const roster = activeEmployee?.shift?.trim().toLowerCase()
   const scheduledShift = form.watch('scheduled_shift')
   const rosterAssignment = useQuery({
@@ -3133,9 +3156,10 @@ function DailyWorkDialog({
     enabled: open && modern && !!activeEmployee?.id && !record,
   })
   useEffect(() => {
-    const assigned = rosterAssignment.data?.items[0]?.scheduled_shift
-    if (!record && !prefill?.scheduledShift && rosterAssignment.isSuccess && !form.formState.dirtyFields.scheduled_shift) form.setValue('scheduled_shift', assigned === 'off' ? undefined : assigned)
-  }, [rosterAssignment.data, rosterAssignment.isSuccess, form, record, prefill])
+    const assigned = pair?.scheduled_shift ?? rosterAssignment.data?.items[0]?.scheduled_shift
+    if (!record && !prefill?.scheduledShift && !editedTimes.current.shift && (assigned || rosterAssignment.isSuccess))
+      form.setValue('scheduled_shift', assigned === 'off' ? undefined : assigned)
+  }, [employeeId, workDate, pair?.scheduled_shift, rosterAssignment.data, rosterAssignment.isSuccess, form, record, prefill])
   const requiresShift = modern && (roster === 'rotating' || roster === 'flexible') && choice === 'present'
   const night = (scheduledShift || roster) === 'night'
   const absenceNotice = form.watch('absence_notice')
@@ -3193,6 +3217,7 @@ function DailyWorkDialog({
   })
   useEffect(() => {
     if (!open) return
+    editedTimes.current = {in:false, out:false, shift:false}
     setRecordAdvance(false)
     setSelectedDay(record?.day_type ?? undefined)
     setCoverType(record?.covering_type ?? 'weekday')
@@ -3220,13 +3245,15 @@ function DailyWorkDialog({
   }, [open, record, attendanceRecord?.id, attendanceRecord?.choice, attendanceRecord?.manual_ot_minutes,
     attendanceRecord?.notice, attendanceRecord?.scheduled_shift, prefill, year, form])
   useEffect(() => {
-    const savedShift = shiftQuery.data?.items[0]
-    if (!open || record || prefill || !savedShift) return
-    if (!form.formState.dirtyFields.in_time)
-      form.setValue('in_time', timeInputValue(namedStart ?? (modern && night ? savedShift.night_start : savedShift.day_start)), { shouldDirty: false })
-    if (!form.formState.dirtyFields.out_time)
-      form.setValue('out_time', timeInputValue(namedEnd ?? (modern && night ? savedShift.night_end : savedShift.day_end)), { shouldDirty: false })
-  }, [open, record, prefill, shiftQuery.data?.items, form, modern, night, namedStart, namedEnd])
+    if (!open || record || prefill) return
+    // An incomplete scan must not acquire a fabricated IN or OUT from the shift.
+    const waiting = lookupScans && !scans.isSuccess
+    const start = (pair || waiting) ? scannedIn?.time ?? '' : timeInputValue(namedStart ?? (modern && night ? shift.night_start : shift.day_start))
+    const end = (pair || waiting) ? scannedOut?.time ?? '' : timeInputValue(namedEnd ?? (modern && night ? shift.night_end : shift.day_end))
+    if (!editedTimes.current.in) form.setValue('in_time', start)
+    if (!editedTimes.current.out) form.setValue('out_time', end)
+  }, [open, record, prefill, form, modern, night, namedStart, namedEnd, shift, lookupScans,
+    scans.isSuccess, pair, scannedIn?.time, scannedOut?.time, employeeId, workDate])
   const isAbsent = form.watch('is_absent')
   const inTime = form.watch('in_time')
   const outTime = form.watch('out_time')
@@ -3246,10 +3273,16 @@ function DailyWorkDialog({
   const timeline = shiftTimeline(inTime, outTime, shiftStart, shiftEnd)
   const arrivalDate = shiftCalendarDate(workDate, timeline.arrival)
   const departureDate = shiftCalendarDate(workDate, timeline.departure)
-  const checkingFingerprintShift = !!prefill && (recordEmployeeQuery.isLoading || shiftQuery.isLoading || rosterAssignment.isLoading)
-  const checkoutOutsideShift = !!prefill?.punchIds && !isAbsent && !checkingFingerprintShift && (
-    !isFingerprintCheckoutWithinShift(prefill.date, prefill.outDate, prefill.outTime, shiftStart, shiftEnd)
-    || arrivalDate !== prefill.date || departureDate !== prefill.outDate
+  const linkedPair = pair && (pair.status === 'ready' || pair.status === 'review') && pair.pair_ids && scannedIn && scannedOut
+    && scannedIn.date === workDate && scannedIn.time === inTime && scannedOut.time === outTime
+    && (!pair.scheduled_shift || pair.scheduled_shift === (night ? 'night' : 'day'))
+  const fingerprint = prefill ?? (linkedPair ? {
+    date: workDate, outDate: scannedOut.date, outTime: scannedOut.time, punchIds: pair.pair_ids,
+  } : undefined)
+  const checkingFingerprintShift = !!fingerprint && (recordEmployeeQuery.isLoading || shiftQuery.isLoading || rosterAssignment.isLoading)
+  const checkoutOutsideShift = !!fingerprint?.punchIds && !isAbsent && !checkingFingerprintShift && (
+    !isFingerprintCheckoutWithinShift(fingerprint.date, fingerprint.outDate, fingerprint.outTime, shiftStart, shiftEnd)
+    || arrivalDate !== fingerprint.date || departureDate !== fingerprint.outDate
   )
   const previewOutTime = checkoutOutsideShift || checkingFingerprintShift ? '' : outTime
   const scheduledHours = calculateAttendance(isAbsent ? '' : inTime, previewOutTime,
@@ -3346,8 +3379,9 @@ function DailyWorkDialog({
     : productionTotal + (otOnly ? 0 : targetAmount) + (otPay?.amount ?? 0) + fullOtTarget + (allowExtra ? allowance : 0)
   const targetMoney = (value: number | undefined) => isAbsent ? money(0)
     : recordEmployeeQuery.isFetching ? 'Loading…' : recordEmployeeQuery.isError || value == null ? '—' : money(value)
-  const needsReason = modern && !!((canAdjustOt && adjustment) || record || (prefill && !prefill.punchIds))
-  const saveBlocked = checkingProduction || !!coverError || (holiday && dayType === 'normal') || (covering && (!holiday || worked.day < coverHours || night || !leaves.some(day => day.work_date === leaveDate)))
+  const needsReason = modern && !!((canAdjustOt && adjustment) || record || (prefill && !prefill.punchIds) || (pair && !isAbsent && !linkedPair))
+  const saveBlocked = (lookupScans && scans.isPending) || pair?.status === 'recorded'
+    || (!!pair && !isAbsent && (!inTime || !outTime)) || checkingProduction || !!coverError || (holiday && dayType === 'normal') || (covering && (!holiday || worked.day < coverHours || night || !leaves.some(day => day.work_date === leaveDate)))
     || (allowExtra && extras.some(row=>!row.description.trim() || !(Number(row.amount)>0))) || !!otError || settingsUnavailable || existingAttendance.isFetching || existingAttendance.isError
     || (!!employeeId && !isAbsent && (recordEmployeeQuery.isFetching || recordEmployeeQuery.isError))
     || checkingFingerprintShift || checkoutOutsideShift || (modern && !rules.isSuccess)
@@ -3381,7 +3415,7 @@ function DailyWorkDialog({
           ? adjustment ?? undefined : undefined,
         scheduled_shift: modern && !body.is_absent ? (scheduledShift || (roster === 'night' ? 'night' : 'day')) : undefined,
         absence_notice: modern && choice === 'absent' ? body.absence_notice : undefined,
-        punch_ids: modern && !body.is_absent ? prefill?.punchIds : undefined,
+        punch_ids: modern && !body.is_absent ? fingerprint?.punchIds ?? undefined : undefined,
         activity: modern && body.is_absent ? '' : body.activity,
         notes: modern && body.is_absent ? '' : body.notes,
         in_time: body.is_absent ? undefined : body.in_time,
@@ -3429,7 +3463,7 @@ function DailyWorkDialog({
             queryKey="daily-work-employee"
             query={{ status: 'active' }}
             value={employeeId}
-            onChange={(value) => { form.setValue('employee_id', value, { shouldValidate: true }); form.resetField('scheduled_shift')
+            onChange={(value) => { form.setValue('employee_id', value, { shouldValidate: true }); resetScanSelection()
               setManualHours('')
               setLeaveDate('')
               setExtras([])
@@ -3446,7 +3480,7 @@ function DailyWorkDialog({
             }
           />
           <Field label="Work date" required>
-            <Input type="date" min={`${year}-01-01`} max={`${year}-12-31`} {...form.register('work_date', { onChange: () => { setManualHours(''); setSelectedDay(undefined); setLeaveDate(''); setExtras([]); form.setValue('attendance_reason','') } })} />
+            <Input type="date" min={`${year}-01-01`} max={`${year}-12-31`} {...form.register('work_date', { onChange: () => { if (!record && !prefill) resetScanSelection(); setManualHours(''); setSelectedDay(undefined); setLeaveDate(''); setExtras([]); form.setValue('attendance_reason','') } })} />
           </Field>
           {dayType && <Field label="Day type" required>
             <select className="input" value={dayType} onChange={event => {
@@ -3508,16 +3542,44 @@ function DailyWorkDialog({
           </Card>}
           {modern && !isAbsent && (roster === 'rotating' || roster === 'flexible' || attendanceRecord || !!rosterAssignment.data?.items.length) && <Field label="Scheduled shift" required={requiresShift} error={form.formState.errors.scheduled_shift?.message}>
             <select className="input" value={scheduledShift || (requiresShift ? '' : night ? 'night' : 'day')}
-              onChange={(event) => form.setValue('scheduled_shift', event.target.value ? event.target.value as 'day' | 'night' : undefined, { shouldDirty: true })}>
+              onChange={(event) => {
+                editedTimes.current.shift = true
+                form.setValue('scheduled_shift', event.target.value ? event.target.value as 'day' | 'night' : undefined, { shouldDirty: true })
+              }}>
               <option value="">Select actual shift</option><option value="day">Day</option><option value="night">Night</option>
             </select>
           </Field>}
+          {lookupScans && <div className="daily-shift-caption" aria-live="polite">
+            {scans.isPending && 'Checking fingerprint scans…'}
+            {scans.isError && <Button type="button" variant="secondary" onClick={()=>void scans.refetch()}>Could not load scans · Retry</Button>}
+            {scans.isSuccess && !pair && 'No scans found for this date. Verify the shift times.'}
+            {pair && <>
+              <div className="row-actions">
+                <Badge tone={linkedPair && !isAbsent ? 'success' : 'warning'}>Fingerprint · IN {scannedIn?.time ?? '—'} · OUT {scannedOut?.time ?? '—'}</Badge>
+                {pair.status === 'recorded' ? <strong>Already recorded. Open the existing Daily Work record to edit it.</strong>
+                  : isAbsent ? <strong>Scans exist for this date. Verify attendance before saving.</strong>
+                  : !scannedIn || !scannedOut ? <strong>{!scannedIn && !scannedOut ? 'Review scans' : !scannedIn ? 'Missing IN' : 'Missing OUT'} · Verify missing times before saving.</strong>
+                  : pair.status === 'waiting_out' ? <strong>Waiting for final OUT · Verify times before saving.</strong>
+                  : !linkedPair ? <strong>Manual times · Verify before saving.</strong>
+                  : pair.status === 'review' ? <strong>Review scan times before saving.</strong> : 'Scan times linked'}
+                {!isAbsent && (scannedIn || scannedOut) && (inTime !== (scannedIn?.time ?? '') || outTime !== (scannedOut?.time ?? '')) &&
+                  <Button type="button" variant="ghost" size="small" onClick={()=>{
+                    editedTimes.current.in = editedTimes.current.out = false
+                    form.setValue('in_time', scannedIn?.time ?? '')
+                    form.setValue('out_time', scannedOut?.time ?? '')
+                  }}>Use scan times</Button>}
+              </div>
+              <FingerprintScanDetails row={pair} />
+              {!scannedIn && !scannedOut && !pair.scan_sequence?.length && pair.first_scan_at &&
+                <small>Scans · {localPunchTime(pair.first_scan_at).time}{pair.last_scan_at && pair.last_scan_at !== pair.first_scan_at && ' / '+localPunchTime(pair.last_scan_at).time}</small>}
+            </>}
+          </div>}
           {!(modern && isAbsent) && <>
           <Field label="In Time" hint={modern && night && inTime ? shortDate(arrivalDate) : undefined} required={!isAbsent} error={form.formState.errors.in_time?.message}>
-            <Input type="time" disabled={isAbsent} {...form.register('in_time')} />
+            <Input type="time" disabled={isAbsent} {...form.register('in_time', {onChange: () => { editedTimes.current.in = true }})} />
           </Field>
           <Field label="Out Time" hint={modern && night && inTime && outTime ? shortDate(departureDate) : undefined} required={!isAbsent}>
-            <Input type="time" disabled={isAbsent} {...form.register('out_time')} />
+            <Input type="time" disabled={isAbsent} {...form.register('out_time', {onChange: () => { editedTimes.current.out = true }})} />
           </Field>
           {!otOnly && <>
           <Field

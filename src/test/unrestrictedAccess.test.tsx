@@ -164,6 +164,78 @@ describe('permission-scoped workspace access', () => {
     expect(list.mock.calls.some(([path]) => path === '/attendance/fingerprint/settings')).toBe(false)
   })
 
+  it('syncs employee scans, leaves missing OUT empty, preserves edits and submits the matched IDs', async () => {
+    const user = userEvent.setup()
+    const staff = {id:'00000000-0000-4000-8000-000000000002',name:'Scan Worker',shift:'Day',hourly_target:25}
+    const ids = ['00000000-0000-4000-8000-000000000003','00000000-0000-4000-8000-000000000004']
+    let checkout = ''
+    vi.spyOn(api,'get').mockImplementation(path=>Promise.resolve(path==='/attendance/ot-rate'
+      ? {rate:350,bands:[]} : path==='/employees/'+staff.id ? staff : {
+        user_id:'authenticated-user',active_company_id:'00000000-0000-4000-8000-000000000001',
+        active_company_code:'CK',active_company_name:'CK Plastics',is_super_admin:false,
+        role_codes:['payroll'],permission_codes:['employees.read','employees.write','attendance.supervise','payroll.read'],
+      }))
+    const rows:Record<string,unknown[]> = {
+      '/employees':[staff], '/attendance/settings':[{mode:'payroll',effective_date:'2020-01-01'}],
+      '/shift-settings':[{day_start:'08:00',day_end:'17:00',night_start:'17:00',night_end:'08:00'}],
+    }
+    vi.spyOn(api,'list').mockImplementation((path,query)=>{
+      const date = String(query?.from_date)
+      const requested = path==='/attendance/punch-pairs' && query?.employee_id===staff.id && date===query.to_date
+      const items = requested && date.endsWith('-01-07')
+        ? [{employee_id:staff.id,work_date:date,scheduled_shift:'night',status:'ready',pair_ids:ids,
+          in_at:date+'T17:15:00+05:30',out_at:date.slice(0,4)+'-01-08T08:12:00+05:30'}]
+        : requested && date.endsWith('-01-05')
+        ? [{employee_id:staff.id,work_date:date,scheduled_shift:'day',status:checkout?'ready':'missing_out',
+          in_at:date+'T02:24:00Z',out_at:checkout?date+'T'+checkout+':00+05:30':null,pair_ids:checkout?ids:null}]
+        : rows[path] ?? []
+      return Promise.resolve({items,page:1,page_size:25,total:items.length,pages:1})
+    })
+    const post = vi.spyOn(api,'post').mockResolvedValue({ok:true})
+    const client = new QueryClient({defaultOptions:{queries:{retry:false}}})
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/ck/employees']}><ToastProvider>
+      <Routes><Route path="/:companyCode" element={<AppShell />}><Route path="employees" element={<EmployeesPage />} /></Route></Routes>
+    </ToastProvider></MemoryRouter></QueryClientProvider>)
+    await user.click(await screen.findByRole('tab',{name:'Attendance'}))
+    await user.click(await screen.findByRole('button',{name:'Record Daily Work'}))
+    const form = within(await screen.findByRole('dialog'))
+    const date = form.getByLabelText<HTMLInputElement>(/Work date/)
+    const year = date.value.slice(0,4)
+    fireEvent.change(date,{target:{value:year+'-01-05'}})
+    await user.click(form.getByRole('combobox',{name:'Employee'}))
+    await user.click(await screen.findByRole('option',{name:/Scan Worker/}))
+    const arrival = form.getByLabelText(/In Time/)
+    const departure = form.getByLabelText(/Out Time/)
+    await waitFor(()=>expect(arrival).toHaveValue('07:54'))
+    expect(departure).toHaveValue('')
+    expect(form.getByRole('button',{name:'Save Daily Work'})).toBeDisabled()
+    checkout='17:35'
+    await client.invalidateQueries({queryKey:['attendance-punch-pairs']})
+    await waitFor(()=>expect(departure).toHaveValue('17:35'))
+    fireEvent.change(departure,{target:{value:'17:45'}})
+    checkout='18:02'
+    await client.invalidateQueries({queryKey:['attendance-punch-pairs']})
+    await form.findByText(/OUT 18:02/)
+    expect(departure).toHaveValue('17:45')
+    await user.click(form.getByRole('button',{name:'Use scan times'}))
+    expect(departure).toHaveValue('18:02')
+    fireEvent.change(date,{target:{value:year+'-01-06'}})
+    await waitFor(()=>expect(departure).toHaveValue('17:00'))
+    expect(arrival).toHaveValue('08:00')
+    fireEvent.change(date,{target:{value:year+'-01-07'}})
+    await waitFor(()=>expect(departure).toHaveValue('08:12'))
+    expect(arrival).toHaveValue('17:15')
+    expect(await form.findByText(/Scan times linked/)).toBeVisible()
+    fireEvent.change(date,{target:{value:year+'-01-05'}})
+    await waitFor(()=>expect(departure).toHaveValue('18:02'))
+    const save = form.getByRole('button',{name:'Save Daily Work'})
+    await waitFor(()=>expect(save).toBeEnabled())
+    await user.click(save)
+    await waitFor(()=>expect(post).toHaveBeenCalledWith('/daily-work',expect.objectContaining({
+      employee_id:staff.id,work_date:year+'-01-05',in_time:'07:54',out_time:'18:02',punch_ids:ids,
+    })))
+  })
+
   it('submits signed OT and removes present-only fields when switching to Absent or No Pay', async () => {
     const user = userEvent.setup()
     const staff = {

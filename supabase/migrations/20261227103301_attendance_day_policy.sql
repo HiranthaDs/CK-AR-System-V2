@@ -46,6 +46,15 @@ declare
   body text;
 begin
   body:=pg_get_functiondef('private.perform_operation_before_attendance(text,jsonb,uuid)'::regprocedure);
+  -- Older installations use a numbering wrapper. The previous migration
+  -- patched the wrapper instead of the actual shift settings writer there.
+  if strpos(body,'private.perform_operation_before_company_numbers(')>0 then
+    body:=pg_get_functiondef('private.perform_before_rs9n(text,jsonb,uuid)'::regprocedure);
+    body:=replace(body,'night_start, night_end, updated_by','night_start, night_end, saturday_end, updated_by');
+    body:=replace(body,'v_night_start, v_night_end, p_actor',
+      $shift$v_night_start, v_night_end, coalesce((v_payload->>'saturday_end')::time,'13:00'), p_actor$shift$);
+    body:=replace(body,'night_end = excluded.night_end,','night_end = excluded.night_end, saturday_end=excluded.saturday_end,');
+  end if;
   body:=replace(body,'saturday_end, updated_by','saturday_end, ot_holidays,weekday_cover_hours,saturday_cover_hours,updated_by');
   body:=replace(body,$s$coalesce((v_payload->>'saturday_end')::time,'13:00'), p_actor$s$,$s$
     coalesce((v_payload->>'saturday_end')::time,'13:00'),

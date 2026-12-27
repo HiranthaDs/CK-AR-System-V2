@@ -409,7 +409,7 @@ function PunchTime({ direction, time, date, pending = false }: { direction: 'in'
   </span>
 }
 
-function FingerprintScanDetails({ row }: { row: Pick<AttendancePunchPair, 'scan_sequence' | 'worked_minutes' | 'work_date'> }) {
+export function FingerprintScanDetails({ row }: { row: Pick<AttendancePunchPair, 'scan_sequence' | 'worked_minutes' | 'work_date'> }) {
   const sequence = row.scan_sequence ?? []
   const intermediate = sequence.filter(scan => scan.direction !== 'in' && scan.direction !== 'out')
   return <>

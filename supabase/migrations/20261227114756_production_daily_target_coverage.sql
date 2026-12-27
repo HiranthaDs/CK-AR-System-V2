@@ -104,6 +104,9 @@ begin
     'private.perform_operation_before_attendance(text,jsonb,uuid)'::regprocedure
   ] loop
     body:=pg_get_functiondef(target);
+    if strpos(body,'private.perform_operation_before_company_numbers(')>0 then
+      body:=pg_get_functiondef('private.perform_before_rs9n(text,jsonb,uuid)'::regprocedure);
+    end if;
     body:=replace(body,'hourly_target, daily_target, target_percent, target_amount,',
       'hourly_target, daily_target, target_percent, target_amount, production_total, production_cover,');
     body:=replace(body,'v_hourly_target, v_daily_target, v_target_percent, v_target_amount,',
