@@ -208,6 +208,40 @@ describe('permission-scoped workspace access', () => {
     }
   })
 
+  it('uses the saved work date rate and allows OT when the target incentive is zero', async () => {
+    const user = userEvent.setup()
+    const employee = { id: '00000000-0000-4000-8000-000000000002', name: 'Daily Worker', employee_no: 'CK004',
+      pay_model: 'daily', daily_rate: 2400, ot_rate: 0, monthly_incentive: 0 }
+    vi.spyOn(api, 'get').mockResolvedValue({
+      user_id: 'authenticated-user', active_company_id: '00000000-0000-4000-8000-000000000001',
+      active_company_code: 'CK', active_company_name: 'CK Plastics', is_super_admin: false,
+      role_codes: ['payroll'], permission_codes: ['employees.read', 'employees.write', 'payroll.read'],
+    })
+    vi.spyOn(api, 'list').mockImplementation((path, query) => {
+      const work = { work_date: query?.from_date, status: 'posted', night_ot_hours: 7, hourly_target: 0,
+        ot_pay_rate: 450, ot_pay_amount: 3150 }
+      const items = path === '/employees' ? [employee] : path === '/daily-work' && query?.employee_id ? [work] : []
+      return Promise.resolve({ items, page: 1, page_size: 25, total: items.length, pages: 1 })
+    })
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ ok: true })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/ck/employees']}><ToastProvider>
+      <Routes><Route path="/:companyCode" element={<AppShell />}><Route path="employees" element={<EmployeesPage />} /></Route></Routes>
+    </ToastProvider></MemoryRouter></QueryClientProvider>)
+    await user.click(await screen.findByRole('tab', { name: 'Work & OT' }))
+    await user.click(await screen.findByRole('tab', { name: 'OT hours' }))
+    await user.click(await screen.findByRole('button', { name: 'Add OT hours' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await user.click(dialog.getByRole('combobox', { name: 'Employee' }))
+    await user.click(await screen.findByRole('option', { name: /Daily Worker/ }))
+    expect(await dialog.findByText(/450.00/)).toBeInTheDocument()
+    expect(dialog.getAllByText(/3,150.00/)).toHaveLength(2)
+    await user.click(dialog.getByRole('button', { name: 'Save OT' }))
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/overtime', expect.objectContaining({
+      employee_id: employee.id, hours: 7, target_hours: 7,
+    })))
+  })
+
   it('reactivates an inactive employee through the existing editor and clears the previous left date', async () => {
     const user = userEvent.setup()
     const employee = { id: 'employee-1', employee_no: 'CK001', name: 'Returning Employee', joined_date: '2026-01-01',

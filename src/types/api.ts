@@ -578,6 +578,7 @@ export interface AttendanceDay extends JsonRecord {
   deduction: Numeric
   ot_minutes: number
   manual_ot_minutes?: number
+  ot_calculated_amount?: Numeric | null
   ot_approved: boolean
   ot_reviewed?: boolean
   ot_pending?: boolean
@@ -774,6 +775,8 @@ export interface DailyWork extends JsonRecord {
   total_hours?: Numeric
   day_hours?: Numeric
   night_ot_hours?: Numeric
+  ot_pay_rate?: Numeric | null
+  ot_pay_amount?: Numeric | null
   is_late?: boolean
   activity?: string | null
   notes?: string | null

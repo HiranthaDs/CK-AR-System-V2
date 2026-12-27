@@ -48,6 +48,7 @@ export function AttendanceReview({ row, onClose }: { row: AttendanceDay; onClose
     <form className="form-stack" onSubmit={(event) => { event.preventDefault(); review.mutate() }}>
       <div className="daily-target-summary">
         {row.choice === 'present' && <Card><span>Final OT</span><strong>{row.ot_minutes} min</strong>
+          {row.ot_minutes > 0 && row.ot_calculated_amount != null && <small>{money(row.ot_calculated_amount)}</small>}
           {!!row.manual_ot_minutes && <small>Auto {row.ot_minutes - row.manual_ot_minutes} min · Manual {row.manual_ot_minutes > 0 ? '+' : ''}{row.manual_ot_minutes} min</small>}
         </Card>}
         <Card><span>Calculated deduction</span><strong>{money(row.calculated_deduction)}</strong></Card>

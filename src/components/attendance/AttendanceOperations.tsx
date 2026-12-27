@@ -71,8 +71,8 @@ function ShiftPolicyFields({prefix,shift,policy}: {prefix:string;shift:'day'|'ni
           <label><input name={prefix+'_ot_enabled'} type="checkbox" defaultChecked={policy?.ot_enabled ?? shift === 'day'} /> Enable OT</label>
           <Field label="OT scan window after shift (minutes)" hint="Later scans require review. Confirmed hours count in full."><Input name={prefix+'_ot_window'} type="number" min="0" max="720" defaultValue={policy?.ot_window_minutes ?? (shift === 'day' ? 210 : 150)} required /></Field>
           <Field label="Sync delay (minutes)"><Input name={prefix+'_sync_delay'} type="number" min="0" max="120" defaultValue={policy?.sync_delay_minutes ?? 15} required /></Field>
-          <Field label="OT hourly rate (blank uses employee rate)"><Input name={prefix+'_ot_rate'} type="number" min="0" step="0.01" defaultValue={policy?.ot_rate ?? ''} /></Field>
-          <Field label="OT salary multiplier (optional)" hint="Leave fixed hourly rate blank to use a multiple of the salary hourly rate."><Input name={prefix+'_ot_multiplier'} type="number" min="0" max="10" step="0.01" defaultValue={policy?.ot_multiplier ?? ''} /></Field>
+          <Field label="Shift OT hourly rate" hint="A fixed employee OT rate takes priority over shift rates and ranges."><Input name={prefix+'_ot_rate'} type="number" min="0" step="0.01" defaultValue={policy?.ot_rate ?? ''} /></Field>
+          <Field label="OT salary multiplier (optional)" hint="Defaults to 1.5 when both fixed rates are blank or zero."><Input name={prefix+'_ot_multiplier'} placeholder="1.5" type="number" min="0" max="10" step="0.01" defaultValue={policy?.ot_multiplier ?? ''} /></Field>
           <ShiftPayRanges shift={prefix} policy={policy} />
   </>
 }

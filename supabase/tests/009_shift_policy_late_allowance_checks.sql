@@ -27,8 +27,9 @@ begin
     values(company,'payroll',d) on conflict(company_id) do update set mode='payroll',effective_date=d;
   insert into public.company_shift_settings(company_id,day_start,day_end,night_start,night_end)
     values(company,'08:30','17:30','17:30','08:30') on conflict(company_id) do update set day_start='08:30',day_end='17:30',night_start='17:30',night_end='08:30';
+  -- Leave the employee rate unset so this exercises shift-specific rates.
   insert into public.employees(id,company_id,employee_no,name,joined_date,pay_effective_from,monthly_rate,monthly_incentive,ot_rate,employment_type,shift)
-    values(staff,company,'TEST-'||left(staff::text,8),'Policy test employee',d,d,60000,0,100,'Permanent','Day');
+    values(staff,company,'TEST-'||left(staff::text,8),'Policy test employee',d,d,60000,0,0,'Permanent','Day');
   insert into public.attendance_rules(company_id,effective_date,rounding_minutes,salary_divisor,no_pay_rate,annual_leave,monthly_late_allowance,shift_policies,created_by)
     values(company,d,15,200,1200,21,30,config,actor)
     on conflict(company_id,effective_date) do update set monthly_late_allowance=30,shift_policies=config,rounding_minutes=15,salary_divisor=200,no_pay_rate=1200;

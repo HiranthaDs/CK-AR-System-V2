@@ -406,7 +406,7 @@ function employeePayload(values: EmployeeValues) {
     pay_model: values.pay_model,
     monthly_rate: values.monthly_rate || undefined,
     daily_rate: values.daily_rate || undefined,
-    ot_rate: values.ot_rate || undefined,
+    ot_rate: values.ot_rate,
     monthly_incentive: values.monthly_incentive || 0,
     pay_effective_from: values.pay_effective_from || undefined,
     employee_epf_rate: values.employee_epf_rate,
@@ -2576,7 +2576,7 @@ function EmployeeDialog({
           <Field label="Daily rate (LKR)" required error={form.formState.errors.daily_rate?.message}>
             <Input type="number" min="0.01" step="0.01" {...form.register('daily_rate')} />
           </Field>
-          <Field label="OT rate (LKR/hour)" error={form.formState.errors.ot_rate?.message}>
+          <Field label="OT rate (LKR/hour)" hint="Enter 0 to use shift or daily pay settings." error={form.formState.errors.ot_rate?.message}>
             <Input type="number" min="0" step="0.01" {...form.register('ot_rate')} />
           </Field>
           <Field label="Job role" error={form.formState.errors.job_role?.message}>
@@ -2859,7 +2859,7 @@ function EmployeeDialog({
                 {...form.register('daily_rate')}
               />
             </Field>
-            <Field label="OT rate">
+            <Field label="OT rate" hint="Enter 0 to use shift or salary settings.">
               <Input type="number" min="0" step="0.01" {...form.register('ot_rate')} />
             </Field>
             <Field label="Rates effective from" hint="Use the start date of this salary revision.">
@@ -2932,7 +2932,7 @@ function workHourBreakdown(
   return {
     total: Number(((end - start) / 60).toFixed(2)),
     day: Number(Math.min(8, overlap(dayStart, dayEnd)).toFixed(2)),
-    ot: Number(overlap(nightStart, nightEnd).toFixed(2)),
+    ot: Number((overlap(nightStart - 1440, nightEnd - 1440) + overlap(nightStart, nightEnd)).toFixed(2)),
   }
 }
 
@@ -3412,7 +3412,7 @@ function OvertimeDialog({
   mutation: ReturnType<typeof useMutation<MutationReceipt, Error, { id?: string | undefined; values: OvertimeValues }>>
   onClose: () => void
 }) {
-  const [employee, setEmployee] = useState<Employee | null>(initialEmployee)
+  const company = getActiveCompanyId()
   const form = useForm<OvertimeValues>({
     resolver: zodResolver(overtimeSchema),
     defaultValues: {
@@ -3424,15 +3424,7 @@ function OvertimeDialog({
     },
   })
 
-  const recordEmployeeQuery = useQuery({
-    queryKey: ['employee', 'overtime-dialog', record?.employee_id],
-    queryFn: ({ signal }) => api.get<Employee>(`/employees/${record!.employee_id}`, undefined, signal),
-    enabled: open && Boolean(record?.employee_id),
-  })
-  const activeEmployee = employee ?? recordEmployeeQuery.data ?? null
-
   useEffect(() => {
-    setEmployee(initialEmployee)
     form.reset({
       employee_id: record?.employee_id ?? initialEmployee?.id ?? '',
       work_date: record?.work_date ?? dateForFiscalYear(year, localIsoDate()),
@@ -3440,18 +3432,12 @@ function OvertimeDialog({
       target_hours: numberValue(record?.target_hours),
       notes: record?.notes ?? '',
     })
-  }, [record?.id, initialEmployee?.id, open, year])
+  }, [record, initialEmployee?.id, open, year, form])
 
-  const hours = numberValue(form.watch('hours'))
   const employeeId = form.watch('employee_id')
   const workDate = form.watch('work_date')
-  const targetHours = numberValue(form.watch('target_hours'))
-  const otRate = numberValue(record?.rate) || numberValue(activeEmployee?.ot_rate)
-  const targetRate = numberValue(record?.target_rate) || numberValue(activeEmployee?.monthly_incentive) / 200
-  const otAmount = hours * otRate
-  const targetAmount = targetRate * targetHours
   const completedTargetQuery = useQuery({
-    queryKey: ['daily-target', 'overtime-check', employeeId, workDate],
+    queryKey: ['daily-target', 'overtime-check', company, employeeId, workDate],
     queryFn: ({ signal }) =>
       api.list<DailyWork>(
         '/daily-work',
@@ -3460,7 +3446,8 @@ function OvertimeDialog({
           from_date: workDate,
           to_date: workDate,
           page: 1,
-          page_size: 5,
+          status: 'posted',
+          page_size: 1,
         },
         signal,
       ),
@@ -3470,19 +3457,21 @@ function OvertimeDialog({
     (item) => item.work_date === workDate && item.status !== 'reversed' && !item.is_absent,
   )
   const automaticOtHours = numberValue(sourceDailyWork?.night_ot_hours)
-  const dailyTargetReady = automaticOtHours > 0
+  const otRate = numberValue(sourceDailyWork?.ot_pay_rate)
+  const targetRate = numberValue(sourceDailyWork?.hourly_target)
+  const otAmount = sourceDailyWork?.ot_pay_amount == null
+    ? Math.round(automaticOtHours * otRate * 100) / 100
+    : numberValue(sourceDailyWork.ot_pay_amount)
+  const targetAmount = Math.round(automaticOtHours * targetRate * 100) / 100
+  const canSave = !completedTargetQuery.isFetching && completedTargetQuery.isSuccess
+    && automaticOtHours > 0 && otRate > 0 && otAmount > 0
   useEffect(() => {
-    if (!sourceDailyWork) return
-    form.setValue('hours', automaticOtHours, {
-      shouldValidate: true,
-      shouldDirty: false,
-    })
-    form.setValue('target_hours', automaticOtHours, {
-      shouldValidate: true,
-      shouldDirty: false,
-    })
-  }, [sourceDailyWork?.id, automaticOtHours])
-  const submit = form.handleSubmit((values) => mutation.mutate({ id: record?.id, values }))
+    form.setValue('hours', automaticOtHours)
+    form.setValue('target_hours', automaticOtHours)
+  }, [form, automaticOtHours, open, record])
+  const submit = form.handleSubmit((values) => {
+    if (canSave) mutation.mutate({ id: record?.id, values })
+  })
 
   return (
     <Dialog
@@ -3499,7 +3488,7 @@ function OvertimeDialog({
           </Button>
           <Button
             loading={mutation.isPending}
-            disabled={!dailyTargetReady || otRate <= 0 || targetRate <= 0}
+            disabled={!canSave}
             onClick={() => void submit()}
           >
             Save OT
@@ -3519,9 +3508,6 @@ function OvertimeDialog({
             query={{ status: 'active' }}
             value={form.watch('employee_id')}
             onChange={(value) => form.setValue('employee_id', value, { shouldValidate: true })}
-            onSelectItem={(selected) => {
-              setEmployee(selected ?? null)
-            }}
             optionValue={(item) => item.id}
             optionLabel={(item) => `${item.name} · ${item.employee_no || 'No number'}`}
             required
@@ -3541,25 +3527,24 @@ function OvertimeDialog({
           <Field label="OT hours" required error={form.formState.errors.hours?.message}>
             <Input type="number" min="0.01" max="24" step="0.25" readOnly {...form.register('hours')} />
           </Field>
-          <Field label="OT Rate" hint="Pulled from Add Employee">
+          <Field label="OT Rate" hint="Rate for this work date">
             <div className="ot-readonly">{money(otRate)}</div>
           </Field>
-          <Field label="OT Target Rate" hint="Monthly Incentive ÷ 200">
+          <Field label="OT Target Rate" hint="Hourly target from Daily Work">
             <div className="ot-readonly">{money(targetRate)}</div>
           </Field>
           <Field label="OT Target Hours" required error={form.formState.errors.target_hours?.message}>
             <Input type="number" min="0" max="24" step="0.25" readOnly {...form.register('target_hours')} />
           </Field>
         </div>
-        <div className={`ot-target-state${dailyTargetReady ? ' ready' : ''}`}>
-          {completedTargetQuery.isLoading
-            ? 'Checking Daily Work attendance…'
-            : dailyTargetReady
-              ? `${quantity(automaticOtHours, 2)} OT hours from saved Daily Work.`
-              : sourceDailyWork
-                ? 'Daily Work has zero OT hours for this date.'
-                : 'Record present Daily Work with In and Out times for this employee and date first.'}
-        </div>
+        {completedTargetQuery.isError ? <ErrorState error={completedTargetQuery.error} onRetry={() => void completedTargetQuery.refetch()} /> :
+          <div className={`ot-target-state${canSave ? ' ready' : ''}`} role="status">
+            {completedTargetQuery.isFetching ? 'Checking Daily Work attendance…'
+              : !sourceDailyWork ? 'Record present Daily Work with In and Out times for this employee and date first.'
+              : automaticOtHours <= 0 ? 'Daily Work has zero OT hours for this date.'
+              : !canSave ? 'Check the employee OT rate or salary effective on this work date.'
+              : `${quantity(automaticOtHours, 2)} OT hours from saved Daily Work.`}
+          </div>}
         <div className="ot-entry-summary">
           <Card>
             <span>OT Pay Amount</span>
