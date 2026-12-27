@@ -2,7 +2,7 @@ import { CalendarPlus, Check, ClipboardCheck, UserCheck, UserX, Clock3, Timer, C
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../lib/api'
-import { attendanceLabel, attendanceTone, attendanceRuleForDate, deductibleHours } from '../../lib/attendance'
+import { templateRateLabel, attendanceLabel, attendanceTone, attendanceRuleForDate, deductibleHours } from '../../lib/attendance'
 import { formatDuration, localIsoDate, money, numberValue, shortDate } from '../../lib/format'
 import type { AttendanceDay, AttendanceRule, NamedShiftTemplate, SpecialOt, DepartureBand, OvertimeBand, ShiftAttendancePolicy, AttendanceHistoryEntry, AttendancePunchPair, EmployeeShiftRoster, SalaryAdvance, Employee } from '../../types/api'
 import { useToast } from '../Toast'
@@ -109,11 +109,6 @@ function readShiftPolicy(fields: FormData, shift: string) {
 const poya: SpecialOt = {mode:'full', basis:'employee', factor:2, target:1}
 const halfOt: SpecialOt = {mode:'half', basis:'employee', factor:1, target:1}
 
-function templateRateLabel(rate: SpecialOt) {
-  return (rate.mode==='full' ? 'Full OT' : 'Half OT')+' · '+rate.factor+'× '+
-    (rate.basis==='basic' ? 'basic hourly rate' : 'employee OT rate')+' · '+rate.target+'× OT target'
-}
-
 function TemplateEditor({id, initial, expanded, remove}: {
   id:string; initial:NamedShiftTemplate; expanded:boolean; remove:()=>void
 }) {
@@ -195,7 +190,7 @@ function NamedTemplateFields({initial}: {initial:Record<string,NamedShiftTemplat
     }])
   }
   return <section className="form-stack">
-    <SectionTitle title="Shift templates" description="Choose a preset, schedule the policy, then assign it to an employee and date in Shift roster." />
+    <SectionTitle title="Shift templates" description="Choose a preset, schedule the policy, then assign it in Holidays or Shift roster." />
     <div className="row-actions">
       <Button type="button" disabled={templates.length>=30} onClick={()=>add('Poya Day – Double OT',poya)}>Poya · Double OT</Button>
       <Button type="button" disabled={templates.length>=30} variant="secondary" onClick={()=>add('Half OT day',halfOt)}>Half OT</Button>

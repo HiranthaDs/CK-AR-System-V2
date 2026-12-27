@@ -26,6 +26,7 @@ GET /casual-wages
 POST /casual-wages
 DELETE /casual-wages/:work_id
 GET /attendance/reviews
+GET /attendance/holidays
 GET /attendance/roster
 GET /attendance/rules
 GET /attendance/settings
@@ -52,6 +53,7 @@ GET /attendance/device-management
 POST /attendance/reconciliation/preview
 POST /attendance/reconciliation/replay
 POST /attendance/fingerprint/collector
+POST /attendance/holidays
 POST /attendance/roster
 POST /attendance/rules
 POST /attendance/bulk-absence

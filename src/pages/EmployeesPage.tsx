@@ -54,6 +54,7 @@ import { sharePayrollPaysheetPdf } from '../lib/payrollPaysheetPdf'
 import { normalizeWhatsAppPhone } from '../lib/salesInvoice'
 import type {
   AttendanceDay,
+  NamedShiftTemplate,
   AttendanceSettings,
   VerifiedPayrollTotals,
   DailyWork,
@@ -3125,7 +3126,8 @@ function DailyWorkDialog({
   const scheduledShift = form.watch('scheduled_shift')
   const rosterAssignment = useQuery({
     queryKey: ['attendance-roster', company, activeEmployee?.id, workDate],
-    queryFn: ({signal}) => api.list<{ scheduled_shift: 'day' | 'night' | 'off'; scheduled_half?: boolean; template_key?: string | null }>('/attendance/roster', {
+    queryFn: ({signal}) => api.list<{ scheduled_shift: 'day' | 'night' | 'off'; scheduled_half?: boolean; template_key?: string | null; holiday_template?: NamedShiftTemplate | null }>('/attendance/roster', {
+      effective: true,
       employee_id: activeEmployee!.id, from_date: workDate, to_date: workDate, page_size: 1,
     }, signal),
     enabled: open && modern && !!activeEmployee?.id && !record,
@@ -3144,7 +3146,8 @@ function DailyWorkDialog({
   const allowance = Math.round(extras.reduce((sum,row)=>sum+Number(row.amount),0)*100)/100
   const allowanceNote = extras.length===1 ? extras[0]?.description ?? '' : extras.length+' daily allowances'
   const shift = shiftQuery.data?.items[0] ?? defaultShiftSettings
-  const selectedTemplate = rule.shift_templates?.[rosterAssignment.data?.items[0]?.template_key ?? '']
+  const holidayTemplate = rosterAssignment.data?.items[0]?.holiday_template
+  const selectedTemplate = holidayTemplate ?? rule.shift_templates?.[rosterAssignment.data?.items[0]?.template_key ?? '']
   const namedTemplate = selectedTemplate?.shift === (night ? 'night' : 'day') ? selectedTemplate : undefined
   const namedStart = namedTemplate?.start
   const namedEnd = namedTemplate?.end
@@ -3499,7 +3502,7 @@ function DailyWorkDialog({
             </select>
           </Field>}
           {!isAbsent && (namedTemplate || attendanceRecord?.template_label) && <Card>
-            <strong>{namedTemplate?.name ?? attendanceRecord?.template_label}</strong>
+            <strong>{holidayTemplate && namedTemplate && 'Holiday · '}{namedTemplate?.name ?? attendanceRecord?.template_label}</strong>
             <span className="table-subtext">{shiftStart} – {shiftEnd}</span>
             {special && <small>{special.factor}× {special.basis==='basic'?'basic hourly':'employee OT'} rate · {special.target}× OT target</small>}
           </Card>}

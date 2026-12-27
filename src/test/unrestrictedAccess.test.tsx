@@ -440,6 +440,31 @@ describe('permission-scoped workspace access', () => {
     })
   })
 
+  it('assigns a holiday for one date and shift without creating employee rosters', async () => {
+    const user = userEvent.setup()
+    const template = {name:'Christmas',shift:'day',start:'08:00',end:'17:00',
+      policy:{special_ot:{mode:'full',factor:2,basis:'employee',target:1}}}
+    vi.spyOn(api,'list').mockImplementation(path=>Promise.resolve({
+      items:path==='/attendance/rules'?[{effective_date:'2026-01-01',shift_templates:{x:template}}]:[],
+      page:1,page_size:100,total:1,pages:1,
+    }))
+    const post = vi.spyOn(api,'post').mockResolvedValue({ok:true})
+    const client = new QueryClient({defaultOptions:{queries:{retry:false}}})
+    render(<QueryClientProvider client={client}><ToastProvider>
+      <AttendanceWorkspace company="ck" companyCode="CK" year={2026} canWrite supervisor admin groupAdmin
+        settings={undefined} onEdit={vi.fn()} onCreate={vi.fn()} />
+    </ToastProvider></QueryClientProvider>)
+    await user.click(screen.getByRole('button',{name:'Holidays'}))
+    await user.selectOptions(screen.getByLabelText('Holiday month'),'12')
+    await user.click(await screen.findByRole('button',{name:'25 Dec 2026'}))
+    await user.selectOptions(await screen.findByLabelText('Holiday type'),'x')
+    expect(screen.getByText(/Full OT · 2× employee OT rate/)).toBeVisible()
+    await user.click(screen.getByRole('button',{name:'Save holiday'}))
+    await waitFor(()=>expect(post).toHaveBeenCalledWith('/attendance/holidays',{
+      work_date:'2026-12-25',scheduled_shift:'day',template_key:'x',employee_ids:[],remove:false,active:true,
+    }))
+  })
+
   it('schedules the Poya preset with independent pay and target multipliers', async () => {
     const user = userEvent.setup()
     vi.spyOn(api, 'list').mockResolvedValue({ items: [], page: 1, page_size: 25, total: 0, pages: 1 })

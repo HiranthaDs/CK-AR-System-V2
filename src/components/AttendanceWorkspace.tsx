@@ -11,6 +11,7 @@ import { FingerprintConnectionStatus } from './FingerprintConnectionStatus'
 import { RemoteSelect } from './RemoteSelect'
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Input, LoadingState, Pagination, StatCard, SectionTitle, TableWrap, Tabs } from './UI'
 
+import { HolidayCalendar } from './attendance/HolidayCalendar'
 import { AttendanceClock } from './attendance/AttendanceClock'
 import { AttendanceRecords } from './attendance/AttendanceRecords'
 import { AttendanceReview } from './attendance/AttendanceReview'
@@ -59,6 +60,7 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
     {label:'Shifts', tabs:[['roster','Shift roster']]},
     {label:'Settings', tabs:[['punches','Fingerprint punches'],['device-management','Device management'],['setup','Setup']]},
   ]
+  if (admin || supervisor) groups.splice(4,0,{label:'Holidays', tabs:[['holidays','Holiday calendar']]})
   if (!admin && !supervisor) groups.splice(3,2,{label:'Fingerprint punches',tabs:[['punches','Fingerprint punches']]})
   const active = groups.find(group=>group.tabs.some(([key])=>key===section))
   function navigate(next: string) {
@@ -114,6 +116,7 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
       </div>}
       <div className={section === 'days' ? 'attendance-body' : 'card attendance-body'}>
         {section === 'device-management' && <FingerprintDeviceManagement company={company} admin={admin} supervisor={supervisor} groupAdmin={groupAdmin} />}
+        {section === 'holidays' && <HolidayCalendar key={company+year} company={company} year={year} admin={admin} />}
         {section === 'roster' && <ShiftRoster company={company} year={year} supervisor={supervisor} />}
         {section === 'setup' && <AttendanceSetup key={company+":"+year} company={company} companyCode={companyCode} year={year} admin={admin} supervisor={supervisor}
           groupAdmin={groupAdmin} settings={settings} />}

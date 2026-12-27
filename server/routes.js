@@ -777,6 +777,7 @@ add('POST', '/attendance/clock', { permissions: clockPermissions }, async (ctx) 
 
 const attendanceCollections = [
   ['reviews', 'attendance_review_events', 'reviewed_at', 'work_date', ['attendance.supervise','payroll.read','audit.read']],
+  ['holidays', 'attendance_holidays', 'work_date', 'work_date', ['system.admin','attendance.supervise']],
   ['roster', 'employee_shift_roster', 'work_date', 'work_date', ['employees.read', ...attendanceAccess]],
   ['rules', 'attendance_rules', 'effective_date', 'effective_date', ['employees.read', ...attendanceAccess]],
   ['settings', 'company_attendance_settings', 'effective_date', null, ['employees.read', ...attendanceAccess]],
@@ -790,7 +791,7 @@ for (const [name, source, order, date, permissions] of attendanceCollections) {
   add('GET', '/attendance/' + name, { permissions, anyPermission: true }, async (ctx) => {
     const values = collection(ctx.query)
     const constraints = date ? filters(values, { dateColumn: date, includeStatus: false }) : []
-    if (name !== 'settings' && name !== 'rules') constraints.push(...employeeExtra(ctx))
+    if (!['settings','rules','holidays'].includes(name)) constraints.push(...employeeExtra(ctx))
     if (name === 'assignments') {
       constraints.push(...fingerprintEmployeeFilters(ctx.query))
       if (booleanQuery(ctx.query, 'active', false)) constraints.push(f('ends_at', 'is', 'null'))
@@ -815,7 +816,8 @@ for (const [name, source, order, date, permissions] of attendanceCollections) {
       if (kind === 'ot') constraints.push(f('ot_minutes', 'gt', 0))
       if (kind === 'no_pay' || kind === 'pending') constraints.push(f('outcome', 'eq', kind))
     }
-    return { body: await ctx.gateway.selectPage(source, {
+    const effective = name === 'roster' && booleanQuery(ctx.query,'effective',false)
+    return { body: await ctx.gateway.selectPage(effective ? 'effective_attendance_roster' : source, {
       ...pagination(ctx.query, ctx.config),
       token: ctx.principal.token,
       requestId: ctx.requestId,
@@ -860,6 +862,11 @@ const attendanceActions = [
   ['punches/:id/resolve','resolve','attendance.supervise',z.object({
     employee_id: z.uuid(), reason: z.string().trim().min(1).max(500),
   }).strict()],
+  ['holidays', 'holiday', 'system.admin', z.discriminatedUnion('remove', [
+    z.object({work_date:z.iso.date(), scheduled_shift:z.enum(['day','night']), remove:z.literal(true)}).strict(),
+    z.object({work_date:z.iso.date(), scheduled_shift:z.enum(['day','night']), remove:z.literal(false),
+      template_key:z.union([z.uuid(),z.enum(['full-1','full-2'])]), name:z.string().trim().min(1).max(80).optional(), employee_ids:z.array(z.uuid()).max(100), active:z.boolean()}).strict(),
+  ])],
   ['roster', 'roster', 'attendance.supervise', z.object({ employee_id: z.uuid(), work_date: z.iso.date(), end_date: z.iso.date().optional(), copy_previous_week: z.boolean().optional(), scheduled_half: z.boolean().optional(), template_key: z.string().min(1).max(100).nullable().optional(), scheduled_shift: z.enum(['day','night','off']) }).strict()],
   ['rules', 'rules', 'system.admin', z.object({
     effective_date: z.iso.date(), rounding_minutes: z.number().int().min(1).max(60),

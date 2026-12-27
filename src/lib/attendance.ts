@@ -1,7 +1,12 @@
 import { numberValue, titleCase } from './format'
-import type { AttendanceDay, AttendanceHistoryEntry, Employee, OvertimeBand, ShiftSettings, ShiftAttendancePolicy, AttendanceRule } from '../types/api'
+import type { SpecialOt, AttendanceDay, AttendanceHistoryEntry, Employee, OvertimeBand, ShiftSettings, ShiftAttendancePolicy, AttendanceRule } from '../types/api'
 
 export const attendancePayrollTypes = new Set(['attendance_late', 'attendance_no_pay', 'attendance_overtime', 'attendance_ot_target', 'daily_allowance'])
+
+export function templateRateLabel(rate: SpecialOt) {
+  return (rate.mode==='full' ? 'Full OT' : 'Half OT')+' · '+rate.factor+'× '+
+    (rate.basis==='basic' ? 'basic hourly rate' : 'employee OT rate')+' · '+rate.target+'× OT target'
+}
 
 export function formatFingerprintUid(uid: number | null) {
   if (uid === null) return '—'
