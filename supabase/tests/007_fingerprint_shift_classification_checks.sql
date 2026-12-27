@@ -77,7 +77,8 @@ begin
     raise exception 'Intermediate scans must not reduce working time or require break review';
   end if;
   if not exists(select 1 from public.attendance_punch_pairs where employee_id=day_employee and work_date=today-7
-    and status='ready' and worked_minutes=565 and late_minutes=5 and ot_minutes=30 and cardinality(pair_ids)=2) then
+    and status='ready' and worked_minutes=565 and late_minutes=case when extract(isodow from work_date)=7 then 0 else 5 end
+    and ot_minutes=case extract(isodow from work_date) when 7 then 565 when 6 then 300 else 30 end and cardinality(pair_ids)=2) then
     raise exception 'Odd scan count must still produce first/last pair and shift-based calculations';
   end if;
   if not exists (select 1 from public.attendance_punch_pairs where employee_id = day_employee and work_date = today - 3
@@ -89,7 +90,7 @@ begin
     raise exception 'A lone scan after shift end should require IN review';
   end if;
   if not exists (select 1 from public.attendance_punch_pairs where employee_id = day_employee and work_date = today - 1
-    and status = 'review' and in_at is not null and out_at is not null) then
+    and status = case when extract(isodow from work_date)=6 then 'ready' else 'review' end and in_at is not null and out_at is not null) then
     raise exception 'Early checkout should be visible and reviewed';
   end if;
   if not exists (select 1 from public.attendance_punch_pairs where employee_id = night_employee and work_date = today - 6

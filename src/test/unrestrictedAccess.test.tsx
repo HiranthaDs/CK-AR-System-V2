@@ -195,6 +195,9 @@ describe('permission-scoped workspace access', () => {
       const form = within(await screen.findByRole('dialog'))
       await user.click(form.getByRole('combobox', { name: 'Employee' }))
       await user.click(await screen.findByRole('option', { name: /Test Worker/ }))
+      const workDate = form.getByLabelText<HTMLInputElement>(/Work date/)
+      fireEvent.change(workDate, { target: { value: workDate.value.slice(0, 4) + '-01-05' } })
+      await user.selectOptions(form.getByLabelText(/Day type/), 'normal')
       fireEvent.change(form.getByLabelText(/In Time/), { target: { value: '06:00' } })
       fireEvent.change(form.getByLabelText(/Out Time/), { target: { value: '22:00' } })
       expect(await form.findByText(/2,450\.00/)).toBeInTheDocument()
@@ -204,6 +207,7 @@ describe('permission-scoped workspace access', () => {
       await user.type(form.getByLabelText(/Manual OT/), '-1')
       expect(form.getByText('Total OT Amount').parentElement).toHaveTextContent(/2,100\.00/)
       expect(form.getByText('Final OT 6h')).toBeInTheDocument()
+      await user.type(form.getByLabelText(/Adjustment reason/), 'Verified')
       if (choice !== 'present') {
         await user.selectOptions(form.getByLabelText(/^Attendance/), choice)
         expect(form.queryByText('Total OT Amount')).not.toBeInTheDocument()

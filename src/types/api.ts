@@ -481,6 +481,8 @@ export interface AttendanceSettings extends JsonRecord {
 }
 
 export interface AttendanceReviewEvent extends JsonRecord {
+  before_ot_minutes?: number | null
+  after_ot_minutes?: number | null
   id: Id
   actor_name: string
   reason: string
@@ -555,6 +557,12 @@ export interface VerifiedPayrollTotals {
 }
 
 export interface AttendanceDay extends JsonRecord {
+  day_type?: 'normal' | 'ot' | 'covering' | null
+  covering_type?: 'weekday' | 'saturday' | null
+  leave_date?: string | null
+  extra_allowance?: Numeric
+  allowance_note?: string | null
+  ot_target_amount?: Numeric
   template_key?: string | null
   template_label?: string | null
   template_policy?: ShiftAttendancePolicy | null
@@ -754,6 +762,18 @@ export interface AttendancePunchPair {
 }
 
 export interface DailyWork extends JsonRecord {
+  allowance_items?: {description:string, amount:number}[]
+  manual_ot_minutes?: number
+  auto_ot_minutes?: number
+  scheduled_shift?: 'day' | 'night'
+  shift_start?: string
+  regular_end?: string
+  day_type?: 'normal' | 'ot' | 'covering' | null
+  covering_type?: 'weekday' | 'saturday' | null
+  leave_date?: string | null
+  extra_allowance?: Numeric
+  allowance_note?: string | null
+  ot_target_amount?: Numeric
   attendance_day_id?: Id | null
   attendance_outcome?: AttendanceDay['outcome'] | null
   attendance_claimed_payroll_id?: Id | null
@@ -786,6 +806,10 @@ export interface DailyWork extends JsonRecord {
 }
 
 export interface ShiftSettings extends JsonRecord {
+  ot_holidays?: string[]
+  weekday_cover_hours?: number
+  saturday_cover_hours?: number
+  saturday_end?: string
   company_id: Id
   day_start: string
   day_end: string

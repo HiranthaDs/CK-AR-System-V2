@@ -4,7 +4,8 @@ declare
   actor uuid := gen_random_uuid();
   staff uuid := gen_random_uuid();
   company uuid;
-  d date := date_trunc('month',now() at time zone 'Asia/Colombo')::date - interval '1 month';
+  -- First Monday of the prior month. Sunday is an OT day.
+  d date := date_trunc('week', date_trunc('month',now() at time zone 'Asia/Colombo') - interval '1 month' + interval '6 days')::date;
   config jsonb := '{"day":{"half_day_cutoff":"12:00","half_day":"half_pay","early_out":"missing_hours","ot_enabled":true,"ot_window_minutes":210,"sync_delay_minutes":15,"ot_rate":200},"night":{"half_day_cutoff":"00:00","half_day":"half_pay","early_out":"missing_hours","ot_enabled":true,"ot_window_minutes":150,"sync_delay_minutes":15,"ot_rate":300,"ot_bands":[{"from_minute":60,"to_minute":150,"hourly_rate":400}]}}';
   saved jsonb;
   day_row public.attendance_register;
@@ -31,7 +32,7 @@ begin
   insert into public.employees(id,company_id,employee_no,name,joined_date,pay_effective_from,monthly_rate,monthly_incentive,ot_rate,employment_type,shift)
     values(staff,company,'TEST-'||left(staff::text,8),'Policy test employee',d,d,60000,0,0,'Permanent','Day');
   insert into public.attendance_rules(company_id,effective_date,rounding_minutes,salary_divisor,no_pay_rate,annual_leave,monthly_late_allowance,shift_policies,created_by)
-    values(company,d,15,200,1200,21,30,config,actor)
+    values(company,date_trunc('month',d)::date,15,200,1200,21,30,config,actor)
     on conflict(company_id,effective_date) do update set monthly_late_allowance=30,shift_policies=config,rounding_minutes=15,salary_divisor=200,no_pay_rate=1200;
   for i in 0..2 loop
     saved := public.erp_execute('daily_target.upsert',jsonb_build_object('company_id',company,'employee_id',staff,'work_date',d+i,

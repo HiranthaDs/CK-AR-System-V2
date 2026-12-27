@@ -135,6 +135,7 @@ export function DailyWorkList({
                 <div className="attendance-detail form-stack">
                   <div className="row-actions">
                     <Badge>{attendance(selected)}</Badge>
+                    {selected.day_type && <Badge>{selected.day_type==='ot' ? 'OT Day' : titleCase(selected.day_type)+' Day'}</Badge>}
                     <Badge>{titleCase(selected.status)}</Badge>
                     {selected.target_pending && <Badge tone="warning">Review required</Badge>}
                   </div>
@@ -144,6 +145,9 @@ export function DailyWorkList({
                     <dt>Working hours</dt><dd>{hours(selected.total_hours)}</dd>
                     <dt>Day hours</dt><dd>{hours(selected.day_hours)}</dd>
                     <dt>Overtime</dt><dd>{hours(selected.night_ot_hours)}</dd>
+                    {selected.leave_date && <><dt>{titleCase(selected.covering_type ?? '')} covering</dt><dd>{shortDate(selected.leave_date)}</dd></>}
+                    {!!selected.manual_ot_minutes && <><dt>Manual OT</dt><dd>{selected.manual_ot_minutes} min</dd></>}
+                    {selected.allowance_items?.map((item,index)=><div key={index}><dt>{item.description}</dt><dd>{money(item.amount)}</dd></div>)}
                     <dt>Daily activity</dt><dd>{selected.activity || '—'}</dd>
                     <dt>Notes</dt><dd>{selected.notes || '—'}</dd>
                   </dl>

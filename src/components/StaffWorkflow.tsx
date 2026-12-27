@@ -73,6 +73,10 @@ export interface SalaryAdvanceValues {
 }
 
 export interface ShiftSettingsValues {
+  ot_holidays: string[]
+  weekday_cover_hours: number
+  saturday_cover_hours: number
+  saturday_end: string
   day_start: string
   day_end: string
   night_start: string
@@ -88,6 +92,10 @@ const advanceSchema = z.object({
 
 const shiftSchema = z
   .object({
+    ot_holidays: z.array(z.string().date()),
+    weekday_cover_hours: z.number().int().min(1).max(8),
+    saturday_cover_hours: z.number().int().min(1).max(8),
+    saturday_end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
     day_start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
     day_end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
     night_start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
@@ -829,10 +837,15 @@ export function ShiftSettingsPanel({
   query: UseQueryResult<Page<ShiftSettings>, Error>
   mutation: UseMutationResult<MutationReceipt, Error, ShiftSettingsValues>
 }) {
+  const [holiday, setHoliday] = useState('')
   const current = query.data?.items[0] ?? fallbackShift
   const form = useForm<ShiftSettingsValues>({
     resolver: zodResolver(shiftSchema),
     values: {
+      ot_holidays: current.ot_holidays ?? [],
+      weekday_cover_hours: current.weekday_cover_hours ?? 8,
+      saturday_cover_hours: current.saturday_cover_hours ?? 5,
+      saturday_end: timeValue(current.saturday_end ?? '13:00', '13:00'),
       day_start: timeValue(current.day_start, '08:30'),
       day_end: timeValue(current.day_end, '17:30'),
       night_start: timeValue(current.night_start, '17:30'),
@@ -864,6 +877,9 @@ export function ShiftSettingsPanel({
               <Field label="Start Time" required>
                 <Input type="time" {...form.register('day_start')} />
               </Field>
+              <Field label="Saturday OT starts" required>
+                <Input type="time" {...form.register('saturday_end')} />
+              </Field>
               <Field label="End Time" required>
                 <Input type="time" {...form.register('day_end')} />
               </Field>
@@ -885,6 +901,26 @@ export function ShiftSettingsPanel({
                 <Input type="time" {...form.register('night_end')} />
               </Field>
             </div>
+          </section>
+          <section className="shift-settings-section">
+            <div><CalendarCheck size={22} /><strong>Covering shifts</strong></div>
+            <div className="shift-settings-fields">
+              <Field label="Weekday hours"><Input type="number" min="1" max="8" required {...form.register('weekday_cover_hours', {valueAsNumber:true})} /></Field>
+              <Field label="Saturday hours"><Input type="number" min="1" max="8" required {...form.register('saturday_cover_hours', {valueAsNumber:true})} /></Field>
+            </div>
+            <small>Regular hours start at the day shift start. Earlier and later work counts as OT.</small>
+          </section>
+          <section className="shift-settings-section">
+            <div><CalendarCheck size={22} /><strong>Poya &amp; mercantile holidays</strong></div>
+            <div className="row-actions">
+              <Input aria-label="Holiday date" type="date" value={holiday} onChange={event=>setHoliday(event.target.value)} />
+              <Button type="button" variant="secondary" disabled={!holiday || form.watch('ot_holidays').includes(holiday)}
+                onClick={()=>{form.setValue('ot_holidays',[...form.getValues('ot_holidays'),holiday].sort(),{shouldDirty:true}); setHoliday('')}}>Add date</Button>
+            </div>
+            <small>Sundays are automatic. Save settings to apply holiday changes.</small>
+            {form.watch('ot_holidays').map(date=><div className="row-actions" key={date}>{shortDate(date)}
+              <Button type="button" variant="ghost" size="small" onClick={()=>form.setValue('ot_holidays',form.getValues('ot_holidays').filter(d=>d!==date),{shouldDirty:true})}>Remove</Button>
+            </div>)}
           </section>
           <div className="shift-settings-preview">
             <span>Current rule</span>

@@ -289,6 +289,12 @@ const dailyTarget = z
     is_absent: z.boolean().default(false),
     attendance_choice: z.enum(['present', 'absent', 'no_pay']).optional(),
     absence_notice: z.boolean().optional(),
+    day_type: z.enum(['normal','ot','covering']).optional(),
+    covering_type: z.enum(['weekday','saturday']).optional(),
+    leave_date: date.optional(),
+    extra_allowance: number(0, 1000000).optional(),
+    allowance_items: z.array(z.object({description: text(80,1), amount: number(0.01,1000000)}).strict()).max(20).optional(),
+    allowance_note: optional(text(150, 0)),
     manual_ot_minutes: z.number().int().min(-1440).max(1440).optional(),
     scheduled_shift: z.enum(['day', 'night']).optional(),
     punch_ids: z.array(uuid).length(2).optional(),
@@ -302,6 +308,15 @@ const dailyTarget = z
   })
   .strict()
   .superRefine((value, ctx) => {
+    if (value.day_type && value.attendance_choice !== 'present')
+      ctx.addIssue({ code: 'custom', message: 'Day type requires present attendance' })
+    if (value.day_type === 'covering' ? !value.covering_type || !value.leave_date || value.leave_date >= value.work_date
+      : value.covering_type || value.leave_date)
+      ctx.addIssue({ code: 'custom', message: 'Select a matching earlier absence for covering' })
+    if (value.manual_ot_minutes !== undefined && !value.attendance_reason?.trim())
+      ctx.addIssue({code:'custom',message:'Manual OT requires a reason'})
+    if (value.extra_allowance && (!value.allowance_note?.trim() || !value.day_type || value.day_type === 'ot'))
+      ctx.addIssue({ code: 'custom', message: 'Enter an allowance description for a regular or covering day' })
     if (value.manual_ot_minutes !== undefined && value.attendance_choice !== 'present')
       ctx.addIssue({ code: 'custom', message: 'Manual OT requires present attendance' })
     if (value.attendance_choice && (
@@ -328,7 +343,7 @@ const dailyTarget = z
           code: 'custom',
           message: 'In Time and Out Time are required for present employees',
         })
-      if (value.target_hours <= 0)
+      if (value.target_hours <= 0 && !value.day_type)
         ctx.addIssue({
           code: 'custom',
           message: 'Target Hours must be greater than zero when present',
@@ -341,22 +356,33 @@ const overtime = z
     id: optional(uuid),
     employee_id: uuid,
     work_date: date,
+    manual_ot_minutes: z.number().int().min(-1440).max(1440).optional(),
+    previous_manual_minutes: z.number().int().min(-1440).max(1440).optional(),
+    daily_work_id: uuid.optional(),
+    adjustment_reason: optional(text(500,1)),
     hours: number(Number.EPSILON, 24),
     rate: optional(positiveMoney),
     target_hours: number(0, 24).default(0),
     notes: optional(text(1000, 0)),
   })
   .strict()
+  .refine(v=>v.manual_ot_minutes===undefined || (v.daily_work_id && v.previous_manual_minutes!==undefined && v.adjustment_reason?.trim()), 'Manual OT requires a reason and saved attendance')
 
 const shiftSettings = z
   .object({
     day_start: time,
     day_end: time,
+    ot_holidays: z.array(date).max(1000).optional(),
+    weekday_cover_hours: z.number().int().min(1).max(8).optional(),
+    saturday_cover_hours: z.number().int().min(1).max(8).optional(),
+    saturday_end: time.optional(),
     night_start: time,
     night_end: time,
   })
   .strict()
   .superRefine((value, ctx) => {
+    if (value.saturday_end && (value.saturday_end <= value.day_start || value.saturday_end > value.day_end))
+      ctx.addIssue({ code: 'custom', message: 'Saturday cutoff must fall within the day shift' })
     if (value.day_start === value.day_end)
       ctx.addIssue({
         code: 'custom',

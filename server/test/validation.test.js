@@ -36,8 +36,11 @@ describe('Node request validation', () => {
     expectValidation(() => parse(schemas.dailyTarget, { ...absent, manual_ot_minutes: 30 }), /Manual OT/)
     const work = { employee_id: ids.employee, work_date: '2026-12-26', is_absent: false, attendance_choice: 'present',
       in_time: '06:00', out_time: '22:00', scheduled_shift: 'day', target_hours: 8, target_percent: 100 }
+    expectValidation(() => parse(schemas.dailyTarget, { ...work, manual_ot_minutes: -60 }), /reason/)
+    expectValidation(() => parse(schemas.dailyTarget, { ...work, day_type:'covering',covering_type:'weekday',leave_date:work.work_date }), /earlier absence/)
+    expectValidation(() => parse(schemas.dailyTarget, { ...work, day_type:'ot',extra_allowance:100,allowance_note:'Meal' }), /allowance/)
     for (const minutes of [-60, 0, 90])
-      expect(parse(schemas.dailyTarget, { ...work, manual_ot_minutes: minutes }).manual_ot_minutes).toBe(minutes)
+      expect(parse(schemas.dailyTarget, { ...work, manual_ot_minutes: minutes, attendance_reason: 'Verified' }).manual_ot_minutes).toBe(minutes)
   })
 
   it('validates attendance, shift settings, and dated salary advances', () => {

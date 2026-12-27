@@ -4,7 +4,7 @@ declare
   actor uuid := gen_random_uuid();
   company uuid;
   staff uuid;
-  d date := current_date;
+  d date := date_trunc('week',current_date)::date;
   profile jsonb;
   work jsonb;
   saved uuid;

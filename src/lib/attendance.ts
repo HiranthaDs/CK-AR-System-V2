@@ -1,7 +1,7 @@
 import { numberValue, titleCase } from './format'
 import type { AttendanceDay, AttendanceHistoryEntry, Employee, OvertimeBand, ShiftSettings, ShiftAttendancePolicy, AttendanceRule } from '../types/api'
 
-export const attendancePayrollTypes = new Set(['attendance_late', 'attendance_no_pay', 'attendance_overtime'])
+export const attendancePayrollTypes = new Set(['attendance_late', 'attendance_no_pay', 'attendance_overtime', 'attendance_ot_target', 'daily_allowance'])
 
 export function formatFingerprintUid(uid: number | null) {
   if (uid === null) return '—'

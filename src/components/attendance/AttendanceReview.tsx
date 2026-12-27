@@ -12,7 +12,6 @@ export function AttendanceReview({ row, onClose }: { row: AttendanceDay; onClose
   const toast = useToast()
   const client = useQueryClient()
   const [reason, setReason] = useState('')
-  const [cover, setCover] = useState('')
   const [ot, setOt] = useState('')
   const [override, setOverride] = useState('')
   const [showHistory,setShowHistory] = useState(false)
@@ -30,11 +29,9 @@ export function AttendanceReview({ row, onClose }: { row: AttendanceDay; onClose
     },signal),
     enabled:showHistory,
   })
-  const canCover = row.choice === 'absent' && row.notice && row.permanent === false
   const review = useMutation({
     mutationFn: () => api.post('/attendance/days/' + row.id + '/review', {
       reason, expected_updated_at: row.updated_at,
-      covered: cover ? cover === 'yes' : undefined,
       ot_approved: ot ? ot === 'yes' : undefined,
       override_deduction: override === 'reset' ? null : override ? Number(override) : undefined,
     }),
@@ -45,7 +42,7 @@ export function AttendanceReview({ row, onClose }: { row: AttendanceDay; onClose
     },
   })
   return <Dialog open title="Review attendance" description={row.employee_name + ' · ' + shortDate(row.work_date)} onClose={onClose}>
-    <form className="form-stack" onSubmit={(event) => { event.preventDefault(); review.mutate() }}>
+    <form className="form-stack" onSubmit={(event) => { event.preventDefault(); event.stopPropagation(); review.mutate() }}>
       <div className="daily-target-summary">
         {row.choice === 'present' && <Card><span>Final OT</span><strong>{row.ot_minutes} min</strong>
           {row.ot_minutes > 0 && row.ot_calculated_amount != null && <small>{money(row.ot_calculated_amount)}</small>}
@@ -56,9 +53,6 @@ export function AttendanceReview({ row, onClose }: { row: AttendanceDay; onClose
         {row.late_allowance_used != null && <Card><span>Monthly late allowance</span><strong>{row.late_allowance_used} min used · {row.late_allowance_remaining} min left</strong></Card>}
         <Card><span>Current deduction</span><strong>{money(row.deduction)}</strong></Card>
       </div>
-      {canCover && <Field label="Covering"><select className="input" value={cover} onChange={(event) => setCover(event.target.value)}>
-        <option value="">Keep current</option><option value="yes">Covered</option><option value="no">No covering · No Pay</option>
-      </select></Field>}
       {row.ot_minutes > 0 && <Field label="Overtime"><select className="input" value={ot} onChange={(event) => setOt(event.target.value)}>
         <option value="">Keep current</option><option value="yes">Approve OT</option><option value="no">Reject OT</option>
       </select></Field>}
@@ -75,11 +69,11 @@ export function AttendanceReview({ row, onClose }: { row: AttendanceDay; onClose
       {showHistory && (events.isLoading ? <LoadingState /> : events.isError ? <ErrorState error={events.error} onRetry={()=>void events.refetch()} /> :
         <TableWrap layout="records"><table><thead><tr><th>Reviewer / time</th><th>Deduction before / after</th><th>Decision / reason</th></tr></thead><tbody>
           {events.data?.items.map(event=><tr key={event.id}><td>{event.actor_name}<small className="table-subtext">{new Date(event.reviewed_at).toLocaleString()}</small></td>
-            <td>{money(event.before_deduction)} → {money(event.after_deduction)}</td><td>{event.overtime_decision ?? event.after_outcome}<small className="table-subtext">{event.reason}</small></td></tr>)}
+            <td>{money(event.before_deduction)} → {money(event.after_deduction)}</td><td>{event.before_ot_minutes != null ? 'OT '+event.before_ot_minutes+' → '+event.after_ot_minutes+' min' : event.overtime_decision ?? event.after_outcome}<small className="table-subtext">{event.reason}</small></td></tr>)}
         </tbody></table></TableWrap>)}
       <Field label="Reason" required><Input value={reason} onChange={(event) => setReason(event.target.value)} required maxLength={500} /></Field>
       {review.error && <ErrorState error={review.error} />}
-      <Button type="submit" loading={review.isPending} disabled={!reason.trim() || (!cover && !ot && !override)}>Save decision</Button>
+      <Button type="submit" loading={review.isPending} disabled={!reason.trim() || (!ot && !override)}>Save decision</Button>
     </form>
   </Dialog>
 }

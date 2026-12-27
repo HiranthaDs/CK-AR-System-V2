@@ -5,6 +5,7 @@ declare
   staff uuid := gen_random_uuid();
   company uuid;
   d date := make_date(extract(year from current_date)::int-1,12,31);
+  monday date := date_trunc('week',d+10)::date;
   config jsonb := '{"day":{"half_day_cutoff":"12:00","half_day":"half_pay","early_out":"missing_hours","ot_enabled":true,"ot_window_minutes":210,"sync_delay_minutes":15,"ot_rate":200},"night":{"half_day_cutoff":"00:00","half_day":"half_pay","early_out":"missing_hours","ot_enabled":true,"ot_window_minutes":150,"sync_delay_minutes":15,"ot_rate":300,"ot_bands":[{"from_minute":60,"to_minute":150,"hourly_rate":400}]}}';
   day_row public.attendance_register;
   pair public.attendance_punch_pairs;
@@ -70,10 +71,10 @@ begin
     or day_row.departure_status<>'full_day' then raise exception 'Wrong post-midnight IN %',to_jsonb(day_row); end if;
   insert into public.attendance_punches(device_id,event_id,device_user_id,company_id,employee_id,punch_at,io_mode,retained)
     select device,gen_random_uuid()::text,1,company,staff,t at time zone 'Asia/Colombo',1,true
-    from unnest(array[d+3+time '17:30',d+3+time '23:59',d+4+time '17:30',d+5+time '00:00']) t;
-  if not exists(select 1 from public.attendance_history where employee_id=staff and work_date=d+3
+    from unnest(array[monday+time '17:30',monday+time '23:59',monday+1+time '17:30',monday+2+time '00:00']) t;
+  if not exists(select 1 from public.attendance_history where employee_id=staff and work_date=monday
       and departure_status='half_day' and scan_preview->>'suggested'='half_day')
-    or not exists(select 1 from public.attendance_history where employee_id=staff and work_date=d+4
+    or not exists(select 1 from public.attendance_history where employee_id=staff and work_date=monday+1
       and departure_status='early_out' and scan_preview->>'suggested'='early_out') then
     raise exception 'Night departure cutoff must use the next midnight';
   end if;
