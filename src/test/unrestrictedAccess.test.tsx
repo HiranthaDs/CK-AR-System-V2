@@ -201,6 +201,7 @@ describe('permission-scoped workspace access', () => {
       fireEvent.change(form.getByLabelText(/In Time/), { target: { value: '06:00' } })
       fireEvent.change(form.getByLabelText(/Out Time/), { target: { value: '22:00' } })
       expect(await form.findByText(/2,450\.00/)).toBeInTheDocument()
+      expect(form.queryByText(/^0$/)).not.toBeInTheDocument()
       expect(form.getByText('8-hour Daily Target').parentElement).toHaveTextContent(/200\.00/)
       expect(form.queryByText('Monthly Incentive')).not.toBeInTheDocument()
       expect(form.getByText('OT Rate').parentElement).toHaveTextContent(/350\.00/)

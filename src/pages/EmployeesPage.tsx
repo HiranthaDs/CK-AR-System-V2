@@ -3443,7 +3443,7 @@ function DailyWorkDialog({
             </select>
           </Field>}
           {namedTemplate && <Card><strong>{namedTemplate.name}</strong><span className="table-subtext">{shiftStart} – {shiftEnd}</span></Card>}
-          {modern && !isAbsent && (roster === 'rotating' || roster === 'flexible' || attendanceRecord || rosterAssignment.data?.items.length) && <Field label="Scheduled shift" required={requiresShift} error={form.formState.errors.scheduled_shift?.message}>
+          {modern && !isAbsent && (roster === 'rotating' || roster === 'flexible' || attendanceRecord || !!rosterAssignment.data?.items.length) && <Field label="Scheduled shift" required={requiresShift} error={form.formState.errors.scheduled_shift?.message}>
             <select className="input" value={scheduledShift || (requiresShift ? '' : night ? 'night' : 'day')}
               onChange={(event) => form.setValue('scheduled_shift', event.target.value ? event.target.value as 'day' | 'night' : undefined, { shouldDirty: true })}>
               <option value="">Select actual shift</option><option value="day">Day</option><option value="night">Night</option>
