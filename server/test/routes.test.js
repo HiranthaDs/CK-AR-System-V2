@@ -201,6 +201,25 @@ describe('Payroll access', () => {
 })
 
 describe('System attendance', () => {
+  it.each([['true', 'leave_date'], [undefined, 'work_date']])('filters daily work by %s covering lookup', async (lookup, column) => {
+    const { route } = matchRoute('GET', '/daily-work')
+    const employee = '00000000-0000-4000-8000-000000000002'
+    const query = new URLSearchParams({ employee_id: employee, from_date: '2026-01-01', to_date: '2026-01-31', status: 'posted' })
+    if (lookup) query.set('by_leave_date', lookup)
+    const selectPage = vi.fn().mockResolvedValue({ items: [] })
+    await route.handler({ query, config: { defaultPageSize: 100, maxPageSize: 100 },
+      principal: { companyId: 'ck', permissions: ['employees.read'] }, gateway: { selectPage } })
+    expect(selectPage).toHaveBeenCalledWith('daily_target_work_view', expect.objectContaining({
+      companyId: 'ck',
+      filters: expect.arrayContaining([
+        { column: 'employee_id', operator: 'eq', value: employee },
+        { column: 'status', operator: 'eq', value: 'posted' },
+        { column, operator: 'gte', value: '2026-01-01' },
+        { column, operator: 'lte', value: '2026-01-31' },
+      ]),
+    }))
+  })
+
   it('provides a rounded hourly target on Daily Work detail without returning restricted pay fields', async () => {
     const id = '00000000-0000-4000-8000-000000000002'
     const { route, params } = matchRoute('GET', '/employees/' + id)

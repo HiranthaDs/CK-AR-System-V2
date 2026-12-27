@@ -287,7 +287,7 @@ async function listHandler(ctx, spec) {
     select: staffProjection(ctx, source, spec.select),
     order: order(values, spec.allowed, spec.defaultOrder),
     filters: filters(values, {
-      dateColumn: spec.dateColumn,
+      dateColumn: typeof spec.dateColumn === 'function' ? spec.dateColumn(ctx) : spec.dateColumn,
       searchColumn: spec.searchColumn,
       includeStatus: spec.includeStatus !== false,
       dateIsTimestamp: spec.dateIsTimestamp,
@@ -1277,7 +1277,7 @@ const listSpecs = [
       source: 'daily_target_work_view',
       allowed: ['work_date', 'created_at'],
       defaultOrder: 'work_date',
-      dateColumn: 'work_date',
+      dateColumn: ctx => booleanQuery(ctx.query, 'by_leave_date', false) ? 'leave_date' : 'work_date',
       searchColumn: null,
       extra: employeeExtra,
     },

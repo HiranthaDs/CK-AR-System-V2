@@ -208,7 +208,7 @@ export function EmployeeDailyLogDialog({
     enabled: !!employee && attendanceEnabled,
   })
   const workQuery = useQuery({
-    queryKey: ['employee-daily-log', 'work', employee?.id, month],
+    queryKey: ['employee-daily-log', 'work', company, employee?.id, month],
     queryFn: ({ signal }) =>
       api.list<DailyWork>(
         '/daily-work',
@@ -278,6 +278,25 @@ export function EmployeeDailyLogDialog({
       return { date, work, absent, present, late, otHours, attendance, advances, fingerprint }
     })
   }, [month, workQuery.data?.items, overtimeQuery.data?.items, attendanceQuery.data?.items, advancesQuery.data, scanQuery.data?.items])
+  const coveredOn = new Map<string, string>()
+  for (const row of rows) {
+    const leaveDate = row.work?.leave_date ?? row.attendance?.leave_date
+    if (leaveDate) coveredOn.set(leaveDate, row.date)
+  }
+  // A later month's covering shift won't appear in this month's work records.
+  const needsLookup = rows.some(row => row.attendance?.covered && !coveredOn.has(row.date))
+  const coveringQuery = useQuery({
+    queryKey: ['employee-daily-log', 'covering', company, employee?.id, month],
+    enabled: !!employee && workQuery.isSuccess && needsLookup,
+    queryFn: ({ signal }) => api.list<DailyWork>('/daily-work', {
+      employee_id: employee!.id, ...range, by_leave_date: true, status: 'posted', page_size: 100,
+    }, signal),
+  })
+  if (needsLookup) {
+    for (const work of coveringQuery.data?.items ?? []) {
+      if (work.leave_date && work.status === 'posted') coveredOn.set(work.leave_date, work.work_date)
+    }
+  }
   const visibleRows = rows.filter(
     (row) => (!selectedDate || !selectedDate.startsWith(month) || row.date === selectedDate) && (
       filter === 'all' ||
@@ -418,6 +437,7 @@ export function EmployeeDailyLogDialog({
               <tr>
                 <th>Date</th>
                 <th>Attendance</th>
+                <th>Covering date</th>
                 <th>In / Out Time</th>
                 <th>Working Hours</th>
                 <th>Salary advances</th>
@@ -444,11 +464,18 @@ export function EmployeeDailyLogDialog({
                     {attendance?.late_minutes ? <small className="table-subtext">{formatDuration(attendance.late_minutes)} late · {formatDuration(deductibleHours(attendance) * 60)} deductible</small> : null}
                     {attendance?.leave_remaining != null && attendance.choice === 'absent' && <small className="table-subtext">{attendance.leave_remaining} days leave left</small>}
                     {attendance && attendance.notice != null && <small className="table-subtext">{attendance.notice ? 'Reported' : 'Unreported'}</small>}
-                    {(work?.leave_date || attendance?.leave_date) && (
-                      <small className="table-subtext">Covering for {shortDate(work?.leave_date ?? attendance?.leave_date)}</small>
-                    )}
-                    {attendance?.covered != null && <small className="table-subtext">{attendance.covered ? 'Covering confirmed' : 'No covering'}</small>}
                     {attendance && Number(attendance.deduction) > 0 && <small className="table-subtext attendance-deduction-value">{money(attendance.deduction)} deduction</small>}
+                  </td>
+                  <td data-label="Covering date">
+                    {work?.leave_date || attendance?.leave_date ? (
+                      <><small className="table-subtext">Covering for</small><strong>{shortDate(work?.leave_date ?? attendance?.leave_date)}</strong></>
+                    ) : coveredOn.has(date) ? (
+                      <><small className="table-subtext">Covered on</small><strong>{shortDate(coveredOn.get(date))}</strong></>
+                    ) : attendance?.covered ? (
+                      coveringQuery.isLoading ? 'Loading…' : coveringQuery.isError
+                        ? <Button size="small" variant="secondary" onClick={() => void coveringQuery.refetch()}>Retry covering date</Button>
+                        : 'Confirmed · date unavailable'
+                    ) : attendance?.covered === false ? 'No covering' : '—'}
                   </td>
                   <td data-label="In / Out">{absent ? '—' : `${clockLabel(work?.in_time ?? fingerprint?.in_time)} / ${clockLabel(work?.out_time ?? fingerprint?.out_time)}`}</td>
                   <td data-label="Working hours">
