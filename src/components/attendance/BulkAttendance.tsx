@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, getActiveCompanyId } from '../../lib/api'
-import { shortDate } from '../../lib/format'
+import { formatDuration, shortDate } from '../../lib/format'
 import type { AttendanceDay, Employee } from '../../types/api'
 import { Dialog } from '../Dialog'
 import { useToast } from '../Toast'
@@ -71,7 +71,7 @@ export function BulkOvertime({ days, onClose, onSaved }: { days: AttendanceDay[]
     <Dialog
       open
       title="Confirm overtime"
-      description={days.length + ' records · ' + days.reduce((sum, d) => sum + d.ot_minutes, 0) + ' minutes'}
+      description={days.length + ' records · ' + formatDuration(days.reduce((sum, d) => sum + d.ot_minutes, 0))}
       onClose={onClose}
       closeDisabled={save.isPending}
     >
@@ -79,7 +79,7 @@ export function BulkOvertime({ days, onClose, onSaved }: { days: AttendanceDay[]
         <div className="attendance-bulk-list">
           {days.map((d) => (
             <div key={d.id}>
-              {d.employee_name} · {shortDate(d.work_date)} · {d.ot_minutes} min
+              {d.employee_name} · {shortDate(d.work_date)} · {formatDuration(d.ot_minutes)}
             </div>
           ))}
         </div>

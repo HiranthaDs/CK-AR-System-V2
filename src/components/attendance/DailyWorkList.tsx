@@ -3,7 +3,7 @@ import type { UseQueryResult } from '@tanstack/react-query'
 import { ChevronRight, Plus, Pencil, RotateCcw } from 'lucide-react'
 import type { Page, DailyWork } from '../../types/api'
 import { payForHours } from '../../lib/attendance'
-import { numberValue, money, quantity, shortDate, titleCase } from '../../lib/format'
+import { formatDuration, numberValue, money, quantity, shortDate, titleCase } from '../../lib/format'
 import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, Pagination, SectionTitle } from '../UI'
 import { RecordPanel } from './RecordPanel'
 import { useRecordDetails } from './useRecordDetails'
@@ -156,7 +156,7 @@ export function DailyWorkList({
                     <dt>Day hours</dt><dd>{hours(selected.day_hours)}</dd>
                     <dt>Overtime</dt><dd>{hours(selected.night_ot_hours)}</dd>
                     {selected.leave_date && <><dt>{titleCase(selected.covering_type ?? '')} covering</dt><dd>{shortDate(selected.leave_date)}</dd></>}
-                    {!!selected.manual_ot_minutes && <><dt>Manual OT</dt><dd>{selected.manual_ot_minutes} min</dd></>}
+                    {!!selected.manual_ot_minutes && <><dt>Manual OT</dt><dd>{formatDuration(selected.manual_ot_minutes)}</dd></>}
                     {selected.allowance_items?.map((item,index)=><div key={index}><dt>{item.description}</dt><dd>{money(item.amount)}</dd></div>)}
                     <dt>Daily activity</dt><dd>{selected.activity || '—'}</dd>
                     {canViewOtPay && !selected.is_absent && <>

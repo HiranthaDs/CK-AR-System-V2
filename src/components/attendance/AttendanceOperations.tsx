@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../lib/api'
 import { attendanceLabel, attendanceTone, attendanceRuleForDate, deductibleHours } from '../../lib/attendance'
-import { localIsoDate, money, numberValue, shortDate } from '../../lib/format'
+import { formatDuration, localIsoDate, money, numberValue, shortDate } from '../../lib/format'
 import type { AttendanceDay, AttendanceRule, NamedShiftTemplate, SpecialOt, DepartureBand, OvertimeBand, ShiftAttendancePolicy, AttendanceHistoryEntry, AttendancePunchPair, EmployeeShiftRoster, SalaryAdvance, Employee } from '../../types/api'
 import { useToast } from '../Toast'
 import { BulkAttendance, BulkOvertime } from './BulkAttendance'
@@ -247,8 +247,8 @@ export function AttendanceRulesEditor({ company, admin, tab, onTab }: {
     <div className="form-stack" hidden={tab!=='general'}>
     <SectionTitle title="Current policy" description="Annual leave entitlement applies from January 1 of each year." />
     <div className="staff-summary">
-      <StatCard label="Monthly late allowance" value={<>{current.monthly_late_allowance ?? 0} minutes</>} icon={Clock3} tone="blue" />
-      <StatCard label="Late rounding" value={<>{current.rounding_minutes} minutes</>} icon={Timer} tone="amber" />
+      <StatCard label="Monthly late allowance" value={formatDuration(current.monthly_late_allowance ?? 0)} icon={Clock3} tone="blue" />
+      <StatCard label="Late rounding" value={formatDuration(current.rounding_minutes)} icon={Timer} tone="amber" />
       <StatCard label="Salary divisor" value={<>{current.salary_divisor}</>} icon={Calculator} tone="slate" />
       <StatCard label="No Pay per day" value={<>{money(current.no_pay_rate)}</>} icon={Banknote} tone="red" />
       <StatCard label="Annual leave policy" value={<>{current.annual_leave} days</>} icon={CalendarDays} tone="green" />
@@ -258,7 +258,7 @@ export function AttendanceRulesEditor({ company, admin, tab, onTab }: {
     <TableWrap layout="records"><table>
       <thead><tr><th>Effective date</th><th>Rounding</th><th>Salary divisor</th><th>No Pay</th><th>Annual leave</th></tr></thead>
       <tbody>{rules.data.items.map(rule => <tr key={rule.effective_date}>
-        <td>{shortDate(rule.effective_date)}</td><td>{rule.rounding_minutes} min</td><td>{rule.salary_divisor}</td><td>{money(rule.no_pay_rate)}</td><td>{rule.annual_leave}</td>
+        <td>{shortDate(rule.effective_date)}</td><td>{formatDuration(rule.rounding_minutes)}</td><td>{rule.salary_divisor}</td><td>{money(rule.no_pay_rate)}</td><td>{rule.annual_leave}</td>
       </tr>)}</tbody>
     </table></TableWrap>
     </details>}
@@ -341,11 +341,11 @@ export function AttendanceOverview({ company, year, canWrite }: { company: strin
         readAttendanceRows<AttendanceHistoryEntry>('/attendance/history',range,new AbortController().signal),
         readAttendanceRows<SalaryAdvance>('/salary-advances',range,new AbortController().signal),
       ])
-      const headings = ['Date','Employee','Status','IN','OUT','Late min','Deductible h','OT min','Deduction (LKR)','Advance (LKR)']
+      const headings = ['Date','Employee','Status','IN','OUT','Late (h)','Deductible h','OT (h)','Deduction (LKR)','Advance (LKR)']
       const entries = attendance.map(row => [
         row.work_date,row.employee_name,row.attendance ? attendanceLabel(row.attendance) : row.fingerprint_status ? punchPairLabels[row.fingerprint_status] : row.is_absent ? 'Absent' : 'Present',
-        row.in_time?.slice(0,5) ?? '',row.out_time?.slice(0,5) ?? '',row.attendance?.late_minutes ?? 0,
-        row.attendance ? deductibleHours(row.attendance) : 0,row.attendance?.ot_minutes ?? 0,numberValue(row.attendance?.deduction),0,
+        row.in_time?.slice(0,5) ?? '',row.out_time?.slice(0,5) ?? '',(row.attendance?.late_minutes ?? 0) / 60,
+        row.attendance ? deductibleHours(row.attendance) : 0,(row.attendance?.ot_minutes ?? 0) / 60,numberValue(row.attendance?.deduction),0,
       ])
       for (const advance of advances.filter(row=>row.status!=='reversed')) {
         entries.push([advance.advance_date,advance.employee_name ?? advance.employee_id,'Salary advance','','',0,0,0,0,numberValue(advance.amount)])
@@ -359,6 +359,7 @@ export function AttendanceOverview({ company, year, canWrite }: { company: strin
         sheet.getRow(1).font={bold:true,color:{argb:'FFFFFFFF'}}
         sheet.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF23394D'}}
         for (const entry of entries) sheet.addRow(entry)
+        for (const index of [6, 7, 8]) sheet.getColumn(index).numFmt = '0.00'
         sheet.columns.forEach((column,index)=>{column.width=index===1?30:index===2?24:16})
         sheet.views=[{state:'frozen',ySplit:1}]
         const bytes=await workbook.xlsx.writeBuffer()
@@ -373,7 +374,9 @@ export function AttendanceOverview({ company, year, canWrite }: { company: strin
         const pdf=new jsPDF({orientation:'landscape'})
         pdf.setFontSize(16)
         pdf.text('Monthly attendance · '+month,14,14)
-        autoTable(pdf,{head:[headings],body:entries,startY:20,styles:{fontSize:8},headStyles:{fillColor:[35,57,77]}})
+        const printable = entries.map(row => row.map((value, i) =>
+          i >= 5 && i <= 7 ? Number(value).toFixed(2) : value))
+        autoTable(pdf,{head:[headings],body:printable,startY:20,styles:{fontSize:8},headStyles:{fillColor:[35,57,77]}})
         pdf.save('attendance-'+month+'.pdf')
       }
     } catch(error) {
@@ -454,8 +457,8 @@ export function AttendanceApprovals({ company, year, supervisor, canWrite, onEdi
         <tbody>{rows.data.items.map(row => <tr key={row.id}><td>{supervisor && kind === 'ot_pending' && <input type="checkbox" aria-label={'Select '+row.employee_name+' '+row.work_date}
           checked={selected.includes(row.id)} onChange={event => setSelected(current => event.target.checked ? [...current,row.id] : current.filter(id => id!==row.id))} />} {row.employee_name}</td>
           <td>{shortDate(row.work_date)}</td><td><Badge tone="warning">{row.target_pending ? 'Target review' : row.ot_pending ? 'OT decision required' : attendanceLabel(row)}</Badge></td>
-          <td>{row.ot_minutes} min
-            {!!row.manual_ot_minutes && <small className="table-subtext">Manual OT {row.manual_ot_minutes > 0 ? '+' : ''}{row.manual_ot_minutes} min</small>}
+          <td>{formatDuration(row.ot_minutes)}
+            {!!row.manual_ot_minutes && <small className="table-subtext">Manual OT {row.manual_ot_minutes > 0 ? '+' : ''}{formatDuration(row.manual_ot_minutes)}</small>}
           </td><td>
             {supervisor && canWrite && kind === 'ot_pending' &&
               <Button size="small" variant="secondary" onClick={() => onEdit(row)}>Adjust OT</Button>}

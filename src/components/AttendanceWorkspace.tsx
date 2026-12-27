@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
 import { attendanceLabel, attendanceRuleForDate, deductibleHours, fingerprintConnection, fingerprintUidRange, formatFingerprintUid, localPunchTime, parseFingerprintUid } from '../lib/attendance'
-import { localIsoDate, money, numberValue, shortDate } from '../lib/format'
+import { formatDuration, localIsoDate, money, numberValue, shortDate } from '../lib/format'
 import type { AttendanceDay, AttendancePunch, AttendancePunchPair, AttendanceReconciliationPreview, AttendanceSettings, Employee, FingerprintAssignment, FingerprintDeviceManagement, FingerprintSyncSettings, MutationReceipt } from '../types/api'
 import { useToast } from './Toast'
 import { Dialog } from './Dialog'
@@ -417,7 +417,7 @@ function FingerprintScanDetails({ row }: { row: Pick<AttendancePunchPair, 'scan_
         return <small className="table-subtext" key={scan.id}>Scan {local.time}{local.date !== row.work_date ? ' · ' + shortDate(local.date) : ''}</small>
       })}
     </details>}
-    {row.worked_minutes != null && <small className="table-subtext">{row.worked_minutes} min elapsed</small>}
+    {row.worked_minutes != null && <small className="table-subtext">{formatDuration(row.worked_minutes)} elapsed</small>}
   </>
 }
 
@@ -472,9 +472,9 @@ function AttendanceDeductionRegister({ company, year, supervisor, canWrite, onEd
       {employee && <Button variant="secondary" onClick={()=>{setEmployee('');setPage(1)}}>All employees</Button>}
     </div>
     {employee && balance.isSuccess && monthRules.isSuccess && <div className="staff-summary">
-      <StatCard label="Monthly allowance" value={`${used+remaining} min`} icon={Clock3} tone="blue" />
-      <StatCard label="Used" value={`${used} min`} icon={Timer} tone="amber" />
-      <StatCard label="Remaining" value={`${remaining} min`} icon={Hourglass} tone="green" />
+      <StatCard label="Monthly allowance" value={formatDuration(used+remaining)} icon={Clock3} tone="blue" />
+      <StatCard label="Used" value={formatDuration(used)} icon={Timer} tone="amber" />
+      <StatCard label="Remaining" value={formatDuration(remaining)} icon={Hourglass} tone="green" />
     </div>}
     {query.isLoading ? <LoadingState /> : query.isError ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       : !query.data?.items.length ? <EmptyState title="No matching deductions" message="Recorded attendance deductions will appear here." />
@@ -483,7 +483,7 @@ function AttendanceDeductionRegister({ company, year, supervisor, canWrite, onEd
         <tbody>{query.data.items.map((row) => <tr key={row.id}>
           <td data-label="Date">{shortDate(row.work_date)}</td><td data-label="Employee"><strong>{row.employee_name}</strong></td>
           <td data-label="Outcome"><Badge tone={row.outcome === 'no_pay' || attendanceLabel(row) === 'Late' ? 'danger' : 'warning'}>{attendanceLabel(row)}</Badge></td>
-          <td data-label="Late / deductible hours"><span className={row.late_minutes > 0 ? 'attendance-deduction-value' : undefined}>{row.late_minutes} min · {deductibleHours(row)} h</span>{row.late_allowance_used != null && <small className="table-subtext">{row.late_allowance_used} min covered · {row.late_allowance_remaining} min remaining</small>}</td>
+          <td data-label="Late / deductible hours"><span className={row.late_minutes > 0 ? 'attendance-deduction-value' : undefined}>{formatDuration(row.late_minutes)} · {formatDuration(deductibleHours(row) * 60)}</span>{row.late_allowance_used != null && <small className="table-subtext">{formatDuration(row.late_allowance_used)} covered · {formatDuration(row.late_allowance_remaining)} remaining</small>}</td>
           <td data-label="Calculated"><span className={numberValue(row.calculated_deduction) > 0 ? 'attendance-deduction-value' : undefined}>{money(row.calculated_deduction)}</span></td>
           <td data-label="Final deduction"><strong className={numberValue(row.deduction) > 0 ? 'attendance-deduction-value' : undefined}>{money(row.deduction)}</strong><small className="table-subtext">{row.override_deduction != null ? 'Manual override' : 'Automatic'}</small>
             {row.reason && <small className="table-subtext">{row.reason}</small>}</td>
@@ -555,8 +555,8 @@ export function FingerprintPunchSuggestions({ company, year, canWrite, onOpen, u
             <td>{row.employee_name}<small className="table-subtext">{row.scheduled_shift ? row.scheduled_shift === 'day' ? 'Day shift' : 'Night shift' : 'Shift required'}{row.shift_start && row.shift_end ? ' · ' + row.shift_start.slice(0,5) + '–' + row.shift_end.slice(0,5) : ''}</small></td>
             <td><PunchTime direction="in" time={arrival?.time} /></td>
             <td><PunchTime direction="out" time={departure?.time} pending={row.status !== 'ready' && row.status !== 'recorded'} date={departure && departure.date !== row.work_date ? departure.date : undefined} /></td>
-            <td>{row.late_minutes != null && <Badge tone={row.late_minutes > 0 ? 'danger' : 'success'}>{row.late_minutes ? row.late_minutes + ' min late' : 'On time'}</Badge>}
-              {row.ot_minutes != null && <small className="table-subtext">OT {row.ot_minutes} min</small>}</td>
+            <td>{row.late_minutes != null && <Badge tone={row.late_minutes > 0 ? 'danger' : 'success'}>{row.late_minutes ? formatDuration(row.late_minutes) + ' late' : 'On time'}</Badge>}
+              {row.ot_minutes != null && <small className="table-subtext">OT {formatDuration(row.ot_minutes)}</small>}</td>
             <td><Badge tone={row.status === 'ready' ? 'success' : row.status === 'recorded' ? 'neutral' : 'warning'}>{row.departure_status === 'half_day' ? 'Half Day · Review' : row.departure_status === 'early_out' ? 'Early Out · Review' : row.status==='waiting_out' && row.out_at ? 'Waiting for OT close' : punchPairLabels[row.status]}</Badge>
               <FingerprintScanDetails row={row} />
               {!arrival && !departure && !row.scan_sequence?.length && row.first_scan_at && <small className="table-subtext">

@@ -16,7 +16,7 @@ import {
   type Period,
   type RecordFilter,
 } from '../../lib/attendanceRecords'
-import { money, shortDate } from '../../lib/format'
+import { formatDuration, money, shortDate } from '../../lib/format'
 import type {
   AttendanceDay,
   AttendanceRule,
@@ -75,8 +75,8 @@ async function exportRecords(records: AttendanceRecord[], range: string) {
     'Hours',
     'Status',
     'Needs review',
-    'Late min',
-    'OT min',
+    'Late (h)',
+    'OT (h)',
     'OT decision',
     'Deduction (LKR)',
     'Amount type',
@@ -109,14 +109,15 @@ async function exportRecords(records: AttendanceRecord[], range: string) {
       hours,
       status,
       matches.pending ? 'Yes' : 'No',
-      late,
-      ot,
+      late == null ? null : late / 60,
+      ot == null ? null : ot / 60,
       ot ? otStatus(day) : '',
       amount == null ? null : Number(amount),
       deductionType,
       matches.locked ? 'Yes' : 'No',
     ])
   }
+  sheet.getColumn(12).numFmt = sheet.getColumn(13).numFmt = '0.00'
   sheet.getRow(1).font = { bold: true }
   sheet.columns.forEach((col, i) => {
     col.width = i === 2 ? 32 : 20
@@ -706,11 +707,11 @@ function RecordList({
                             <small className="table-subtext">Needs review</small>
                           )}
                         </td>
-                        <td data-label="Late">{late && !matches.absent ? late + 'm' : '—'}</td>
+                        <td data-label="Late">{late && !matches.absent ? formatDuration(late) : '—'}</td>
                         <td data-label="OT">
                           {ot && !matches.absent ? (
                             <>
-                              {ot}m<small className="table-subtext">{otStatus(day)}</small>
+                              {formatDuration(ot)}<small className="table-subtext">{otStatus(day)}</small>
                             </>
                           ) : (
                             '—'
@@ -830,21 +831,21 @@ function RecordDetails({
           <dt>Elapsed work hours</dt>
           <dd>{r.hours}</dd>
           <dt>Late</dt>
-          <dd>{r.late != null ? r.late + ' min' : '—'}</dd>
+          <dd>{formatDuration(r.late)}</dd>
           {balance != null && (
             <>
               <dt>Late allowance left</dt>
-              <dd>{balance} min</dd>
+              <dd>{formatDuration(balance)}</dd>
             </>
           )}
           {day && (
             <>
               <dt>Deductible hours</dt>
-              <dd>{Number.isFinite(deductionHours) ? deductionHours + " h" : "—"}</dd>
+              <dd>{deductionHours == null ? "—" : formatDuration(deductionHours * 60)}</dd>
             </>
           )}
           <dt>Overtime</dt>
-          <dd>{r.ot != null ? r.ot + ' min ' + otStatus(day) : '—'}</dd>
+          <dd>{r.ot != null ? formatDuration(r.ot) + ' ' + otStatus(day) : '—'}</dd>
           {day?.leave_remaining != null && (
             <>
               <dt>Leave remaining</dt>

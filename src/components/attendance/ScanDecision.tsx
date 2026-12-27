@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../lib/api'
 import { localPunchTime } from '../../lib/attendance'
-import { money, shortDate } from '../../lib/format'
+import { formatDuration, money, shortDate } from '../../lib/format'
 import type { AttendanceHistoryEntry, DepartureChoice, ScanPreview } from '../../types/api'
 import { Dialog } from '../Dialog'
 import { useToast } from '../Toast'
@@ -49,11 +49,11 @@ export function ScanDecision({ row, preview, onClose }: {
       </Field>
       <div className="daily-target-summary">
         <Card><span>Deduction preview</span><strong>{quote.amount == null ? 'Check salary details' : money(quote.amount)}</strong></Card>
-        <Card><span>Monthly late allowance</span><strong>{preview.balance} min available · {quote.remaining} min after approval</strong></Card>
+        <Card><span>Monthly late allowance</span><strong>{formatDuration(preview.balance)} available · {formatDuration(quote.remaining)} after approval</strong></Card>
       </div>
-      <small>{quote.covered} min covered · {quote.minutes} min deductible · Departure deduction {quote.departure == null ? 'pending' : money(quote.departure)}</small>
+      <small>{formatDuration(quote.covered)} covered · {formatDuration(quote.minutes)} deductible · Departure deduction {quote.departure == null ? 'pending' : money(quote.departure)}</small>
       <Field label="Decision reason"><Input value={reason} disabled={save.isPending} required maxLength={500} onChange={event => setReason(event.target.value)} /></Field>
-      <small>Both actions save the last scan as OUT. Waiving keeps all {preview.balance} minutes available. Daily target performance stays pending.</small>
+      <small>Both actions save the last scan as OUT. Waiving keeps all {formatDuration(preview.balance)} available. Daily target performance stays pending.</small>
       {save.isError && <ErrorState error={save.error} />}
       <div className="row-actions">
         <Button icon={Check} variant="success" disabled={disabled} onClick={() => save.mutate(false)}>Approve</Button>

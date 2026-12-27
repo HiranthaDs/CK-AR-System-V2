@@ -46,6 +46,7 @@ import {
   quantity,
   shortDate,
   titleCase,
+  formatDuration,
 } from '../lib/format'
 import { downloadPayrollExcel } from '../lib/payrollReportExport'
 import { payrollWhatsAppMessage } from '../lib/payrollMessage'
@@ -3627,7 +3628,7 @@ function DailyWorkDialog({
             : choice === 'absent'
               ? <strong>{absenceNotice === undefined ? 'Select notice' : activeEmployee?.employment_type?.trim().toLowerCase() === 'permanent'
                 ? 'Check available annual leave on save' : 'No Pay · ' + money(rule.no_pay_rate) + ' until covered'}</strong>
-              : <strong>{attendancePreview.late} min late{rule.monthly_late_allowance ? ' · '+allowanceCovered+' min covered by monthly allowance' : ''} · {attendancePreview.blocks * rule.rounding_minutes / 60} h deductible
+              : <strong>{formatDuration(attendancePreview.late)} late{rule.monthly_late_allowance ? ' · '+formatDuration(allowanceCovered)+' covered by monthly allowance' : ''} · {formatDuration(attendancePreview.blocks * rule.rounding_minutes)} deductible
                 {' · '}{attendancePreview.blocks === 0 ? money(0) : lateDeduction === null ? historicalDate ? 'Historical salary verified on save' : 'Basic salary needs review' : money(lateDeduction)}</strong>}
         </Card>}
         {!(modern && isAbsent) && <div className="daily-target-summary">
@@ -3652,7 +3653,7 @@ function DailyWorkDialog({
           <Card>
             <span>{modern ? 'Auto OT' : 'Overtime Hours'}</span>
             <strong>{quantity(worked.ot, 2)}h</strong>
-            {mealMinutes > 0 && <small>Meal break · {mealMinutes} min deducted</small>}
+            {mealMinutes > 0 && <small>Meal break · {formatDuration(mealMinutes)} deducted</small>}
             {modern && !otOnly && validTimes && <small>Before shift {quantity(Math.max(0,Math.min(timeline.departure,timeline.start)-timeline.arrival)/60,2)}h · After shift {quantity(Math.max(0,timeline.departure-Math.max(timeline.arrival,timeline.end))/60,2)}h</small>}
             {showManual && <Field label="Manual OT (Hours)" error={otError}>
               <Input type="text" placeholder="+1.5 or -1" value={manualHours}
@@ -5091,7 +5092,7 @@ function PayrollDialog({
                 <div key={name} className="payroll-claim-list">
                   <strong>{name} · {money(rows.reduce((sum, row) => sum + numberValue(row.deduction), 0))}</strong>
                   {rows.map((row) => <div className="payroll-claim" key={row.id}><span aria-hidden>✓</span>
-                    <span>{shortDate(row.work_date)}{name === 'Late' && <small>{row.late_minutes} min late · {deductibleHours(row)} h deductible</small>}</span>
+                    <span>{shortDate(row.work_date)}{name === 'Late' && <small>{formatDuration(row.late_minutes)} late · {formatDuration(deductibleHours(row) * 60)} deductible</small>}</span>
                     <b>{money(row.deduction)}</b>
                     {supervisor && name === 'No Pay' && !row.claimed_payroll_id &&
                       <Button type="button" variant="ghost" size="small" onClick={() => setReviewDay(row)}>Adjust</Button>}
@@ -5103,7 +5104,7 @@ function PayrollDialog({
                 {numberValue(row.ot_target_amount) > 0 && <div className="payroll-claim"><span>✓</span><span>{shortDate(row.work_date)} · OT Target</span><b>{money(row.ot_target_amount)}</b></div>}
               </div>)}
               {attendanceRows.filter((row) => numberValue(row.overtime_amount) > 0).map((row) =>
-                <div className="payroll-claim" key={row.id}><span aria-hidden>✓</span><span>{shortDate(row.work_date)} · {row.ot_minutes} min approved OT</span><b>{money(row.overtime_amount)}</b></div>)}
+                <div className="payroll-claim" key={row.id}><span aria-hidden>✓</span><span>{shortDate(row.work_date)} · {formatDuration(row.ot_minutes)} approved OT</span><b>{money(row.overtime_amount)}</b></div>)}
             </>}
             <div className="payroll-subsection-title" style={{ marginTop: 14 }}>
               <div>
@@ -5853,10 +5854,10 @@ export function EmployeePayrollProfileDialog({
     ['Half days', attendanceRows.filter(row => row.departure_status === 'half_day').length],
     ['Early outs', attendanceRows.filter(row => row.departure_status === 'early_out').length],
     ['No Pay days', attendanceRows.filter(row => row.outcome === 'no_pay').length],
-    ['Late minutes', sumAttendance(row => row.late_minutes)],
-    ['Allowance used (min)', sumAttendance(row => row.late_allowance_used ?? 0)],
-    ['Allowance remaining (min)', [...attendanceRows].sort((a,b)=>b.work_date.localeCompare(a.work_date))[0]?.late_allowance_remaining ?? 0],
-    ['Deductible late (min)', sumAttendance(row => row.deductible_minutes ?? row.half_hours*30)],
+    ['Late (h)', sumAttendance(row => row.late_minutes) / 60],
+    ['Allowance used (h)', sumAttendance(row => row.late_allowance_used ?? 0) / 60],
+    ['Allowance remaining (h)', ([...attendanceRows].sort((a,b)=>b.work_date.localeCompare(a.work_date))[0]?.late_allowance_remaining ?? 0) / 60],
+    ['Deductible late (h)', sumAttendance(row => row.deductible_minutes ?? row.half_hours*30) / 60],
     ['Approved day OT (h)', sumAttendance(row => row.ot_approved && row.scheduled_shift === 'day' ? row.ot_minutes : 0)/60],
     ['Approved night OT (h)', sumAttendance(row => row.ot_approved && row.scheduled_shift === 'night' ? row.ot_minutes : 0)/60],
   ]

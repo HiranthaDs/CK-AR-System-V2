@@ -658,7 +658,7 @@ describe('permission-scoped workspace access', () => {
     expect(within(missing).queryByRole('button', { name: 'Open Daily Work' })).not.toBeInTheDocument()
     const multiWorker = screen.getByRole('row', { name: /Multiple Scans Worker/ })
     expect(within(multiWorker).getByText('2 additional scans')).toBeInTheDocument()
-    expect(within(multiWorker).getByText('540 min elapsed')).toBeInTheDocument()
+    expect(within(multiWorker).getByText('9h elapsed')).toBeInTheDocument()
     expect(within(multiWorker).getByRole('button', { name: 'Open Daily Work' })).toBeInTheDocument()
     await user.click(within(screen.getByRole('row', { name: /Night Worker/ })).getByRole('button', { name: 'Open Daily Work' }))
     expect(onCreate).toHaveBeenCalledWith({

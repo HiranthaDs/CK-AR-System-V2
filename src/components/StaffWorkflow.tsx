@@ -30,6 +30,7 @@ import {
   quantity,
   shortDate,
   titleCase,
+  formatDuration,
 } from '../lib/format'
 import type {
   AttendanceDay,
@@ -440,7 +441,7 @@ export function EmployeeDailyLogDialog({
                     <Badge tone={absent || late ? 'danger' : present ? 'success' : 'neutral'}>
                       {attendance ? attendanceLabel(attendance) : fingerprint?.fingerprint_status ? punchPairLabels[fingerprint.fingerprint_status] : absent ? 'Absent' : late ? 'Late' : present ? 'Present' : 'No record'}
                     </Badge>
-                    {attendance?.late_minutes ? <small className="table-subtext">{attendance.late_minutes} min late · {deductibleHours(attendance)} h deductible</small> : null}
+                    {attendance?.late_minutes ? <small className="table-subtext">{formatDuration(attendance.late_minutes)} late · {formatDuration(deductibleHours(attendance) * 60)} deductible</small> : null}
                     {attendance?.leave_remaining != null && attendance.choice === 'absent' && <small className="table-subtext">{attendance.leave_remaining} days leave left</small>}
                     {attendance && attendance.notice != null && <small className="table-subtext">{attendance.notice ? 'Reported' : 'Unreported'}</small>}
                     {attendance?.covered != null && <small className="table-subtext">{attendance.covered ? 'Covering confirmed' : 'No covering'}</small>}

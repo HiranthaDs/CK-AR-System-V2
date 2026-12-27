@@ -65,3 +65,12 @@ export function printElement(title: string, html: string) {
   popup.document.close()
   return true
 }
+
+export function formatDuration(minutes: number | null | undefined) {
+  if (minutes == null || !Number.isFinite(minutes)) return '—'
+  const total = Math.round(Math.abs(minutes))
+  const hours = Math.floor(total / 60)
+  const remainder = total % 60
+  const sign = minutes < 0 && total ? '-' : ''
+  return sign + hours + 'h' + (remainder ? ' ' + String(remainder).padStart(2, '0') + 'm' : '')
+}

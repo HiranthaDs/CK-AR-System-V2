@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../lib/api'
 import { attendanceLabel } from '../../lib/attendance'
-import { money, shortDate } from '../../lib/format'
+import { formatDuration, money, shortDate } from '../../lib/format'
 import type { AttendanceDay, AttendanceReviewEvent } from '../../types/api'
 import { useToast } from '../Toast'
 import { Dialog } from '../Dialog'
@@ -44,13 +44,13 @@ export function AttendanceReview({ row, onClose }: { row: AttendanceDay; onClose
   return <Dialog open title="Review attendance" description={row.employee_name + ' · ' + shortDate(row.work_date)} onClose={onClose}>
     <form className="form-stack" onSubmit={(event) => { event.preventDefault(); event.stopPropagation(); review.mutate() }}>
       <div className="daily-target-summary">
-        {row.choice === 'present' && <Card><span>Final OT</span><strong>{row.ot_minutes} min</strong>
+        {row.choice === 'present' && <Card><span>Final OT</span><strong>{formatDuration(row.ot_minutes)}</strong>
           {row.ot_minutes > 0 && row.ot_calculated_amount != null && <small>{money(row.ot_calculated_amount)}</small>}
-          {!!row.manual_ot_minutes && <small>Auto {row.ot_minutes - row.manual_ot_minutes} min · Manual {row.manual_ot_minutes > 0 ? '+' : ''}{row.manual_ot_minutes} min</small>}
+          {!!row.manual_ot_minutes && <small>Auto {formatDuration(row.ot_minutes - row.manual_ot_minutes)} · Manual {row.manual_ot_minutes > 0 ? '+' : ''}{formatDuration(row.manual_ot_minutes)}</small>}
         </Card>}
         <Card><span>Calculated deduction</span><strong>{money(row.calculated_deduction)}</strong></Card>
         {row.departure_status && <Card><span>Departure</span><strong>{row.departure_status.replaceAll('_',' ')}</strong></Card>}
-        {row.late_allowance_used != null && <Card><span>Monthly late allowance</span><strong>{row.late_allowance_used} min used · {row.late_allowance_remaining} min left</strong></Card>}
+        {row.late_allowance_used != null && <Card><span>Monthly late allowance</span><strong>{formatDuration(row.late_allowance_used)} used · {formatDuration(row.late_allowance_remaining)} left</strong></Card>}
         <Card><span>Current deduction</span><strong>{money(row.deduction)}</strong></Card>
       </div>
       {row.ot_minutes > 0 && <Field label="Overtime"><select className="input" value={ot} onChange={(event) => setOt(event.target.value)}>
@@ -63,13 +63,13 @@ export function AttendanceReview({ row, onClose }: { row: AttendanceDay; onClose
       </Field>}
       <Button type="button" variant="secondary" onClick={()=>setShowHistory(value=>!value)}>{showHistory ? 'Hide revisions' : 'Show attendance revisions'}</Button>
       {showHistory && (revisions.isLoading ? <LoadingState /> : revisions.isError ? <ErrorState error={revisions.error} onRetry={()=>void revisions.refetch()} /> :
-        <TableWrap layout="records"><table><thead><tr><th>Changed at</th><th>Outcome</th><th>OT (min)</th><th>Manual OT (min)</th><th>Deduction</th><th>Reason</th></tr></thead><tbody>
-          {revisions.data?.items.map(item=><tr key={item.id}><td>{new Date(item.updated_at).toLocaleString()}</td><td>{attendanceLabel(item)}</td><td>{item.ot_minutes}</td><td>{item.manual_ot_minutes ?? 0}</td><td>{money(item.deduction)}</td><td>{item.reason || 'Original entry'}</td></tr>)}
+        <TableWrap layout="records"><table><thead><tr><th>Changed at</th><th>Outcome</th><th>OT</th><th>Manual OT</th><th>Deduction</th><th>Reason</th></tr></thead><tbody>
+          {revisions.data?.items.map(item=><tr key={item.id}><td>{new Date(item.updated_at).toLocaleString()}</td><td>{attendanceLabel(item)}</td><td>{formatDuration(item.ot_minutes)}</td><td>{formatDuration(item.manual_ot_minutes ?? 0)}</td><td>{money(item.deduction)}</td><td>{item.reason || 'Original entry'}</td></tr>)}
         </tbody></table></TableWrap>)}
       {showHistory && (events.isLoading ? <LoadingState /> : events.isError ? <ErrorState error={events.error} onRetry={()=>void events.refetch()} /> :
         <TableWrap layout="records"><table><thead><tr><th>Reviewer / time</th><th>Deduction before / after</th><th>Decision / reason</th></tr></thead><tbody>
           {events.data?.items.map(event=><tr key={event.id}><td>{event.actor_name}<small className="table-subtext">{new Date(event.reviewed_at).toLocaleString()}</small></td>
-            <td>{money(event.before_deduction)} → {money(event.after_deduction)}</td><td>{event.before_ot_minutes != null ? 'OT '+event.before_ot_minutes+' → '+event.after_ot_minutes+' min' : event.overtime_decision ?? event.after_outcome}<small className="table-subtext">{event.reason}</small></td></tr>)}
+            <td>{money(event.before_deduction)} → {money(event.after_deduction)}</td><td>{event.before_ot_minutes != null ? 'OT '+formatDuration(event.before_ot_minutes)+' → '+formatDuration(event.after_ot_minutes) : event.overtime_decision ?? event.after_outcome}<small className="table-subtext">{event.reason}</small></td></tr>)}
         </tbody></table></TableWrap>)}
       <Field label="Reason" required><Input value={reason} onChange={(event) => setReason(event.target.value)} required maxLength={500} /></Field>
       {review.error && <ErrorState error={review.error} />}
