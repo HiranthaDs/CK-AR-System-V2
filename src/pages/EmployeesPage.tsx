@@ -1,5 +1,5 @@
 import { PayrollRun } from '../components/PayrollRun'
-import { fetchStaffRows, salaryMonthRange } from '../lib/staffRows'
+import { fetchStaffRows, nextEmployeeNumber, salaryMonthRange } from '../lib/staffRows'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import {
@@ -1045,6 +1045,7 @@ export function EmployeesPage() {
           onAdd={canManageEmployees ? () => {
             setReactivatingEmployee(false)
             setEditingEmployee(null)
+            void employeesQuery.refetch()
             setEmployeeOpen(true)
           } : undefined}
           onLog={setDailyLogEmployee}
@@ -1215,6 +1216,8 @@ export function EmployeesPage() {
 
       <EmployeeDialog
         directory={directory}
+        nextNumber={employeeOpen && !editingEmployee && directory && !employeesQuery.isError
+          ? nextEmployeeNumber(me.active_company_code, directory) : ''}
         open={employeeOpen}
         record={editingEmployee}
         casual={tab === 'casual'}
@@ -2443,16 +2446,9 @@ async function uploadEmployeePhoto(file: File) {
   return path
 }
 
-function nextEmployeeNumber(directory: Employee[]) {
-  const highest = directory.reduce((max, employee) => {
-    const match = employee.employee_no?.match(/^CKP ([0-9]+)$/)
-    return match ? Math.max(max, Number(match[1])) : max
-  }, 0)
-  return `CKP ${String(highest + 1).padStart(3, '0')}`
-}
-
 function EmployeeDialog({
   directory,
+  nextNumber,
   open,
   record,
   casual,
@@ -2469,6 +2465,7 @@ function EmployeeDialog({
   reactivating: boolean
   fingerprintConfigured: boolean
   directory: Employee[] | undefined
+  nextNumber: string
   mutation: ReturnType<typeof useMutation<MutationReceipt, Error, { id?: string | undefined; values: EmployeeValues }>>
   onClose: () => void
 }) {
@@ -2746,13 +2743,13 @@ function EmployeeDialog({
             hint={
               record
                 ? 'Generated automatically when this employee was added.'
-                : 'Assigned automatically as the next CKP number when saved.'
+                : 'Next number for this company. Confirmed when saved.'
             }
             error={form.formState.errors.employee_no?.message}
           >
             <Input
               readOnly
-              value={record ? record.employee_no ?? '' : directory ? nextEmployeeNumber(directory) : ''}
+              value={record ? record.employee_no ?? '' : nextNumber}
               placeholder="Assigned on save"
             />
           </Field>

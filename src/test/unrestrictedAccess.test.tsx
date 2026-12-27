@@ -351,6 +351,7 @@ describe('permission-scoped workspace access', () => {
     }
     await user.click(await screen.findByRole('button', { name: 'New employee' }))
     const add = within(await screen.findByRole('dialog'))
+    await waitFor(()=>expect(add.getByLabelText(/Employee number/)).toHaveValue('CK-EMP-001'))
     await user.click(add.getByLabelText('Job role'))
     await user.click(await screen.findByRole('option', { name: 'Manager' }))
     await user.click(add.getByLabelText('Department'))

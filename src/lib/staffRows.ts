@@ -23,3 +23,16 @@ export function salaryMonthRange(month: string) {
     to_date: `${month}-${String(lastDay).padStart(2, '0')}`,
   }
 }
+
+// Mirror the company sequence used by the insert trigger. Include inactive
+// employees and ignore legacy IDs, gaps and other companies' numbers.
+export function nextEmployeeNumber(companyCode: string, directory: readonly {employee_no?: string | null | undefined}[]) {
+  const prefix = companyCode.toUpperCase() + '-EMP-'
+  let highest = 0
+  for (const {employee_no} of directory) {
+    if (!employee_no?.startsWith(prefix)) continue
+    const suffix = employee_no.slice(prefix.length)
+    if (/^[0-9]+$/.test(suffix)) highest = Math.max(highest, Number(suffix))
+  }
+  return prefix + String(highest + 1).padStart(3, '0')
+}
