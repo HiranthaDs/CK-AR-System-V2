@@ -282,14 +282,12 @@ const dailyWorkSchema = z
   .superRefine((value, context) => {
     if (value.attendance_choice === 'absent' && value.absence_notice === undefined)
       context.addIssue({ code: 'custom', path: ['absence_notice'], message: 'Select Yes or No.' })
-    if (!value.is_absent && (!value.in_time || !value.out_time))
-      context.addIssue({
-        code: 'custom',
-        path: ['in_time'],
-        message: 'In Time and Out Time are required when present.',
-      })
+    if (!value.is_absent && !value.in_time)
+      context.addIssue({ code: 'custom', path: ['in_time'], message: 'Enter the arrival time.' })
+    if (!value.is_absent && !value.out_time)
+      context.addIssue({ code: 'custom', path: ['out_time'], message: 'Enter the departure time.' })
     if (!value.is_absent && value.in_time && value.in_time === value.out_time)
-      context.addIssue({ code: 'custom', path: ['in_time'], message: 'In and Out times must be different.' })
+      context.addIssue({ code: 'custom', path: ['out_time'], message: 'In and out times must be different.' })
     if (!value.is_absent && !value.attendance_choice && value.target_hours <= 0)
       context.addIssue({
         code: 'custom',
@@ -3058,6 +3056,7 @@ function DailyWorkDialog({
   onClose: () => void
 }) {
   const [manualHours, setManualHours] = useState('')
+  const [summaryExpanded, setSummaryExpanded] = useState(false)
   const [recordAdvance, setRecordAdvance] = useState(false)
   const company = getActiveCompanyId() || ''
   const existingAttendance = useQuery({
@@ -3216,6 +3215,7 @@ function DailyWorkDialog({
   useEffect(() => {
     if (!open) return
     editedTimes.current = {in:false, out:false, shift:false}
+    setSummaryExpanded(false)
     setRecordAdvance(false)
     setSelectedDay(record?.day_type ?? undefined)
     setCoverType(record?.covering_type ?? 'weekday')
@@ -3378,20 +3378,50 @@ function DailyWorkDialog({
   const targetMoney = (value: number | undefined) => isAbsent ? money(0)
     : recordEmployeeQuery.isFetching ? 'Loading…' : recordEmployeeQuery.isError || value == null ? '—' : money(value)
   const needsReason = modern && !!((canAdjustOt && adjustment) || record || (prefill && !prefill.punchIds) || (pair && !isAbsent && !linkedPair))
-  const saveBlocked = (lookupScans && scans.isPending) || pair?.status === 'recorded'
-    || (!!pair && !isAbsent && (!inTime || !outTime)) || checkingProduction || !!coverError || (holiday && dayType === 'normal') || (covering && (!holiday || worked.day < coverHours || night || !leaves.some(day => day.work_date === leaveDate)))
-    || (allowExtra && extras.some(row=>!row.description.trim() || !(Number(row.amount)>0))) || !!otError || settingsUnavailable || existingAttendance.isFetching || existingAttendance.isError
-    || (!!employeeId && !isAbsent && (recordEmployeeQuery.isFetching || recordEmployeeQuery.isError))
-    || checkingFingerprintShift || checkoutOutsideShift || (modern && !rules.isSuccess)
-    || (modern && !isAbsent && (!shiftQuery.isSuccess || rosterAssignment.isLoading || rosterAssignment.isError))
-  const submit = () => {
-    if (saveBlocked) return
-    if (requiresShift && !scheduledShift) {
-      form.setError('scheduled_shift', { message: 'Select the actual shift before saving.' })
-      return
+  function confirmReset() {
+    const hasDraft = extras.length || manualHours || leaveDate || coverInput !== null ||
+      form.getValues('attendance_reason') || editedTimes.current.in || editedTimes.current.out || editedTimes.current.shift
+    return !hasDraft || window.confirm('Changing the employee or date resets allowances, manual OT, production cover, leave and correction details. Shift and scan times may also change. Continue?')
+  }
+  function resetWorkDetails() {
+    if (!record && !prefill) resetScanSelection()
+    setManualHours('')
+    setLeaveDate('')
+    setExtras([])
+    form.setValue('attendance_reason', '')
+    form.clearErrors('attendance_reason')
+  }
+  function saveIssue() {
+    if (settingsUnavailable || existingAttendance.isError || (modern && rules.isError) ||
+      (modern && !isAbsent && (shiftQuery.isError || rosterAssignment.isError)) ||
+      (employeeId && !isAbsent && recordEmployeeQuery.isError) || (canCover && production.isError))
+      return 'Resolve the loading error before saving.'
+    if (pair?.status === 'recorded') return 'Open the existing daily work record to edit it.'
+    if (checkoutOutsideShift) return 'Verify the shift and OUT scan.'
+    if (requiresShift && !scheduledShift) return 'Select the actual shift.'
+    if (pair && !isAbsent && (!inTime || !outTime)) return 'Complete the missing scan times.'
+    if (holiday && dayType === 'normal') return 'Select OT Day or Covering Day.'
+    if (covering) {
+      if (!holiday) return 'Select a holiday for covering.'
+      if (night) return 'Select the day shift for covering.'
+      if (worked.day < coverHours) return 'Covering requires ' + coverHours + ' regular hours.'
+      if (!leaves.some(day => day.work_date === leaveDate)) return 'Select an eligible leave date.'
     }
+    if (allowExtra && extras.some(row => !row.description.trim() || !(Number(row.amount) > 0)))
+      return 'Enter a description and positive amount for each allowance.'
+    if (coverError) return 'Check the amount covered by production.'
+    if (otError) return otError
+    if ((lookupScans && scans.isPending) || checkingProduction || existingAttendance.isFetching ||
+      (employeeId && !isAbsent && recordEmployeeQuery.isFetching) || checkingFingerprintShift ||
+      (modern && !rules.isSuccess) || (modern && !isAbsent && (!shiftQuery.isSuccess || rosterAssignment.isLoading)))
+      return 'Checking daily work details…'
+    return undefined
+  }
+  const issue = saveIssue()
+  const submit = () => {
+    if (issue || mutation.isPending) return
     if (needsReason && !form.getValues('attendance_reason')?.trim()) {
-      form.setError('attendance_reason', { message: adjustment ? 'Enter an adjustment reason.' : 'Enter a reason for the correction.' })
+      form.setError('attendance_reason', { message: adjustment ? 'Enter an adjustment reason.' : 'Enter a reason for the correction.' }, { shouldFocus: true })
       return
     }
     form.setValue('attendance_choice', modern ? choice : undefined)
@@ -3433,341 +3463,360 @@ function DailyWorkDialog({
     <Dialog
       open={open}
       title={record ? 'Correct Daily Work' : 'Record Daily Work'}
-      description="In / Out times and shift settings determine OT. Daily Target uses the employee’s current Monthly Incentive and target hours."
+      description="Review attendance and earnings before saving."
       size="workspace"
       onClose={onClose}
       closeDisabled={mutation.isPending}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          {issue && <span className="work-issue" role="status">{issue}</span>}
+          <Button variant="secondary" disabled={mutation.isPending} onClick={onClose}>
             Cancel
           </Button>
-          <Button loading={mutation.isPending} disabled={saveBlocked || (requiresShift && !scheduledShift)} onClick={() => void submit()}>
+          <Button loading={mutation.isPending} type="submit" form="daily-work-entry" disabled={!!issue}>
             {recordAdvance ? 'Save & record advance' : 'Save Daily Work'}
           </Button>
         </>
       }
     >
-      <style>{`
-        .daily-ot-pay{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px}
-        .daily-target-form{gap:13px}.daily-target-grid{display:grid;grid-template-columns:minmax(280px,1.5fr) repeat(3,minmax(145px,1fr));gap:10px 12px;align-items:end}.daily-attendance-toggle{display:flex;min-height:41px;align-items:center;gap:9px;padding:8px 11px;color:#9f1d2d;background:#fff5f5;border:1px solid #fecdd3;border-radius:9px;font-weight:750}.daily-target-metric{min-height:41px;display:flex;align-items:center;padding:8px 11px;border:1px solid var(--border,#d1d5db);border-radius:9px;background:var(--surface-soft,#f8fafc);font-weight:750}.daily-target-note{grid-column:span 2}.daily-target-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}.daily-target-summary .card{padding:12px}.daily-target-summary span{display:block;font-size:11px;color:var(--text-muted,#64748b)}.daily-target-summary strong{display:block;margin-top:4px;font-size:17px}.daily-shift-caption{grid-column:1/-1;margin:0;color:var(--text-muted,#64748b);font-size:12px}@container (max-width:1100px){.daily-target-grid{grid-template-columns:1.5fr repeat(2,1fr)}.daily-target-summary{grid-template-columns:1fr 1fr}}@container (max-width:620px){.daily-target-grid,.daily-target-summary{grid-template-columns:1fr}.daily-target-note{grid-column:auto}}
-      `}</style>
-      <form className="form-stack daily-target-form" onSubmit={(event) => { event.preventDefault(); void submit() }}>
-        {checkoutOutsideShift && <p role="alert">The OUT scan falls outside this shift. Select the actual OUT scan or enter verified times in Daily Work.</p>}
-        <div className="daily-target-grid">
-          <RemoteSelect<Employee>
-            label="Employee"
-            endpoint="/employees"
-            queryKey="daily-work-employee"
-            query={{ status: 'active' }}
-            value={employeeId}
-            onChange={(value) => { form.setValue('employee_id', value, { shouldValidate: true }); resetScanSelection()
-              setManualHours('')
-              setLeaveDate('')
-              setExtras([])
-              form.setValue('attendance_reason','') }}
-            optionValue={(employee) => employee.id}
-            optionLabel={(employee) => `${employee.name} · ${employee.employee_no || 'No number'}`}
-            required
-            disabled={Boolean(record || prefill)}
-            error={form.formState.errors.employee_id?.message}
-            selectedLabel={
-              record
-                ? `${record.employee_name || 'Current employee'} · ${record.employee_no || record.employee_id.slice(0, 8)}`
-                : activeEmployee?.name
-            }
-          />
-          <Field label="Work date" required>
-            <Input type="date" min={`${year}-01-01`} max={`${year}-12-31`} {...form.register('work_date', { onChange: () => { if (!record && !prefill) resetScanSelection(); setManualHours(''); setSelectedDay(undefined); setLeaveDate(''); setExtras([]); form.setValue('attendance_reason','') } })} />
-          </Field>
-          {dayType && <Field label="Day type" required>
-            <select className="input" value={dayType} onChange={event => {
-              setSelectedDay(event.target.value as DailyWork['day_type'])
-              setManualHours('')
-            }}>
-              <option value="normal" disabled={holiday || special?.mode==='full'}>{special?.mode==='half' ? 'Half OT Day' : 'Normal Day'}</option>
-              <option value="ot">OT Day</option>
-              <option value="covering" disabled={!holiday}>Covering Day</option>
-            </select>
-          </Field>}
-          <Field label="Attendance">
-            {modern ? <select className="input" value={choice} onChange={(event) => {
-              const next = event.target.value as AttendanceDay['choice']
-              form.setValue('attendance_choice', next)
-              form.setValue('is_absent', next !== 'present')
-              form.setValue('absence_notice', undefined)
-              setManualHours('')
-            }}>
-              <option value="present">Present</option><option value="absent">Absent</option><option value="no_pay">No Pay</option>
-            </select> : <label className="daily-attendance-toggle">
-              <input type="checkbox" {...form.register('is_absent')} />
-              <span>Absent / No Pay</span>
-            </label>}
-          </Field>
-          {covering && <>
-            {worked.day < coverHours && <p role="status">Check the shift times. Covering requires {coverHours} regular hours.</p>}
-            <Field label="Covering type" required error={night ? 'Select the day shift for covering.' : undefined}>
-              <select className="input" value={coverType} onChange={event => {
-                setCoverType(event.target.value === 'weekday' ? 'weekday' : 'saturday')
-                setLeaveDate('')
+      <form id="daily-work-entry" className="work-entry" onSubmit={(event) => { event.preventDefault(); void submit() }}>
+        <div className="work-editor">
+          {checkoutOutsideShift && <p role="alert">The OUT scan falls outside this shift. Select the actual OUT scan or enter verified times in Daily Work.</p>}
+          <section className="work-fields">
+            <h3>Employee and attendance</h3>
+            <RemoteSelect<Employee>
+              label="Employee"
+              endpoint="/employees"
+              queryKey="daily-work-employee"
+              query={{ status: 'active' }}
+              value={employeeId}
+              onChange={(value) => {
+                if (value === employeeId || !confirmReset()) return
+                form.setValue('employee_id', value, { shouldValidate: true })
+                resetWorkDetails()
+              }}
+              optionValue={(employee) => employee.id}
+              optionLabel={(employee) => `${employee.name} · ${employee.employee_no || 'No number'}`}
+              required
+              disabled={Boolean(record || prefill)}
+              error={form.formState.errors.employee_id?.message}
+              selectedLabel={
+                record
+                  ? `${record.employee_name || 'Current employee'} · ${record.employee_no || record.employee_id.slice(0, 8)}`
+                  : activeEmployee?.name
+              }
+            />
+            <Field label="Work date" required error={form.formState.errors.work_date?.message}>
+              <Input type="date" min={`${year}-01-01`} max={`${year}-12-31`} value={workDate}
+                {...form.register('work_date')} onChange={event => {
+                  const next = event.target.value
+                  if (next === workDate || !confirmReset()) return
+                  form.setValue('work_date', next, { shouldValidate: true, shouldDirty: true })
+                  setSelectedDay(undefined)
+                  resetWorkDetails()
+                }} />
+            </Field>
+            {dayType && <Field label="Day type" required>
+              <select className="input" value={dayType} onChange={event => {
+                setSelectedDay(event.target.value as DailyWork['day_type'])
+                setManualHours('')
               }}>
-                <option value="weekday">Weekday Covering</option>
-                <option value="saturday">Saturday Covering</option>
+                <option value="normal" disabled={holiday || special?.mode==='full'}>{special?.mode==='half' ? 'Half OT Day' : 'Normal Day'}</option>
+                <option value="ot">OT Day</option>
+                <option value="covering" disabled={!holiday}>Covering Day</option>
               </select>
-            </Field>
-            <Field label="Leave date" required hint={coverHours+' regular hours · OT starts at '+shiftEnd}>
-              <select className="input" value={leaveDate} onChange={event => setLeaveDate(event.target.value)}>
-                <option value="">{!employeeId ? 'Select employee first' : leaveQuery.isLoading ? 'Loading…'
-                  : leaves.length ? 'Select reported absence' : 'No eligible leave dates'}</option>
-                {leaves.map(day => <option key={day.id} value={day.work_date}>{shortDate(day.work_date)}</option>)}
-              </select>
-            </Field>
-            {leaves.length > 0 && <Field label="Find leave by date" error={leaveDate && !leaves.some(day=>day.work_date===leaveDate) ? 'Choose a reported, unclaimed absence from the list.' : undefined}>
-              <Input type="date" value={leaveDate} max={shiftCalendarDate(workDate,-1440)} onChange={event=>setLeaveDate(event.target.value)} />
             </Field>}
-            {leaveQuery.isError && <ErrorState error={leaveQuery.error} onRetry={() => void leaveQuery.refetch()} />}
-          </>}
-          {modern && choice === 'absent' && <Field label="Was the absence reported?" required error={form.formState.errors.absence_notice?.message}>
-            <select className="input" value={absenceNotice === undefined ? '' : String(absenceNotice)}
-              onChange={(event) => form.setValue('absence_notice', event.target.value === '' ? undefined : event.target.value === 'true')}>
-              <option value="">Select Yes or No</option><option value="true">Yes</option><option value="false">No</option>
-            </select>
-          </Field>}
-          {!isAbsent && (namedTemplate || attendanceRecord?.template_label) && <Card>
-            <strong>{holidayTemplate && namedTemplate && 'Holiday · '}{namedTemplate?.name ?? attendanceRecord?.template_label}</strong>
-            <span className="table-subtext">{shiftStart} – {shiftEnd}</span>
-            {special && <small>{special.factor}× {special.basis==='basic'?'basic hourly':'employee OT'} rate · {special.target}× OT target</small>}
-          </Card>}
-          {modern && !isAbsent && (roster === 'rotating' || roster === 'flexible' || attendanceRecord || !!rosterAssignment.data?.items.length) && <Field label="Scheduled shift" required={requiresShift} error={form.formState.errors.scheduled_shift?.message}>
-            <select className="input" value={scheduledShift || (requiresShift ? '' : night ? 'night' : 'day')}
-              onChange={(event) => {
-                editedTimes.current.shift = true
-                form.setValue('scheduled_shift', event.target.value ? event.target.value as 'day' | 'night' : undefined, { shouldDirty: true })
+            {modern ? <Field label="Attendance"> <select className="input" value={choice} onChange={(event) => {
+                const next = event.target.value as AttendanceDay['choice']
+                form.setValue('attendance_choice', next)
+                form.setValue('is_absent', next !== 'present')
+                form.setValue('absence_notice', undefined)
+                setManualHours('')
               }}>
-              <option value="">Select actual shift</option><option value="day">Day</option><option value="night">Night</option>
-            </select>
-          </Field>}
-          {lookupScans && <div className="daily-shift-caption" aria-live="polite">
-            {scans.isPending && 'Checking fingerprint scans…'}
-            {scans.isError && <Button type="button" variant="secondary" onClick={()=>void scans.refetch()}>Could not load scans · Retry</Button>}
-            {scans.isSuccess && !pair && 'No scans found for this date. Verify the shift times.'}
-            {pair && <>
-              <div className="row-actions">
-                <Badge tone={linkedPair && !isAbsent ? 'success' : 'warning'}>Fingerprint · IN {scannedIn?.time ?? '—'} · OUT {scannedOut?.time ?? '—'}</Badge>
-                {pair.status === 'recorded' ? <strong>Already recorded. Open the existing Daily Work record to edit it.</strong>
-                  : isAbsent ? <strong>Scans exist for this date. Verify attendance before saving.</strong>
-                  : !scannedIn || !scannedOut ? <strong>{!scannedIn && !scannedOut ? 'Review scans' : !scannedIn ? 'Missing IN' : 'Missing OUT'} · Verify missing times before saving.</strong>
-                  : pair.status === 'waiting_out' ? <strong>Waiting for final OUT · Verify times before saving.</strong>
-                  : !linkedPair ? <strong>Manual times · Verify before saving.</strong>
-                  : pair.status === 'review' ? <strong>Review scan times before saving.</strong> : 'Scan times linked'}
-                {!isAbsent && (scannedIn || scannedOut) && (inTime !== (scannedIn?.time ?? '') || outTime !== (scannedOut?.time ?? '')) &&
-                  <Button type="button" variant="ghost" size="small" onClick={()=>{
-                    editedTimes.current.in = editedTimes.current.out = false
-                    form.setValue('in_time', scannedIn?.time ?? '')
-                    form.setValue('out_time', scannedOut?.time ?? '')
-                  }}>Use scan times</Button>}
-              </div>
-              <FingerprintScanDetails row={pair} />
-              {!scannedIn && !scannedOut && !pair.scan_sequence?.length && pair.first_scan_at &&
-                <small>Scans · {localPunchTime(pair.first_scan_at).time}{pair.last_scan_at && pair.last_scan_at !== pair.first_scan_at && ' / '+localPunchTime(pair.last_scan_at).time}</small>}
+                <option value="present">Present</option><option value="absent">Absent</option><option value="no_pay">No Pay</option>
+              </select></Field> : <label className="work-check">
+                <input type="checkbox" {...form.register('is_absent')} />
+                <span>Absent / No Pay</span>
+              </label>}
+            {covering && <>
+              {worked.day < coverHours && <p role="status">Check the shift times. Covering requires {coverHours} regular hours.</p>}
+              <Field label="Covering type" required error={night ? 'Select the day shift for covering.' : undefined}>
+                <select className="input" value={coverType} onChange={event => {
+                  setCoverType(event.target.value === 'weekday' ? 'weekday' : 'saturday')
+                  setLeaveDate('')
+                }}>
+                  <option value="weekday">Weekday Covering</option>
+                  <option value="saturday">Saturday Covering</option>
+                </select>
+              </Field>
+              <Field label="Leave date" required hint={coverHours+' regular hours · OT starts at '+shiftEnd}>
+                <select className="input" value={leaveDate} onChange={event => setLeaveDate(event.target.value)}>
+                  <option value="">{!employeeId ? 'Select employee first' : leaveQuery.isLoading ? 'Loading…'
+                    : leaves.length ? 'Select reported absence' : 'No eligible leave dates'}</option>
+                  {leaves.map(day => <option key={day.id} value={day.work_date}>{shortDate(day.work_date)}</option>)}
+                </select>
+              </Field>
+              {leaves.length > 0 && <Field label="Find leave by date" error={leaveDate && !leaves.some(day=>day.work_date===leaveDate) ? 'Choose a reported, unclaimed absence from the list.' : undefined}>
+                <Input type="date" value={leaveDate} max={shiftCalendarDate(workDate,-1440)} onChange={event=>setLeaveDate(event.target.value)} />
+              </Field>}
+              {leaveQuery.isError && <ErrorState error={leaveQuery.error} onRetry={() => void leaveQuery.refetch()} />}
             </>}
-          </div>}
+            {modern && choice === 'absent' && <Field label="Was the absence reported?" required error={form.formState.errors.absence_notice?.message}>
+              <select className="input" value={absenceNotice === undefined ? '' : String(absenceNotice)}
+                onChange={(event) => form.setValue('absence_notice', event.target.value === '' ? undefined : event.target.value === 'true')}>
+                <option value="">Select Yes or No</option><option value="true">Yes</option><option value="false">No</option>
+              </select>
+            </Field>}
+            {!isAbsent && (namedTemplate || attendanceRecord?.template_label) && <Card>
+              <strong>{holidayTemplate && namedTemplate && 'Holiday · '}{namedTemplate?.name ?? attendanceRecord?.template_label}</strong>
+              <span className="table-subtext">{shiftStart} – {shiftEnd}</span>
+              {special && <small>{special.factor}× {special.basis==='basic'?'basic hourly':'employee OT'} rate · {special.target}× OT target</small>}
+            </Card>}
+            {modern && !isAbsent && (roster === 'rotating' || roster === 'flexible' || attendanceRecord || !!rosterAssignment.data?.items.length) && <Field label="Scheduled shift" required={requiresShift} error={form.formState.errors.scheduled_shift?.message}>
+              <select className="input" value={scheduledShift || (requiresShift ? '' : night ? 'night' : 'day')}
+                onChange={(event) => {
+                  editedTimes.current.shift = true
+                  form.setValue('scheduled_shift', event.target.value ? event.target.value as 'day' | 'night' : undefined, { shouldDirty: true })
+                }}>
+                <option value="">Select actual shift</option><option value="day">Day</option><option value="night">Night</option>
+              </select>
+            </Field>}
+          </section>
+          {(!isAbsent || !modern || lookupScans || prefill) && <section className="work-fields">
+            <h3>{modern && isAbsent ? 'Fingerprint scans' : 'Working hours'}</h3>
+            {prefill && <Badge tone={prefill.punchIds ? "success" : "warning"}>{prefill.punchIds ? "Fingerprint times" : "Manual entry · Verify missing times before saving"}</Badge>}
+            {lookupScans && <div className="work-scans" aria-live="polite">
+              {scans.isPending && 'Checking fingerprint scans…'}
+              {scans.isError && <Button type="button" variant="secondary" onClick={()=>void scans.refetch()}>Could not load scans · Retry</Button>}
+              {scans.isSuccess && !pair && 'No scans found for this date. Verify the shift times.'}
+              {pair && <>
+                <div className="row-actions">
+                  <Badge tone={linkedPair && !isAbsent ? 'success' : 'warning'}>Fingerprint · IN {scannedIn?.time ?? '—'} · OUT {scannedOut?.time ?? '—'}</Badge>
+                  {pair.status === 'recorded' ? <strong>Already recorded. Open the existing Daily Work record to edit it.</strong>
+                    : isAbsent ? <strong>Scans exist for this date. Verify attendance before saving.</strong>
+                    : !scannedIn || !scannedOut ? <strong>{!scannedIn && !scannedOut ? 'Review scans' : !scannedIn ? 'Missing IN' : 'Missing OUT'} · Verify missing times before saving.</strong>
+                    : pair.status === 'waiting_out' ? <strong>Waiting for final OUT · Verify times before saving.</strong>
+                    : !linkedPair ? <strong>Manual times · Verify before saving.</strong>
+                    : pair.status === 'review' ? <strong>Review scan times before saving.</strong> : 'Scan times linked'}
+                  {!isAbsent && (scannedIn || scannedOut) && (inTime !== (scannedIn?.time ?? '') || outTime !== (scannedOut?.time ?? '')) &&
+                    <Button type="button" variant="ghost" size="small" onClick={()=>{
+                      editedTimes.current.in = editedTimes.current.out = false
+                      form.setValue('in_time', scannedIn?.time ?? '')
+                      form.setValue('out_time', scannedOut?.time ?? '')
+                    }}>Use scan times</Button>}
+                </div>
+                <FingerprintScanDetails row={pair} />
+                {!scannedIn && !scannedOut && !pair.scan_sequence?.length && pair.first_scan_at &&
+                  <small>Scans · {localPunchTime(pair.first_scan_at).time}{pair.last_scan_at && pair.last_scan_at !== pair.first_scan_at && ' / '+localPunchTime(pair.last_scan_at).time}</small>}
+              </>}
+            </div>}
+            {!(modern && isAbsent) && <>
+            <Field label="In time" hint={modern && night && inTime ? shortDate(arrivalDate) : undefined} required={!isAbsent} error={form.formState.errors.in_time?.message}>
+              <Input type="time" disabled={isAbsent} {...form.register('in_time', {onChange: () => { editedTimes.current.in = true }})} />
+            </Field>
+            <Field label="Out time" hint={modern && night && inTime && outTime ? shortDate(departureDate) : undefined} required={!isAbsent} error={form.formState.errors.out_time?.message}>
+              <Input type="time" disabled={isAbsent} {...form.register('out_time', {onChange: () => { editedTimes.current.out = true }})} />
+            </Field>
+              {showManual && <Field label="Manual OT (hours)" error={otError}>
+                <Input type="text" placeholder="+1.5 or -1" value={manualHours}
+                  onChange={(event) => setManualHours(event.target.value)} />
+              </Field>}
+              {showManual && !!adjustment && <Field label="Adjustment reason" required error={form.formState.errors.attendance_reason?.message}>
+                <Input maxLength={500} {...form.register('attendance_reason')} />
+              </Field>}
+            <p className="work-scans">{night ? 'Night' : 'Day'} shift · {timeInputValue(shiftStart)}–{timeInputValue(shiftEnd)}{night && ' next day'}</p>
+            </>}
+          </section>}
           {!(modern && isAbsent) && <>
-          <Field label="In Time" hint={modern && night && inTime ? shortDate(arrivalDate) : undefined} required={!isAbsent} error={form.formState.errors.in_time?.message}>
-            <Input type="time" disabled={isAbsent} {...form.register('in_time', {onChange: () => { editedTimes.current.in = true }})} />
-          </Field>
-          <Field label="Out Time" hint={modern && night && inTime && outTime ? shortDate(departureDate) : undefined} required={!isAbsent}>
-            <Input type="time" disabled={isAbsent} {...form.register('out_time', {onChange: () => { editedTimes.current.out = true }})} />
-          </Field>
-          {!otOnly && <>
-          <Field
-            label="Target hours"
-            required={!isAbsent}
-            hint="Daily Target is limited to 8 hours."
-            error={form.formState.errors.target_hours?.message}
-          >
-            <Input
-              type="number"
-              min={modern && !worked.day ? 0 : 0.01}
-              max="8"
-              step="0.01"
-              disabled={isAbsent}
-              {...form.register('target_hours')}
-            />
-          </Field>
-          <Field label="Hourly Target" hint="Monthly Incentive ÷ 200">
-            <div className="daily-target-metric">{targetMoney(hourlyTarget)}</div>
-          </Field>
-          <Field label="Daily Target" hint="Target Hours × Hourly Target">
-            <div className="daily-target-metric">{targetMoney(dailyTarget)}</div>
-          </Field>
-          <Field label="Target %" required={!isAbsent} error={form.formState.errors.target_percent?.message}>
-            <Input
-              type="number"
-              min="0"
-              max="100"
-              step="0.01"
-              disabled={isAbsent}
-              {...form.register('target_percent')}
-            />
-          </Field>
-          </>}
-          {allowExtra && <div className="form-stack daily-target-note">
-            <div className="row-actions"><strong>Extra allowances · {money(allowance)}</strong>
-              <Button type="button" variant="secondary" size="small" disabled={extras.length>=20}
-                onClick={()=>setExtras([...extras,{description:'',amount:''}])}>Add allowance</Button>
-            </div>
-            {extras.map((row,index)=><div className="row-actions" key={index}>
-              <Field label="Description"><Input maxLength={80} required value={row.description}
-                onChange={event=>setExtras(extras.map((item,i)=>i===index?{...item,description:event.target.value}:item))} /></Field>
-              <Field label="Amount (LKR)"><Input type="number" min="0.01" max="1000000" step="0.01" required value={row.amount}
-                onChange={event=>setExtras(extras.map((item,i)=>i===index?{...item,amount:event.target.value}:item))} /></Field>
-              <Button type="button" variant="ghost" size="small" onClick={()=>setExtras(extras.filter((_,i)=>i!==index))}>Remove</Button>
-            </div>)}
-          </div>}
-          {canReadCompensation && !isAbsent && production.isFetching && <small role="status">Checking production earnings…</small>}
-          {production.isError && <ErrorState error={production.error} onRetry={()=>void production.refetch()} />}
-          {!isAbsent && canReadCompensation && productionTotal > 0 && <Card className="daily-ot-pay">
-            <div>
-              <span>Production earnings</span>
-              <strong>{money(productionTotal)}</strong>
-              {productionRows.map(row => <small className="table-subtext" key={row.source_id}>
-                {row.description} · {quantity(row.quantity, 3)} kg{row.daily_target_kg ? ' of ' + quantity(row.daily_target_kg, 3) + ' kg' : ''} · {money(row.amount)}
-              </small>)}
-              {savedProduction > 0 && <small className="table-subtext">Includes previously linked earnings of {money(savedProduction)}</small>}
-            </div>
-            {canCover && <>
-              <div>
-                <span>Target at {quantity(targetPercent, 2)}%</span>
-                <strong>{targetMoney(grossTarget)}</strong>
+            {!otOnly && <section className="work-fields">
+            <h3>Daily target</h3>
+            <Field
+              label="Target hours"
+              required={!isAbsent}
+              hint="Up to 8 hours."
+              error={form.formState.errors.target_hours?.message}
+            >
+              <Input
+                type="number"
+                min={modern && !worked.day ? 0 : 0.01}
+                max="8"
+                step="0.01"
+                disabled={isAbsent}
+                {...form.register('target_hours')}
+              />
+            </Field>
+            <Field label="Target %" required={!isAbsent} error={form.formState.errors.target_percent?.message}>
+              <Input
+                type="number"
+                min="0"
+                max="100"
+                step="0.01"
+                disabled={isAbsent}
+                {...form.register('target_percent')}
+              />
+            </Field>
+            </section>}
+            {allowExtra && <section className="work-allowances">
+              <div className="row-actions"><h3>Extra allowances · {money(allowance)}</h3>
+                <Button type="button" variant="secondary" size="small" disabled={extras.length>=20}
+                  onClick={()=>setExtras([...extras,{description:'',amount:''}])}>Add allowance</Button>
               </div>
+              {extras.map((row,index)=><div className="work-allowance" key={index}>
+                <Field label="Description" required><Input maxLength={80} required value={row.description}
+                  onChange={event=>setExtras(extras.map((item,i)=>i===index?{...item,description:event.target.value}:item))} /></Field>
+                <Field label="Amount (LKR)" required><Input type="number" min="0.01" max="1000000" step="0.01" required value={row.amount}
+                  onChange={event=>setExtras(extras.map((item,i)=>i===index?{...item,amount:event.target.value}:item))} /></Field>
+                <Button type="button" variant="ghost" size="small" onClick={()=>setExtras(extras.filter((_,i)=>i!==index))}>Remove</Button>
+              </div>)}
+            </section>}
+            {canReadCompensation && !isAbsent && production.isFetching && <small role="status">Checking production earnings…</small>}
+            {production.isError && <ErrorState error={production.error} onRetry={()=>void production.refetch()} />}
+            {!isAbsent && canReadCompensation && productionTotal > 0 && <Card className="work-production">
               <div>
-                <Field label="Covered by production (LKR)" error={coverError} hint={'Auto · ' + money(autoCover)}>
-                  <Input type="number" min="0" max={autoCover} step="0.01" value={coverInput ?? autoCover}
-                    onChange={event => setCoverInput(event.target.value)} />
+                <span>Production earnings</span>
+                <strong>{money(productionTotal)}</strong>
+                {productionRows.map(row => <small className="table-subtext" key={row.source_id}>
+                  {row.description} · {quantity(row.quantity, 3)} kg{row.daily_target_kg ? ' of ' + quantity(row.daily_target_kg, 3) + ' kg' : ''} · {money(row.amount)}
+                </small>)}
+                {savedProduction > 0 && <small className="table-subtext">Includes previously linked earnings of {money(savedProduction)}</small>}
+              </div>
+              {canCover && <>
+                <div>
+                  <span>Target at {quantity(targetPercent, 2)}%</span>
+                  <strong>{targetMoney(grossTarget)}</strong>
+                </div>
+                <div>
+                  <Field label="Covered by production (LKR)" error={coverError} hint={'Auto · ' + money(autoCover)}>
+                    <Input type="number" min="0" max={autoCover} step="0.01" value={coverInput ?? autoCover}
+                      onChange={event => setCoverInput(event.target.value)} />
+                  </Field>
+                  {coverInput !== null && <Button type="button" variant="ghost" size="small" onClick={() => setCoverInput(null)}>Use auto</Button>}
+                </div>
+                <div aria-live="polite">
+                  <span>Remaining daily target</span>
+                  <strong>{targetMoney(targetAmount)}</strong>
+                  <small className="table-subtext">Production is paid separately in full. Only this balance is added as Daily Target.</small>
+                </div>
+              </>}
+            </Card>}
+            <details className="work-notes" open={!!(record?.activity || record?.notes || form.formState.errors.activity || form.formState.errors.notes)}>
+              <summary>Activity and notes</summary>
+              <div className="work-fields">
+                <Field label="Daily work / activity" error={form.formState.errors.activity?.message}>
+                  <Textarea rows={2} placeholder="Example: Grinding 60 pcs" {...form.register('activity')} />
                 </Field>
-                {coverInput !== null && <Button type="button" variant="ghost" size="small" onClick={() => setCoverInput(null)}>Use auto</Button>}
+                <Field label="Notes" error={form.formState.errors.notes?.message}>
+                  <Textarea rows={2} {...form.register('notes')} />
+                </Field>
               </div>
-              <div aria-live="polite">
-                <span>Remaining Daily Target</span>
-                <strong>{targetMoney(targetAmount)}</strong>
-                <small className="table-subtext">Production is paid separately in full. Only this balance is added as Daily Target.</small>
-              </div>
-            </>}
-          </Card>}
-          <Field label="Daily work / activity" className="daily-target-note">
-            {canViewOtPay && !!employeeId && <strong aria-live="polite">Daily Full Amount · {targetMoney(fullAmount)}</strong>}
-            <Textarea rows={2} placeholder="Example: Grinding 60 pcs" {...form.register('activity')} />
-          </Field>
-          <Field label="Notes" className="daily-target-note">
-            <Textarea rows={2} {...form.register('notes')} />
-          </Field>
+            </details>
           </>}
           {needsReason && (!showManual || !adjustment) && <Field label="Reason for correction" required error={form.formState.errors.attendance_reason?.message}>
             <Input maxLength={500} {...form.register('attendance_reason')} />
           </Field>}
-          <p className="daily-shift-caption">
-            Day Shift {timeInputValue(shift.day_start)}–{timeInputValue(shift.day_end)} · Night Shift{' '}
-            {timeInputValue(shift.night_start)}–{timeInputValue(shift.night_end)} next day
-          </p>
+          {attendanceRecord?.target_pending && <Card><strong>Daily target review required</strong><p>Enter the actual performance percentage and save the correction.</p></Card>}
+          {settingsUnavailable && <Card>Attendance settings are unavailable. Reload settings before recording work.</Card>}
+          {recordEmployeeQuery.isError && <ErrorState error={recordEmployeeQuery.error} onRetry={() => void recordEmployeeQuery.refetch()} />}
+          {existingAttendance.isError && <ErrorState error={existingAttendance.error} onRetry={() => void existingAttendance.refetch()} />}
+          {modern && !isAbsent && shiftQuery.isError && <ErrorState error={shiftQuery.error} onRetry={() => void shiftQuery.refetch()} />}
+          {modern && !isAbsent && rosterAssignment.isError && <ErrorState error={rosterAssignment.error} onRetry={() => void rosterAssignment.refetch()} />}
+          {modern && rules.isError && <ErrorState error={rules.error} onRetry={() => void rules.refetch()} />}
+          {onAdvance && activeEmployee && <label className="work-check">
+              <input type="checkbox" checked={recordAdvance} onChange={(event) => setRecordAdvance(event.target.checked)} />
+              Record a salary advance for this employee and date after saving
+          </label>}
         </div>
-        {attendanceRecord?.target_pending && <Card><strong>Daily target review required</strong><p>Enter the actual performance percentage and save the correction.</p></Card>}
-        {settingsUnavailable && <Card>Attendance settings are unavailable. Reload settings before recording work.</Card>}
-        {recordEmployeeQuery.isError && <ErrorState error={recordEmployeeQuery.error} onRetry={() => void recordEmployeeQuery.refetch()} />}
-        {existingAttendance.isError && <ErrorState error={existingAttendance.error} onRetry={() => void existingAttendance.refetch()} />}
-        {modern && !isAbsent && shiftQuery.isError && <ErrorState error={shiftQuery.error} onRetry={() => void shiftQuery.refetch()} />}
-        {modern && !isAbsent && rosterAssignment.isError && <ErrorState error={rosterAssignment.error} onRetry={() => void rosterAssignment.refetch()} />}
-        {modern && rules.isError && <ErrorState error={rules.error} onRetry={() => void rules.refetch()} />}
-        {prefill && <Badge tone={prefill.punchIds ? "success" : "warning"}>{prefill.punchIds ? "Fingerprint times" : "Manual entry · Verify missing times before saving"}</Badge>}
-        {onAdvance && activeEmployee && <Field label="Salary advance">
-          <label className="daily-attendance-toggle">
-            <input type="checkbox" checked={recordAdvance} onChange={(event) => setRecordAdvance(event.target.checked)} />
-            Record a salary advance for this employee and date after saving
-          </label>
-        </Field>}
-        {modern && <Card>
-          {choice === 'no_pay' || (choice === 'absent' && absenceNotice === false)
-            ? <strong>No Pay · {money(rule.no_pay_rate)}</strong>
-            : choice === 'absent'
-              ? <strong>{absenceNotice === undefined ? 'Select notice' : activeEmployee?.employment_type?.trim().toLowerCase() === 'permanent'
-                ? 'Check available annual leave on save' : 'No Pay · ' + money(rule.no_pay_rate) + ' until covered'}</strong>
-              : <strong>{formatDuration(attendancePreview.late)} late{rule.monthly_late_allowance ? ' · '+formatDuration(allowanceCovered)+' covered by monthly allowance' : ''} · {formatDuration(attendancePreview.blocks * rule.rounding_minutes)} deductible
-                {' · '}{attendancePreview.blocks === 0 ? money(0) : lateDeduction === null ? historicalDate ? 'Historical salary verified on save' : 'Basic salary needs review' : money(lateDeduction)}</strong>}
-        </Card>}
-        {!(modern && isAbsent) && <div className="daily-target-summary">
-          <Card>
-            <span>Attendance</span>
-            <strong>
-              {isAbsent
-                ? 'Absent'
-                : modern ? (attendancePreview.late ? 'Late' : 'Present') : inTime && clockMinutes(inTime) > clockMinutes(shift.day_start)
-                  ? 'Late'
-                  : 'Present'}
-            </strong>
-          </Card>
-          <Card>
-            <span>Total Hours</span>
-            <strong>{quantity(worked.total, 2)}h</strong>
-          </Card>
-          <Card>
-            <span>Day Hours</span>
-            <strong>{quantity(worked.day, 2)}h</strong>
-          </Card>
-          <Card>
-            <span>{modern ? 'Auto OT' : 'Overtime Hours'}</span>
-            <strong>{quantity(worked.ot, 2)}h</strong>
-            {mealMinutes > 0 && <small>Meal break · {formatDuration(mealMinutes)} deducted</small>}
-            {modern && !otOnly && validTimes && <small>Before shift {quantity(Math.max(0,Math.min(timeline.departure,timeline.start)-timeline.arrival)/60,2)}h · After shift {quantity(Math.max(0,timeline.departure-Math.max(timeline.arrival,timeline.end))/60,2)}h</small>}
-            {showManual && <Field label="Manual OT (Hours)" error={otError}>
-              <Input type="text" placeholder="+1.5 or -1" value={manualHours}
-                onChange={(event) => setManualHours(event.target.value)} />
-            </Field>}
-            {showManual && !!adjustment && <Field label="Adjustment reason" required error={form.formState.errors.attendance_reason?.message}>
-              <Input maxLength={500} {...form.register('attendance_reason')} />
-            </Field>}
-            {!canAdjustOt && !!adjustment && <span>Manual OT {quantity(adjustment / 60, 2)}h</span>}
-            {modern && otEnabled && <strong aria-live="polite">
-              Final OT {otError ? '—' : quantity(finalMinutes / 60, 2) + 'h'}
-            </strong>}
-          </Card>
-          {showOtPay && <Card className="daily-ot-pay" aria-live="polite">
-            {otPricing.isError ? <ErrorState error={otPricing.error} onRetry={() => void otPricing.refetch()} /> : <>
-              <div>
-                <span>OT Rate</span>
-                <strong>{otPricing.isFetching ? 'Loading…' : otPay ? money(otPay.rate) : '—'}</strong>
-              </div>
-              <div>
-                <span>Total OT Amount</span>
-                <strong>{otPay ? money(otPay.amount) : '—'}</strong>
-                {otPay && otPay.rate === 0 && (modern ? finalMinutes : worked.ot) > 0 &&
-                  <small>Check the OT rate or salary effective on this date.</small>}
-              </div>
-              {modern && otTargetRate != null && <div>
-                <span>OT Target · {quantity(finalMinutes / 60, 2)}h × {money(otTargetRate)}</span>
-                <strong>{money(otTargetAmount)}</strong>
-                <span>Total OT earnings</span>
-                <strong>{otPay ? money(otPay.amount + otTargetAmount) : '—'}</strong>
-              </div>}
-            </>}
-          </Card>}
-          {incentive != null && <Card>
-            <span>Monthly Incentive</span>
-            <strong>{targetMoney(numberValue(incentive))}</strong>
-          </Card>}
-          <Card>
-            <span>Hourly Target</span>
-            <strong>{targetMoney(hourlyTarget)}</strong>
-          </Card>
-          {!otOnly && <>
-          <Card>
-            <span>{quantity(targetHours, 2)}-hour Daily Target</span>
-            <strong>{targetMoney(dailyTarget)}</strong>
-          </Card>
-          <Card>
-            <span>Daily Target Amount</span>
-            <strong>{targetMoney(targetAmount)}</strong>
-          </Card></>}
-        </div>}
+        <aside className="work-preview" aria-label="Work summary">
+          <div className="work-preview-head">
+            <h3>Work summary</h3>
+            {!isAbsent && <button type="button" aria-expanded={summaryExpanded} aria-controls="work-breakdown"
+              onClick={() => setSummaryExpanded(!summaryExpanded)}>{summaryExpanded ? 'Hide details' : 'Show details'}</button>}
+          </div>
+          {canViewOtPay && !!employeeId && !isAbsent &&
+            <strong className="work-total" aria-live="polite">Daily full amount · {targetMoney(fullAmount)}</strong>}
+          <div id="work-breakdown" className={isAbsent || summaryExpanded ? 'is-expanded' : ''}>
+            {modern && <Card>
+              {choice === 'no_pay' || (choice === 'absent' && absenceNotice === false)
+                ? <strong>No Pay · {money(rule.no_pay_rate)}</strong>
+                : choice === 'absent'
+                  ? <strong>{absenceNotice === undefined ? 'Select notice' : activeEmployee?.employment_type?.trim().toLowerCase() === 'permanent'
+                    ? 'Check available annual leave on save' : 'No Pay · ' + money(rule.no_pay_rate) + ' until covered'}</strong>
+                  : <strong>{formatDuration(attendancePreview.late)} late{rule.monthly_late_allowance ? ' · '+formatDuration(allowanceCovered)+' covered by monthly allowance' : ''} · {formatDuration(attendancePreview.blocks * rule.rounding_minutes)} deductible
+                    {' · '}{attendancePreview.blocks === 0 ? money(0) : lateDeduction === null ? historicalDate ? 'Historical salary verified on save' : 'Basic salary needs review' : money(lateDeduction)}</strong>}
+            </Card>}
+            {!(modern && isAbsent) && <div className="work-metrics">
+              <Card>
+                <span>Attendance</span>
+                <strong>
+                  {isAbsent
+                    ? 'Absent'
+                    : modern ? (attendancePreview.late ? 'Late' : 'Present') : inTime && clockMinutes(inTime) > clockMinutes(shift.day_start)
+                      ? 'Late'
+                      : 'Present'}
+                </strong>
+              </Card>
+              <Card>
+                <span>Total hours</span>
+                <strong>{quantity(worked.total, 2)}h</strong>
+              </Card>
+              <Card>
+                <span>Day hours</span>
+                <strong>{quantity(worked.day, 2)}h</strong>
+              </Card>
+              <Card>
+                <span>{modern ? 'Auto OT' : 'Overtime Hours'}</span>
+                <strong>{quantity(worked.ot, 2)}h</strong>
+                {mealMinutes > 0 && <small>Meal break · {formatDuration(mealMinutes)} deducted</small>}
+                {modern && !otOnly && validTimes && <small>Before shift {quantity(Math.max(0,Math.min(timeline.departure,timeline.start)-timeline.arrival)/60,2)}h · After shift {quantity(Math.max(0,timeline.departure-Math.max(timeline.arrival,timeline.end))/60,2)}h</small>}
+                {!canAdjustOt && !!adjustment && <span>Manual OT {quantity(adjustment / 60, 2)}h</span>}
+                {modern && otEnabled && <strong aria-live="polite">
+                  Final OT {otError ? '—' : quantity(finalMinutes / 60, 2) + 'h'}
+                </strong>}
+              </Card>
+              {(!otOnly || showOtPay) && <h3>Earnings</h3>}
+              {showOtPay && <Card className="work-pay" aria-live="polite">
+                {otPricing.isError ? <ErrorState error={otPricing.error} onRetry={() => void otPricing.refetch()} /> : <>
+                  <div>
+                    <span>OT rate</span>
+                    <strong>{otPricing.isFetching ? 'Loading…' : otPay ? money(otPay.rate) : '—'}</strong>
+                  </div>
+                  <div>
+                    <span>Total OT amount</span>
+                    <strong>{otPay ? money(otPay.amount) : '—'}</strong>
+                    {otPay && otPay.rate === 0 && (modern ? finalMinutes : worked.ot) > 0 &&
+                      <small>Check the OT rate or salary effective on this date.</small>}
+                  </div>
+                  {modern && otTargetRate != null && <div>
+                    <span>OT target · {quantity(finalMinutes / 60, 2)}h × {money(otTargetRate)}</span>
+                    <strong>{money(otTargetAmount)}</strong>
+                    <span>Total OT earnings</span>
+                    <strong>{otPay ? money(otPay.amount + otTargetAmount) : '—'}</strong>
+                  </div>}
+                </>}
+              </Card>}
+              {!otOnly && incentive != null && <Card>
+                <span>Monthly incentive</span>
+                <strong>{targetMoney(numberValue(incentive))}</strong>
+              </Card>}
+              {!otOnly && <>
+              <Card>
+                <span>Hourly target</span>
+                <strong>{targetMoney(hourlyTarget)}</strong>
+                {incentive != null && <small>Monthly incentive ÷ 200</small>}
+              </Card>
+              <Card>
+                <span>{quantity(targetHours, 2)}-hour daily target</span>
+                <strong>{targetMoney(dailyTarget)}</strong>
+              </Card>
+              <Card>
+                <span>Daily target amount</span>
+                <strong>{targetMoney(targetAmount)}</strong>
+              </Card></>}
+            </div>}
+            {allowExtra && extras.length > 0 && <div className="work-line">Allowances <strong>{money(allowance)}</strong></div>}
+            {canReadCompensation && !isAbsent && productionTotal > 0 && <div className="work-line">Production <strong>{money(productionTotal)}</strong></div>}
+          </div>
+        </aside>
       </form>
     </Dialog>
   )
