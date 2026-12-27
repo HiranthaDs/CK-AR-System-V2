@@ -50,6 +50,7 @@ import {
 } from '../lib/format'
 import { downloadPayrollExcel } from '../lib/payrollReportExport'
 import { payrollWhatsAppMessage } from '../lib/payrollMessage'
+import { normalizePayrollType, paysheetSummary, paysheetSummaryRows } from '../lib/paysheetSummary'
 import { sharePayrollPaysheetPdf } from '../lib/payrollPaysheetPdf'
 import { normalizeWhatsAppPhone } from '../lib/salesInvoice'
 import type {
@@ -5674,11 +5675,30 @@ type DetailedPayrollLine = PayrollLine & {
   date?: string | null
 }
 
-function normalizePayrollType(line: PayrollLine) {
-  return String(line.earning_type ?? line.type ?? '')
-    .trim()
-    .toLowerCase()
-    .replace(/[\s-]+/g, '_')
+function paysheetPaper(value: string | null) {
+  return value === 'thermal' || value === 'a5' ? value : 'a4'
+}
+
+function CompactPayLines({ title, lines }: { title: string; lines: PayrollLine[] }) {
+  const totals = new Map<string, number>()
+  for (const line of lines) {
+    const type = normalizePayrollType(line)
+    const label = type && !type.startsWith('other_')
+      ? titleCase(type).replace(/\b(epf|etf|ot)\b/gi, value => value.toUpperCase())
+      : payrollDetailLabel(line)
+    totals.set(label, (totals.get(label) ?? 0) + numberValue(line.amount))
+  }
+  return (
+    <table className="ps-print-table">
+      <thead><tr><th>{title}</th><th className="num">Amount</th></tr></thead>
+      <tbody>
+        {Array.from(totals, ([label, amount]) => (
+          <tr key={label}><td>{label}</td><td className="num">{money(amount)}</td></tr>
+        ))}
+        {!totals.size && <tr><td colSpan={2}>None recorded</td></tr>}
+      </tbody>
+    </table>
+  )
 }
 
 function payrollDetailKind(line: PayrollLine): 'earning' | 'deduction' | 'contribution' {
@@ -5850,7 +5870,7 @@ export function EmployeePayrollProfileDialog({
   const toast = useToast()
   const [selectedMonth, setSelectedMonth] = useState(() => payroll?.salary_month ?? localIsoMonth())
   const [section, setSection] = useState<PaysheetSection>('overview')
-  const [paper, setPaper] = useState<'a4' | 'thermal'>(() => localStorage.getItem('paysheet-paper') === 'thermal' ? 'thermal' : 'a4')
+  const [paper, setPaper] = useState(() => paysheetPaper(localStorage.getItem('paysheet-paper')))
 
   const employeeId = payroll?.employee_id ?? ''
 
@@ -5975,27 +5995,19 @@ export function EmployeePayrollProfileDialog({
   const epfNumber = employee.epf_no?.trim() || ''
   const etfReference = employee.etf_ref?.trim() || ''
 
-  const employeeEpfAmount = deductions
-    .filter(
-      (line) =>
-        ['employee_epf', 'epf_employee'].includes(normalizePayrollType(line)) ||
-        normalizePayrollType(line).includes('employee_epf'),
-    )
-    .reduce((sum, line) => sum + numberValue(line.amount), 0)
-  const employerEpfAmount = contributions
-    .filter(
-      (line) =>
-        ['employer_epf', 'epf_employer'].includes(normalizePayrollType(line)) ||
-        normalizePayrollType(line).includes('employer_epf'),
-    )
-    .reduce((sum, line) => sum + numberValue(line.amount), 0)
-  const employerEtfAmount = contributions
-    .filter(
-      (line) =>
-        ['employer_etf', 'etf_employer'].includes(normalizePayrollType(line)) ||
-        normalizePayrollType(line).includes('employer_etf'),
-    )
-    .reduce((sum, line) => sum + numberValue(line.amount), 0)
+  const summaryRows = paysheetSummaryRows(paysheetSummary(details))
+  const summaryTable = (
+    <table className="ps-print-table ps-funds" aria-label="Overtime and EPF / ETF">
+      <tbody>
+        {summaryRows.map(([left, leftValue, right, rightValue]) => (
+          <tr key={left}>
+            <td>{left}</td><td className="num"><strong>{leftValue}</strong></td>
+            <td>{right}</td><td className="num"><strong>{rightValue}</strong></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
 
   const payments: MonthlyPaysheetPayment[] = monthlyPayrolls.flatMap((row) =>
     (row.payroll_payments ?? []).map((payment) => ({
@@ -6155,16 +6167,19 @@ export function EmployeePayrollProfileDialog({
           .paysheet-summary-strip { grid-template-columns: 1fr 1fr; }
         }
 
+        .ps-funds .num { text-align: right; white-space: nowrap; }
+        .ps-funds td:nth-child(3) { border-left: 1px solid #dfe3e9; }
         @media print {
-          ${paper === "a4" ? "@page { size: A4 portrait; margin: 8mm 9mm 9mm; }" : "@page { size: auto; margin: 2mm; }"}
+          ${paper === 'a5' ? '@page { size: A5 landscape; margin: 6mm; }' : paper === "a4" ? "@page { size: A4 portrait; margin: 8mm 9mm 9mm; }" : "@page { size: auto; margin: 2mm; }"}
           html, body { background: #fff !important; }
-          body * { visibility: hidden !important; }
+          /* Remove the scrolling dialog and background page from the print layout. */
+          body:has(.paysheet-window) { overflow: visible !important; }
+          body :has(.paysheet-window), body .paysheet-window { display: contents !important; }
+          body :not(:has(.paysheet-window), .paysheet-window, .paysheet-window *) { display: none !important; }
           .paysheet-print-document, .paysheet-print-document * { visibility: visible !important; }
           .paysheet-print-document {
             display: block !important;
-            position: absolute !important;
-            left: 0 !important;
-            top: 0 !important;
+            position: static !important;
             width: 100% !important;
             margin: 0 !important;
             padding: 0 !important;
@@ -6228,6 +6243,13 @@ export function EmployeePayrollProfileDialog({
           .ps-print-accounting { font-size: 7.4pt; }
           .no-print, .paysheet-window > :not(.paysheet-print-document) { display: none !important; }
           .paysheet-print-document.thermal { width: 72mm !important; font-size: 9pt !important; }
+          .a5 .ps-print-header { margin-bottom: 2mm; padding-bottom: 2mm; overflow-wrap: anywhere; }
+          .a5 .ps-print-title { font-size: 14pt; }
+          .a5 .ps-print-summary { margin-bottom: 2mm; }
+          .a5 .ps-print-summary-card strong { font-size: 9pt; }
+          .a5 .ps-print-table { font-size: 8pt; }
+          .a5 .ps-print-table td { padding: 1mm 1.5mm; overflow-wrap: anywhere; }
+          .ps-funds { margin-bottom: 2mm; break-inside: avoid; }
           .thermal .ps-print-title { font-size: 14pt; }
           .thermal .ps-print-header { display: block; text-align: center; }
           .thermal .ps-print-header span { overflow-wrap: anywhere; }
@@ -6266,11 +6288,12 @@ export function EmployeePayrollProfileDialog({
               </Button>
               <Field label="Paper size">
                 <select className="input" value={paper} onChange={event => {
-                  const format = event.target.value === 'thermal' ? 'thermal' : 'a4'
+                  const format = paysheetPaper(event.target.value)
                   setPaper(format)
                   localStorage.setItem('paysheet-paper', format)
                 }}>
                   <option value="a4">A4</option>
+                  <option value="a5">A5 landscape</option>
                   <option value="thermal">Thermal 80 mm</option>
                 </select>
               </Field>
@@ -6408,6 +6431,8 @@ export function EmployeePayrollProfileDialog({
                 </Field>
               </div>
 
+              <SectionTitle title="Overtime and EPF / ETF" />
+              <TableWrap>{summaryTable}</TableWrap>
               <SectionTitle
                 title="Payroll records in this month"
                 description="Every active payroll posting used to build this monthly paysheet."
@@ -6710,6 +6735,13 @@ export function EmployeePayrollProfileDialog({
               <h2>Attendance summary</h2>
               {attendanceSummary.map(([label,value]) => <div className="thermal-row" key={label}><span>{label}</span><strong>{Number(value.toFixed(2))}</strong></div>)}
             </section>}
+            <h2>Overtime and EPF / ETF</h2>
+            {summaryRows.map(([left, leftValue, right, rightValue]) => (
+              <div key={left}>
+                <div className="thermal-row"><span>{left}</span><strong>{leftValue}</strong></div>
+                <div className="thermal-row"><span>{right}</span><strong>{rightValue}</strong></div>
+              </div>
+            ))}
             {[
               { title: 'Earnings', lines: earnings },
               { title: 'Deductions', lines: deductions },
@@ -6732,11 +6764,11 @@ export function EmployeePayrollProfileDialog({
             <div className="ps-print-note">Confidential employee payroll</div>
           </div>
         ) : hasMonthlyPayroll ? (
-          <div className="paysheet-print-document" aria-hidden="true">
+          <div className={`paysheet-print-document ${paper}`} aria-hidden="true">
             <div className="ps-print-shell">
               <header className="ps-print-header">
                 <div>
-                  <div className="ps-print-kicker">Confidential employee payroll</div>
+                  <div className="ps-print-kicker">{companyName} · Confidential</div>
                   <h1 className="ps-print-title">Monthly Paysheet</h1>
                   <div className="ps-print-subtitle">
                     {employeeDisplayName} · {employeeNumber}
@@ -6754,6 +6786,7 @@ export function EmployeePayrollProfileDialog({
                 </div>
               </header>
 
+              {paper === 'a4' && <>
               <section className="ps-print-employee">
                 <div className="ps-print-cell">
                   <label>Employee</label>
@@ -6799,6 +6832,7 @@ export function EmployeePayrollProfileDialog({
                   {attendanceSummary.map(([label,value]) => <div className="ps-print-cell" key={label}><label>{label}</label><strong>{Number(value.toFixed(2))}</strong></div>)}
                 </div>
               </section>}
+              </>}
               <section className="ps-print-summary">
                 <div className="ps-print-summary-card">
                   <span>Gross earnings</span>
@@ -6822,6 +6856,13 @@ export function EmployeePayrollProfileDialog({
                 </div>
               </section>
 
+              {summaryTable}
+              {paper === 'a5' ? (
+                <section className="ps-print-two-col">
+                  <CompactPayLines title="Earnings & additions" lines={earnings} />
+                  <CompactPayLines title="Employee deductions" lines={deductions} />
+                </section>
+              ) : <>
               <section className="ps-print-section">
                 <div className="ps-print-section-header">
                   <h2>Earnings & additions</h2>
@@ -6920,18 +6961,6 @@ export function EmployeePayrollProfileDialog({
                   <table className="ps-print-table">
                     <tbody>
                       <tr>
-                        <td>Employee EPF</td>
-                        <td className="num">{money(employeeEpfAmount)}</td>
-                      </tr>
-                      <tr>
-                        <td>Employer EPF</td>
-                        <td className="num">{money(employerEpfAmount)}</td>
-                      </tr>
-                      <tr>
-                        <td>Employer ETF</td>
-                        <td className="num">{money(employerEtfAmount)}</td>
-                      </tr>
-                      <tr>
                         <td>Employer contributions</td>
                         <td className="num">{money(contributionsTotal)}</td>
                       </tr>
@@ -7016,6 +7045,7 @@ export function EmployeePayrollProfileDialog({
                 </section>
               ) : null}
 
+              </>}
               <div className="ps-print-note">
                 {monthLabel(selectedMonth)} · {employeeDisplayName} · Payroll accounting detail remains available in the
                 system record.

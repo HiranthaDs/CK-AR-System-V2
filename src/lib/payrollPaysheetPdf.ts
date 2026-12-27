@@ -1,5 +1,6 @@
 import type { Employee, Payroll, PayrollLine } from '../types/api'
 import { money, monthLabel, numberValue, shortDate, titleCase } from './format'
+import { paysheetSummary, paysheetSummaryRows } from './paysheetSummary'
 import { addBrandLogo } from './brand'
 
 export interface PayrollPaysheetPdfInput {
@@ -89,6 +90,16 @@ export async function createPayrollPaysheetPdfBlob(input: PayrollPaysheetPdfInpu
     headStyles: { fillColor: [36, 87, 214], textColor: [255, 255, 255], fontStyle: 'bold' },
   })
   let cursorY = ((document as AutoTableDocument).lastAutoTable?.finalY ?? 75) + 8
+
+  autoTable(document, {
+    startY: cursorY,
+    margin: { left: margin, right: margin },
+    body: paysheetSummaryRows(paysheetSummary(details)).map(row => [...row]),
+    theme: 'grid',
+    styles: { fontSize: 8, cellPadding: 2 },
+    columnStyles: { 1: { halign: 'right', fontStyle: 'bold' }, 3: { halign: 'right', fontStyle: 'bold' } },
+  })
+  cursorY = ((document as AutoTableDocument).lastAutoTable?.finalY ?? cursorY) + 7
 
   if (input.attendanceSummary?.length) {
     autoTable(document, {
