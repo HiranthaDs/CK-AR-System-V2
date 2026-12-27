@@ -3735,6 +3735,18 @@ function DailyWorkDialog({
             {!isAbsent && <button type="button" aria-expanded={summaryExpanded} aria-controls="work-breakdown"
               onClick={() => setSummaryExpanded(!summaryExpanded)}>{summaryExpanded ? 'Hide details' : 'Show details'}</button>}
           </div>
+          {modern && !isAbsent && special && <div className="work-ot-policy" aria-live="polite">
+            <div className="row-actions">
+              <Badge tone={special.factor === 2 ? 'warning' : 'info'}>
+                {special.factor === 2 ? '2× Double OT' : special.factor+'× OT'}
+              </Badge>
+              <strong>{savedPolicy ? attendanceRecord?.template_label : namedTemplate?.name}</strong>
+            </div>
+            <span>{special.mode === 'full' ? 'Full day OT' : 'Half day OT'} · {special.basis === 'basic' ? 'Basic hourly rate' : 'Employee OT rate'} · {special.target}× OT target</span>
+            {otPay && finalMinutes > 0 && <strong>
+              {formatDuration(finalMinutes)} × {money(otPay.rate)} = {money(otPay.amount)}
+            </strong>}
+          </div>}
           {canViewOtPay && !!employeeId && !isAbsent &&
             <strong className="work-total" aria-live="polite">Daily full amount · {targetMoney(fullAmount)}</strong>}
           <div id="work-breakdown" className={isAbsent || summaryExpanded ? 'is-expanded' : ''}>

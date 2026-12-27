@@ -237,6 +237,56 @@ describe('permission-scoped workspace access', () => {
     })))
   })
 
+  it('shows double holiday pay in the collapsed Work summary without doubling the target', async () => {
+    const user = userEvent.setup()
+    const staff = {
+      id: '00000000-0000-4000-8000-000000000002', employee_no: 'CK004', name: 'Test Worker',
+      shift: 'Day', monthly_incentive: 0,
+    }
+    vi.spyOn(api, 'get').mockImplementation(path => Promise.resolve(path === '/attendance/ot-rate'
+      ? { rate: 700, bands: [] } : path === '/employees/' + staff.id
+        ? { id: staff.id, name: staff.name, shift: 'Day', hourly_target: 25 } : {
+        user_id: 'authenticated-user', active_company_id: '00000000-0000-4000-8000-000000000001',
+        active_company_code: 'CK', active_company_name: 'CK Plastics', is_super_admin: false,
+        role_codes: ['payroll'], permission_codes: ['employees.read', 'employees.write', 'attendance.supervise', 'payroll.read'],
+      }))
+    const lists: Record<string, unknown[]> = {
+      '/employees': [staff], '/attendance/settings': [{ mode: 'payroll', effective_date: '2020-01-01' }],
+      '/shift-settings': [{ day_start: '08:00', day_end: '17:00', night_start: '17:00', night_end: '08:00' }],
+    }
+    vi.spyOn(api, 'list').mockImplementation((path, query) => {
+      const items = path === '/attendance/roster' && query?.effective && String(query.from_date).endsWith('-12-25')
+        ? [{scheduled_shift:'day',holiday_template:{
+          name:'Christmas',shift:'day',start:'08:00',end:'17:00',
+          policy:{ot_enabled:true,special_ot:{mode:'full',factor:2,basis:'employee',target:1}},
+        }}] : lists[path] ?? []
+      return Promise.resolve({items,page:1,page_size:25,total:items.length,pages:1})
+    })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={['/ck/employees']}><ToastProvider>
+      <Routes><Route path="/:companyCode" element={<AppShell />}><Route path="employees" element={<EmployeesPage />} /></Route></Routes>
+    </ToastProvider></MemoryRouter></QueryClientProvider>)
+    await user.click(await screen.findByRole('tab', { name: 'Attendance' }))
+    await user.click(await screen.findByRole('button',{name:'Record Daily Work'}))
+    const form = within(await screen.findByRole('dialog'))
+    const date = form.getByLabelText<HTMLInputElement>(/Work date/)
+    const year = date.value.slice(0,4)
+    fireEvent.change(date,{target:{value:year+'-12-25'}})
+    await user.click(form.getByRole('combobox',{name:'Employee'}))
+    await user.click(await screen.findByRole('option',{name:/Test Worker/}))
+    const summary = within(form.getByRole('complementary',{name:'Work summary'}))
+    const badge = await summary.findByText('2× Double OT')
+    expect(badge.closest('#work-breakdown')).toBeNull()
+    expect(summary.getByText('Christmas')).toBeVisible()
+    expect(summary.getByText(/Full day OT · Employee OT rate · 1× OT target/)).toBeVisible()
+    expect(await summary.findByText(/8h × .*700\.00 = .*5,600\.00/)).toBeVisible()
+    await user.selectOptions(form.getByLabelText(/^Attendance/),'absent')
+    expect(summary.queryByText('2× Double OT')).toBeNull()
+    await user.selectOptions(form.getByLabelText(/^Attendance/),'present')
+    fireEvent.change(date,{target:{value:year+'-12-26'}})
+    await waitFor(()=>expect(summary.queryByText('2× Double OT')).toBeNull())
+  })
+
   it('submits signed OT and removes present-only fields when switching to Absent or No Pay', async () => {
     const user = userEvent.setup()
     const staff = {

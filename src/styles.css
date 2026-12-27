@@ -6466,6 +6466,17 @@ tbody tr:hover {
   gap: 8px;
 }
 .work-preview-head button { display: none; }
+.work-ot-policy {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.work-ot-policy > span { color: var(--muted); }
+.work-ot-policy .row-actions { flex-wrap: wrap; justify-content: flex-start; }
 .work-total {
   display: block;
   background: var(--primary);
