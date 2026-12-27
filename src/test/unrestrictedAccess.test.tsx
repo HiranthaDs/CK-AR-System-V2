@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -162,6 +162,50 @@ describe('permission-scoped workspace access', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('The Supabase ERP schema update is not deployed.')
     expect(screen.queryByRole('button', { name: 'Setup' })).not.toBeInTheDocument()
     expect(list.mock.calls.some(([path]) => path === '/attendance/fingerprint/settings')).toBe(false)
+  })
+
+  it('submits signed OT and removes present-only fields when switching to Absent or No Pay', async () => {
+    const user = userEvent.setup()
+    const staff = { id: '00000000-0000-4000-8000-000000000002', employee_no: 'CK004', name: 'Test Worker', shift: 'Day' }
+    vi.spyOn(api, 'get').mockResolvedValue({
+      user_id: 'authenticated-user', active_company_id: '00000000-0000-4000-8000-000000000001',
+      active_company_code: 'CK', active_company_name: 'CK Plastics', is_super_admin: false,
+      role_codes: ['payroll'], permission_codes: ['employees.read', 'employees.write', 'attendance.supervise'],
+    })
+    const lists: Record<string, unknown[]> = {
+      '/employees': [staff], '/attendance/settings': [{ mode: 'payroll', effective_date: '2020-01-01' }],
+      '/shift-settings': [{ day_start: '08:00', day_end: '17:00', night_start: '17:00', night_end: '08:00' }],
+    }
+    vi.spyOn(api, 'list').mockImplementation(path => Promise.resolve({
+      items: lists[path] ?? [], page: 1, page_size: 25, total: lists[path]?.length ?? 0, pages: 1,
+    }))
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ ok: true })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={['/ck/employees']}><ToastProvider>
+      <Routes><Route path="/:companyCode" element={<AppShell />}><Route path="employees" element={<EmployeesPage />} /></Route></Routes>
+    </ToastProvider></MemoryRouter></QueryClientProvider>)
+    await user.click(await screen.findByRole('tab', { name: 'Attendance' }))
+    for (const choice of ['present', 'absent', 'no_pay']) {
+      await user.click(await screen.findByRole('button', { name: 'Record Daily Work' }))
+      const form = within(await screen.findByRole('dialog'))
+      await user.click(form.getByRole('combobox', { name: 'Employee' }))
+      await user.click(await screen.findByRole('option', { name: /Test Worker/ }))
+      fireEvent.change(form.getByLabelText(/In Time/), { target: { value: '06:00' } })
+      fireEvent.change(form.getByLabelText(/Out Time/), { target: { value: '22:00' } })
+      await user.type(form.getByLabelText(/Manual OT/), '-1')
+      expect(form.getByText('Final OT 6h')).toBeInTheDocument()
+      if (choice !== 'present') await user.selectOptions(form.getByLabelText(/^Attendance/), choice)
+      if (choice === 'absent') await user.selectOptions(form.getByLabelText(/Was the absence reported/), 'true')
+      await user.click(form.getByRole('button', { name: 'Save Daily Work' }))
+      await waitFor(() => expect(post).toHaveBeenCalledWith('/daily-work', expect.objectContaining({ attendance_choice: choice })))
+      const payload = JSON.parse(JSON.stringify(post.mock.calls.at(-1)?.[1])) as Record<string, unknown>
+      if (choice === 'present') expect(payload).toMatchObject({ scheduled_shift: 'day', manual_ot_minutes: -60 })
+      else {
+        expect(payload).toMatchObject({ is_absent: true, target_hours: 0, target_percent: 0 })
+        expect(payload.absence_notice).toBe(choice === 'absent' ? true : undefined)
+        for (const key of ['scheduled_shift','in_time','out_time','manual_ot_minutes','punch_ids']) expect(payload).not.toHaveProperty(key)
+      }
+    }
   })
 
   it('reactivates an inactive employee through the existing editor and clears the previous left date', async () => {

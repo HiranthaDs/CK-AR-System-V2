@@ -27,6 +27,19 @@ describe('Node request validation', () => {
     expectValidation(() => parse(schemas.casualWage, { ...wage, daily_rate: 0 }), /Too small/)
   })
 
+  it('keeps shifts and manual OT exclusive to present attendance', () => {
+    const absent = { employee_id: ids.employee, work_date: '2026-12-20', is_absent: true,
+      attendance_choice: 'absent', absence_notice: false, target_hours: 0, target_percent: 0 }
+    expect(parse(schemas.dailyTarget, absent).absence_notice).toBe(false)
+    expect(parse(schemas.dailyTarget, { ...absent, attendance_choice: 'no_pay', absence_notice: undefined }).is_absent).toBe(true)
+    expectValidation(() => parse(schemas.dailyTarget, { ...absent, scheduled_shift: 'day' }), /Attendance details/)
+    expectValidation(() => parse(schemas.dailyTarget, { ...absent, manual_ot_minutes: 30 }), /Manual OT/)
+    const work = { employee_id: ids.employee, work_date: '2026-12-26', is_absent: false, attendance_choice: 'present',
+      in_time: '06:00', out_time: '22:00', scheduled_shift: 'day', target_hours: 8, target_percent: 100 }
+    for (const minutes of [-60, 0, 90])
+      expect(parse(schemas.dailyTarget, { ...work, manual_ot_minutes: minutes }).manual_ot_minutes).toBe(minutes)
+  })
+
   it('validates attendance, shift settings, and dated salary advances', () => {
     const work = parse(schemas.dailyTarget, {
       employee_id: ids.employee, work_date: '2026-11-20', is_absent: false,

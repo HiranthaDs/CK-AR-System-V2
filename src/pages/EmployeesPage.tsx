@@ -34,7 +34,7 @@ import {
 import { z } from 'zod/v3'
 import { api, getActiveCompanyId } from '../lib/api'
 import { AttendanceWorkspace, FingerprintPunchSuggestions, useAttendanceSettings, useAttendanceRules, type AttendancePrefill } from '../components/AttendanceWorkspace'
-import { attendancePayrollTypes, attendanceRuleForDate, deductibleHours, calculateAttendance, formatFingerprintUid, isFingerprintCheckoutWithinShift, shiftTimeline, shiftCalendarDate, lateAmount } from '../lib/attendance'
+import { attendancePayrollTypes, attendanceRuleForDate, deductibleHours, calculateAttendance, manualOtMinutes, formatFingerprintUid, isFingerprintCheckoutWithinShift, shiftTimeline, shiftCalendarDate, lateAmount } from '../lib/attendance'
 import { supabase } from '../lib/supabase'
 import { dateForFiscalYear, monthForFiscalYear } from '../lib/fiscalYear'
 import {
@@ -270,6 +270,8 @@ const dailyWorkSchema = z
         path: ['in_time'],
         message: 'In Time and Out Time are required when present.',
       })
+    if (!value.is_absent && value.in_time && value.in_time === value.out_time)
+      context.addIssue({ code: 'custom', path: ['in_time'], message: 'In and Out times must be different.' })
     if (!value.is_absent && value.target_hours <= 0)
       context.addIssue({
         code: 'custom',
@@ -356,6 +358,11 @@ const paymentSchema = z.object({
 
 type EmployeeValues = z.infer<typeof employeeSchema>
 type DailyWorkValues = z.infer<typeof dailyWorkSchema>
+type DailyWorkPayload = Omit<DailyWorkValues, 'in_time' | 'out_time'> & {
+  in_time?: string | undefined
+  out_time?: string | undefined
+  manual_ot_minutes?: number | undefined
+}
 type OvertimeValues = z.infer<typeof overtimeSchema>
 type SalaryAdvanceValues = {
   employee_id: string
@@ -725,10 +732,10 @@ export function EmployeesPage() {
       toast.error('Employee could not be archived', error instanceof Error ? error.message : 'Try again.'),
   })
   const workMutation = useMutation({
-    mutationFn: ({ id, body }: { id?: string | undefined; body: DailyWorkValues }) =>
+    mutationFn: ({ id, body }: { id?: string | undefined; body: DailyWorkPayload }) =>
       id
-        ? api.patch<MutationReceipt, DailyWorkValues>(`/daily-work/${id}`, body)
-        : api.post<MutationReceipt, DailyWorkValues>('/daily-work', body),
+        ? api.patch<MutationReceipt, DailyWorkPayload>(`/daily-work/${id}`, body)
+        : api.post<MutationReceipt, DailyWorkPayload>('/daily-work', body),
     onSuccess: async () => {
       setWorkOpen(false)
       setEditingWork(null)
@@ -738,7 +745,7 @@ export function EmployeesPage() {
       toast.success('Daily Work saved')
     },
     onError: (error) =>
-      toast.error('Daily Target was not saved', error instanceof Error ? error.message : 'Try again.'),
+      toast.error('Daily Work was not saved', error instanceof Error ? error.message : 'Try again.'),
   })
   const reverseWorkMutation = useMutation({
     mutationFn: (work: DailyWork) =>
@@ -1206,6 +1213,7 @@ export function EmployeesPage() {
         settings={attendanceSettings.data}
         settingsUnavailable={attendanceSettings.isPending || attendanceSettings.isError}
         prefill={workPrefill}
+        canAdjustOt={attendanceSupervisor}
         canReadCompensation={me.permission_codes.includes('payroll.read')}
         onAdvance={canWritePayroll ? (employee, date) => {
           setAdvancePrefillEmployee(employee)
@@ -2946,6 +2954,7 @@ function DailyWorkDialog({
   prefill,
   mutation,
   onAdvance,
+  canAdjustOt,
   canReadCompensation,
   onClose,
 }: {
@@ -2956,12 +2965,14 @@ function DailyWorkDialog({
   settings?: AttendanceSettings | undefined
   settingsUnavailable: boolean
   prefill?: AttendancePrefill | undefined
-  mutation: ReturnType<typeof useMutation<MutationReceipt, Error, { id?: string | undefined; body: DailyWorkValues }>>
+  mutation: ReturnType<typeof useMutation<MutationReceipt, Error, { id?: string | undefined; body: DailyWorkPayload }>>
+  canAdjustOt: boolean
   canReadCompensation: boolean
   onAdvance?: ((employee: Employee, date: string) => void) | undefined
   onClose: () => void
 }) {
   const [employee, setEmployee] = useState<Employee | null>(null)
+  const [manualHours, setManualHours] = useState('')
   const [recordAdvance, setRecordAdvance] = useState(false)
   const company = getActiveCompanyId() || ''
   const existingAttendance = useQuery({
@@ -2992,12 +3003,12 @@ function DailyWorkDialog({
     },
   })
   const shiftQuery = useQuery({
-    queryKey: ['shift-settings', 'daily-work-dialog'],
+    queryKey: ['shift-settings', company, 'daily-work-dialog'],
     queryFn: ({ signal }) => api.list<ShiftSettings>('/shift-settings', { page: 1, page_size: 1 }, signal),
     enabled: open,
   })
   const recordEmployeeQuery = useQuery({
-    queryKey: ['employee', 'daily-target-dialog', record?.employee_id ?? prefill?.employeeId],
+    queryKey: ['employee', company, 'daily-target-dialog', record?.employee_id ?? prefill?.employeeId],
     queryFn: ({ signal }) => api.get<Employee>('/employees/' + (record?.employee_id ?? prefill?.employeeId), undefined, signal),
     enabled: open && Boolean(record?.employee_id ?? prefill?.employeeId),
   })
@@ -3043,6 +3054,8 @@ function DailyWorkDialog({
     if (!open) return
     setEmployee(null)
     setRecordAdvance(false)
+    const savedAdjustment = attendanceRecord?.manual_ot_minutes ?? 0
+    setManualHours(savedAdjustment ? String(Number((savedAdjustment / 60).toFixed(2))) : '')
     form.reset({
       employee_id: record?.employee_id ?? prefill?.employeeId ?? '',
       work_date: record?.work_date ?? prefill?.date ?? dateForFiscalYear(year, localIsoDate()),
@@ -3059,7 +3072,8 @@ function DailyWorkDialog({
       activity: record?.activity ?? '',
       notes: record?.notes ?? '',
     })
-  }, [open, record?.id, attendanceRecord?.id, prefill, year])
+  }, [open, record, attendanceRecord?.id, attendanceRecord?.choice, attendanceRecord?.manual_ot_minutes,
+    attendanceRecord?.notice, attendanceRecord?.scheduled_shift, prefill, year, form])
   const shift = shiftQuery.data?.items[0] ?? defaultShiftSettings
   const selectedTemplate = rule.shift_templates?.[rosterAssignment.data?.items[0]?.template_key ?? '']
   const namedTemplate = selectedTemplate?.shift === (night ? 'night' : 'day') ? selectedTemplate : undefined
@@ -3073,7 +3087,7 @@ function DailyWorkDialog({
       form.setValue('in_time', timeInputValue(namedStart ?? (modern && night ? savedShift.night_start : savedShift.day_start)), { shouldDirty: false })
     if (!form.formState.dirtyFields.out_time)
       form.setValue('out_time', timeInputValue(namedEnd ?? (modern && night ? savedShift.night_end : savedShift.day_end)), { shouldDirty: false })
-  }, [open, record?.id, prefill, shiftQuery.data?.items, form, modern, night, namedStart, namedEnd])
+  }, [open, record, prefill, shiftQuery.data?.items, form, modern, night, namedStart, namedEnd])
   const isAbsent = form.watch('is_absent')
   const inTime = form.watch('in_time')
   const outTime = form.watch('out_time')
@@ -3094,8 +3108,16 @@ function DailyWorkDialog({
     || arrivalDate !== prefill.date || departureDate !== prefill.outDate
   )
   const previewOutTime = checkoutOutsideShift || checkingFingerprintShift ? '' : outTime
-  const rawAttendance = calculateAttendance(isAbsent ? '' : inTime, previewOutTime, effectiveShift, night, rule.rounding_minutes)
-  const shiftPolicy = attendanceRecord?.template_policy ?? namedPolicy ?? rule.shift_policies?.[night ? 'night' : 'day']
+  const savedPolicy = attendanceRecord?.scheduled_shift === (night ? 'night' : 'day') ? attendanceRecord.template_policy : null
+  const shiftPolicy = savedPolicy ?? namedPolicy ?? rule.shift_policies?.[night ? 'night' : 'day']
+  const rawAttendance = calculateAttendance(isAbsent ? '' : inTime, previewOutTime, effectiveShift, night, rule.rounding_minutes, shiftPolicy)
+  const otEnabled = shiftPolicy?.ot_enabled ?? !night
+  const showManual = modern && !isAbsent && otEnabled && canAdjustOt
+  const adjustment = modern && !isAbsent && otEnabled ? manualOtMinutes(manualHours) : 0
+  const finalMinutes = Math.round(rawAttendance.ot * 60) + (adjustment ?? 0)
+  const otError = adjustment === null ? 'Enter signed hours, e.g. +1.5 or -1 (up to 2 decimal places).'
+    : finalMinutes < 0 ? 'The deduction exceeds Auto OT.'
+    : finalMinutes > 1440 ? 'Final OT cannot exceed 24 hours.' : undefined
   const monthUsed = (monthAttendance.data ?? []).filter(row => row.work_date < workDate)
     .reduce((sum, row) => sum + (row.late_allowance_used ?? 0), 0)
   const allowanceRemaining = Math.max(0, (rule.monthly_late_allowance ?? 0) - monthUsed)
@@ -3104,10 +3126,6 @@ function DailyWorkDialog({
   const attendancePreview = {
     ...rawAttendance,
     blocks: Math.ceil((eligibleLate - allowanceCovered) / rule.rounding_minutes),
-    ot: shiftPolicy
-      ? shiftPolicy.ot_enabled && previewOutTime && inTime ? Math.min(shiftPolicy.ot_window_minutes / 60, Math.max(0,
-        (timeline.departure - Math.max(timeline.arrival, timeline.end)) / 60)) : 0
-      : rawAttendance.ot,
   }
   const worked = isAbsent ? { total: 0, day: 0, ot: 0 } : modern ? attendancePreview : workHourBreakdown(inTime, previewOutTime, shift)
   const previousHourlyRate = attendanceRecord?.outcome === 'present' ? attendanceRecord.hourly_rate : undefined
@@ -3127,17 +3145,20 @@ function DailyWorkDialog({
     const maximum = worked.total > 0 ? Math.min(8, worked.total) : 8
     const current = numberValue(form.getValues('target_hours'))
     if (current <= 0 || current > maximum) form.setValue('target_hours', maximum, { shouldValidate: true })
-    if (!record && numberValue(form.getValues('target_percent')) === 0)
+    if ((!record || record.is_absent) && !form.formState.dirtyFields.target_percent && numberValue(form.getValues('target_percent')) === 0)
       form.setValue('target_percent', 100, { shouldValidate: true })
-  }, [isAbsent, worked.total])
+  }, [isAbsent, worked.total, form, record])
   const hourlyTarget = numberValue(record?.hourly_target) || numberValue(activeEmployee?.monthly_incentive) / 200
   const targetHours = numberValue(form.watch('target_hours'))
   const dailyTarget = hourlyTarget * targetHours
   const targetPercent = numberValue(form.watch('target_percent'))
   const targetAmount = (dailyTarget * targetPercent) / 100
   const needsReason = modern && !!(record || (prefill && !prefill.punchIds))
+  const saveBlocked = !!otError || settingsUnavailable || existingAttendance.isFetching || existingAttendance.isError
+    || checkingFingerprintShift || checkoutOutsideShift || (modern && !rules.isSuccess)
+    || (modern && !isAbsent && (!shiftQuery.isSuccess || rosterAssignment.isLoading || rosterAssignment.isError))
   const submit = () => {
-    if (settingsUnavailable || existingAttendance.isFetching || checkingFingerprintShift || checkoutOutsideShift || (modern && !rules.isSuccess)) return
+    if (saveBlocked) return
     if (requiresShift && !scheduledShift) {
       form.setError('scheduled_shift', { message: 'Select the actual shift before saving.' })
       return
@@ -3146,7 +3167,7 @@ function DailyWorkDialog({
       form.setError('attendance_reason', { message: 'Enter a reason for the correction.' })
       return
     }
-    if (modern) form.setValue('attendance_choice', choice)
+    form.setValue('attendance_choice', modern ? choice : undefined)
     return form.handleSubmit((body) =>
     mutation.mutate({
       id: record?.id,
@@ -3154,13 +3175,15 @@ function DailyWorkDialog({
         ...body,
         attendance_choice: modern ? choice : undefined,
         attendance_reason: needsReason ? body.attendance_reason : undefined,
-        scheduled_shift: modern ? (scheduledShift || (roster === 'night' ? 'night' : 'day')) : undefined,
+        manual_ot_minutes: modern && !body.is_absent && canAdjustOt && (adjustment || attendanceRecord?.manual_ot_minutes)
+          ? adjustment ?? undefined : undefined,
+        scheduled_shift: modern && !body.is_absent ? (scheduledShift || (roster === 'night' ? 'night' : 'day')) : undefined,
         absence_notice: modern && choice === 'absent' ? body.absence_notice : undefined,
         punch_ids: modern && !body.is_absent ? prefill?.punchIds : undefined,
         activity: modern && body.is_absent ? '' : body.activity,
         notes: modern && body.is_absent ? '' : body.notes,
-        in_time: body.is_absent ? (undefined as never) : body.in_time,
-        out_time: body.is_absent ? (undefined as never) : body.out_time,
+        in_time: body.is_absent ? undefined : body.in_time,
+        out_time: body.is_absent ? undefined : body.out_time,
         target_hours: body.is_absent ? 0 : body.target_hours,
         target_percent: body.is_absent ? 0 : body.target_percent,
       },
@@ -3185,7 +3208,7 @@ function DailyWorkDialog({
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button loading={mutation.isPending} disabled={settingsUnavailable || (modern && !rules.isSuccess) || existingAttendance.isFetching || checkingFingerprintShift || checkoutOutsideShift || (requiresShift && !scheduledShift)} onClick={() => void submit()}>
+          <Button loading={mutation.isPending} disabled={saveBlocked || (requiresShift && !scheduledShift)} onClick={() => void submit()}>
             {recordAdvance ? 'Save & record advance' : 'Save Daily Work'}
           </Button>
         </>
@@ -3203,7 +3226,7 @@ function DailyWorkDialog({
             queryKey="daily-work-employee"
             query={{ status: 'active' }}
             value={form.watch('employee_id')}
-            onChange={(value) => { form.setValue('employee_id', value, { shouldValidate: true }); form.resetField('scheduled_shift') }}
+            onChange={(value) => { form.setValue('employee_id', value, { shouldValidate: true }); form.resetField('scheduled_shift'); setManualHours('') }}
             onSelectItem={(selected) => setEmployee(selected ?? null)}
             optionValue={(employee) => employee.id}
             optionLabel={(employee) => `${employee.name} · ${employee.employee_no || 'No number'}`}
@@ -3217,7 +3240,7 @@ function DailyWorkDialog({
             }
           />
           <Field label="Work date" required>
-            <Input type="date" min={`${year}-01-01`} max={`${year}-12-31`} {...form.register('work_date')} />
+            <Input type="date" min={`${year}-01-01`} max={`${year}-12-31`} {...form.register('work_date', { onChange: () => setManualHours('') })} />
           </Field>
           <Field label="Attendance">
             {modern ? <select className="input" value={choice} onChange={(event) => {
@@ -3225,6 +3248,7 @@ function DailyWorkDialog({
               form.setValue('attendance_choice', next)
               form.setValue('is_absent', next !== 'present')
               form.setValue('absence_notice', undefined)
+              setManualHours('')
             }}>
               <option value="present">Present</option><option value="absent">Absent</option><option value="no_pay">No Pay</option>
             </select> : <label className="daily-attendance-toggle">
@@ -3300,6 +3324,9 @@ function DailyWorkDialog({
         </div>
         {attendanceRecord?.target_pending && <Card><strong>Daily target review required</strong><p>Enter the actual performance percentage and save the correction.</p></Card>}
         {settingsUnavailable && <Card>Attendance settings are unavailable. Reload settings before recording work.</Card>}
+        {existingAttendance.isError && <ErrorState error={existingAttendance.error} onRetry={() => void existingAttendance.refetch()} />}
+        {modern && !isAbsent && shiftQuery.isError && <ErrorState error={shiftQuery.error} onRetry={() => void shiftQuery.refetch()} />}
+        {modern && !isAbsent && rosterAssignment.isError && <ErrorState error={rosterAssignment.error} onRetry={() => void rosterAssignment.refetch()} />}
         {modern && rules.isError && <ErrorState error={rules.error} onRetry={() => void rules.refetch()} />}
         {prefill && <Badge tone={prefill.punchIds ? "success" : "warning"}>{prefill.punchIds ? "Fingerprint times" : "Manual entry · Verify missing times before saving"}</Badge>}
         {onAdvance && activeEmployee && <Field label="Salary advance">
@@ -3337,8 +3364,16 @@ function DailyWorkDialog({
             <strong>{quantity(worked.day, 2)}h</strong>
           </Card>
           <Card>
-            <span>Overtime Hours</span>
+            <span>{modern ? 'Auto OT' : 'Overtime Hours'}</span>
             <strong>{quantity(worked.ot, 2)}h</strong>
+            {showManual && <Field label="Manual OT (Hours)" error={otError}>
+              <Input type="text" placeholder="+1.5 or -1" value={manualHours}
+                onChange={(event) => setManualHours(event.target.value)} />
+            </Field>}
+            {!canAdjustOt && !!adjustment && <span>Manual OT {quantity(adjustment / 60, 2)}h</span>}
+            {modern && otEnabled && <strong aria-live="polite">
+              Final OT {otError ? '—' : quantity(finalMinutes / 60, 2) + 'h'}
+            </strong>}
           </Card>
           <Card>
             <span>Monthly Incentive</span>
@@ -3453,7 +3488,7 @@ function OvertimeDialog({
     <Dialog
       open={open}
       title={record ? 'Edit OT hours' : 'Add OT hours'}
-      description="Select the employee and date. OT hours are read from Daily Work and calculated from the configured Day Shift End Time; every LKR amount is filled automatically."
+      description="Select the employee and date. OT hours include the saved Daily Work adjustment. Pay is calculated automatically."
       size="workspace"
       onClose={onClose}
       closeDisabled={mutation.isPending}
@@ -3520,9 +3555,9 @@ function OvertimeDialog({
           {completedTargetQuery.isLoading
             ? 'Checking Daily Work attendance…'
             : dailyTargetReady
-              ? `${quantity(automaticOtHours, 2)} OT hours calculated from the saved Daily Work Out Time.`
+              ? `${quantity(automaticOtHours, 2)} OT hours from saved Daily Work.`
               : sourceDailyWork
-                ? 'The saved Out Time is not after the configured Day Shift End Time.'
+                ? 'Daily Work has zero OT hours for this date.'
                 : 'Record present Daily Work with In and Out times for this employee and date first.'}
         </div>
         <div className="ot-entry-summary">

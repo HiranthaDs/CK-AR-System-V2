@@ -577,6 +577,7 @@ export interface AttendanceDay extends JsonRecord {
   override_deduction: Numeric | null
   deduction: Numeric
   ot_minutes: number
+  manual_ot_minutes?: number
   ot_approved: boolean
   ot_reviewed?: boolean
   ot_pending?: boolean

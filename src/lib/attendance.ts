@@ -1,5 +1,5 @@
 import { numberValue, titleCase } from './format'
-import type { AttendanceDay, AttendanceHistoryEntry, Employee, ShiftSettings, AttendanceRule } from '../types/api'
+import type { AttendanceDay, AttendanceHistoryEntry, Employee, ShiftSettings, ShiftAttendancePolicy, AttendanceRule } from '../types/api'
 
 export const attendancePayrollTypes = new Set(['attendance_late', 'attendance_no_pay', 'attendance_overtime'])
 
@@ -52,20 +52,38 @@ export function isFingerprintCheckoutWithinShift(workDate: string, checkoutDate:
   return checkoutDate === shiftCalendarDate(workDate, 1440) && getClockMinutes(shiftEnd) < start && getClockMinutes(checkoutTime) < start
 }
 
-export function calculateAttendance(inTime: string, outTime: string, shift: ShiftSettings, night: boolean, rounding = 30) {
+// The scan window determines when a punch needs review. Count the actual
+// time worked outside the shift, applying the OT minimum and rounding once.
+export function calculateAttendance(
+  inTime: string, outTime: string, shift: ShiftSettings, night: boolean, rounding = 30,
+  policy?: Pick<ShiftAttendancePolicy, 'ot_enabled' | 'ot_minimum_minutes' | 'ot_rounding_minutes'>,
+) {
   if (!inTime) return { late: 0, blocks: 0, total: 0, day: 0, ot: 0 }
   const { start, end, arrival, departure } = shiftTimeline(inTime, outTime,
     night ? shift.night_start : shift.day_start, night ? shift.night_end : shift.day_end)
   const late = Math.max(0, arrival - start)
   const blocks = Math.ceil(late / rounding)
   if (!outTime || outTime === inTime) return { late, blocks, total: 0, day: 0, ot: 0 }
+  const early = Math.max(0, Math.min(departure, start) - arrival)
+  const extra = Math.max(0, departure - Math.max(arrival, end))
+  const minutes = early + extra
+  const step = policy?.ot_rounding_minutes ?? 1
+  const eligible = (policy?.ot_enabled ?? !night) && minutes >= (policy?.ot_minimum_minutes ?? 0)
   return {
     late,
     blocks,
     total: (departure - arrival) / 60,
     day: Math.min(8, Math.max(0, Math.min(departure, end) - Math.max(arrival, start)) / 60),
-    ot: night ? 0 : Math.max(0, departure - Math.max(arrival, end)) / 60,
+    ot: eligible ? Math.floor(minutes / step) * step / 60 : 0,
   }
+}
+
+export function manualOtMinutes(hours: string) {
+  const input = hours.trim()
+  if (!input) return 0
+  if (!/^[+-]?(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(input)) return null
+  const value = Number(input)
+  return Math.abs(value) <= 24 ? Math.round(value * 60) : null
 }
 
 export function lateAmount(blocks: number, employee: Employee | null, rounding = 30, divisor = 200) {

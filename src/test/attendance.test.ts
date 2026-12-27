@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { shiftTimeline, shiftCalendarDate, calculateAttendance, fingerprintUidRange, formatFingerprintUid, isFingerprintCheckoutWithinShift, lateAmount, parseFingerprintUid } from '../lib/attendance'
+import { shiftTimeline, shiftCalendarDate, calculateAttendance, manualOtMinutes, fingerprintUidRange, formatFingerprintUid, isFingerprintCheckoutWithinShift, lateAmount, parseFingerprintUid } from '../lib/attendance'
 import type { Employee, ShiftSettings } from '../types/api'
 
 const shifts: ShiftSettings = {
@@ -60,6 +60,24 @@ describe('attendance payroll preview', () => {
     const preview = calculateAttendance(arrival, '', shifts, false)
     expect(preview.late).toBe(minutes)
     expect(lateAmount(preview.blocks, { monthly_rate: 60000, monthly_incentive: 10000 } as Employee)).toBe(deduction)
+  })
+
+  it('combines worked time on both sides before applying the OT minimum and rounding', () => {
+    const day = { ...shifts, day_start: '08:00', day_end: '17:00' }
+    expect(calculateAttendance('06:00', '22:00', day, false)).toMatchObject({ day: 8, total: 16, ot: 7 })
+    expect(calculateAttendance('06:00', '07:00', day, false).ot).toBe(1)
+    const policy = { ot_enabled: true, ot_minimum_minutes: 30, ot_rounding_minutes: 15 }
+    expect(calculateAttendance('07:40', '17:12', day, false, 30, policy).ot).toBe(0.5)
+    expect(calculateAttendance('07:40', '17:09', day, false, 30, policy).ot).toBe(0)
+    expect(calculateAttendance('06:00', '22:00', day, false, 30, { ot_enabled: false }).ot).toBe(0)
+    expect(calculateAttendance('16:30', '09:30', shifts, true, 30, policy).ot).toBe(2)
+  })
+
+  it('converts signed decimal adjustments to minutes and rejects invalid input', () => {
+    expect(manualOtMinutes('+1.5')).toBe(90)
+    expect(manualOtMinutes('-0.25')).toBe(-15)
+    expect(manualOtMinutes('')).toBe(0)
+    for (const invalid of ['+', '1e2', '25', '0.001', '--1']) expect(manualOtMinutes(invalid)).toBeNull()
   })
 
   it('counts only worked time after Day End and handles midnight', () => {

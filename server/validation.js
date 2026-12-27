@@ -289,6 +289,7 @@ const dailyTarget = z
     is_absent: z.boolean().default(false),
     attendance_choice: z.enum(['present', 'absent', 'no_pay']).optional(),
     absence_notice: z.boolean().optional(),
+    manual_ot_minutes: z.number().int().min(-1440).max(1440).optional(),
     scheduled_shift: z.enum(['day', 'night']).optional(),
     punch_ids: z.array(uuid).length(2).optional(),
     attendance_reason: optional(text(500, 0)),
@@ -301,6 +302,8 @@ const dailyTarget = z
   })
   .strict()
   .superRefine((value, ctx) => {
+    if (value.manual_ot_minutes !== undefined && value.attendance_choice !== 'present')
+      ctx.addIssue({ code: 'custom', message: 'Manual OT requires present attendance' })
     if (value.attendance_choice && (
       value.is_absent !== (value.attendance_choice !== 'present') ||
       (value.attendance_choice === 'absent') !== (value.absence_notice !== undefined) ||
@@ -318,6 +321,8 @@ const dailyTarget = z
           message: 'Absent Daily Work requires zero Target Hours and Target %',
         })
     } else {
+      if (value.in_time && value.in_time === value.out_time)
+        ctx.addIssue({ code: 'custom', message: 'Enter distinct In and Out times' })
       if (!value.in_time || !value.out_time)
         ctx.addIssue({
           code: 'custom',

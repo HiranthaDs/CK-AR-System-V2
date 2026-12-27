@@ -47,6 +47,9 @@ export function AttendanceReview({ row, onClose }: { row: AttendanceDay; onClose
   return <Dialog open title="Review attendance" description={row.employee_name + ' · ' + shortDate(row.work_date)} onClose={onClose}>
     <form className="form-stack" onSubmit={(event) => { event.preventDefault(); review.mutate() }}>
       <div className="daily-target-summary">
+        {row.choice === 'present' && <Card><span>Final OT</span><strong>{row.ot_minutes} min</strong>
+          {!!row.manual_ot_minutes && <small>Auto {row.ot_minutes - row.manual_ot_minutes} min · Manual {row.manual_ot_minutes > 0 ? '+' : ''}{row.manual_ot_minutes} min</small>}
+        </Card>}
         <Card><span>Calculated deduction</span><strong>{money(row.calculated_deduction)}</strong></Card>
         {row.departure_status && <Card><span>Departure</span><strong>{row.departure_status.replaceAll('_',' ')}</strong></Card>}
         {row.late_allowance_used != null && <Card><span>Monthly late allowance</span><strong>{row.late_allowance_used} min used · {row.late_allowance_remaining} min left</strong></Card>}
@@ -65,8 +68,8 @@ export function AttendanceReview({ row, onClose }: { row: AttendanceDay; onClose
       </Field>}
       <Button type="button" variant="secondary" onClick={()=>setShowHistory(value=>!value)}>{showHistory ? 'Hide revisions' : 'Show attendance revisions'}</Button>
       {showHistory && (revisions.isLoading ? <LoadingState /> : revisions.isError ? <ErrorState error={revisions.error} onRetry={()=>void revisions.refetch()} /> :
-        <TableWrap layout="records"><table><thead><tr><th>Changed at</th><th>Outcome</th><th>Deduction</th><th>Reason</th></tr></thead><tbody>
-          {revisions.data?.items.map(item=><tr key={item.id}><td>{new Date(item.updated_at).toLocaleString()}</td><td>{attendanceLabel(item)}</td><td>{money(item.deduction)}</td><td>{item.reason || 'Original entry'}</td></tr>)}
+        <TableWrap layout="records"><table><thead><tr><th>Changed at</th><th>Outcome</th><th>OT (min)</th><th>Manual OT (min)</th><th>Deduction</th><th>Reason</th></tr></thead><tbody>
+          {revisions.data?.items.map(item=><tr key={item.id}><td>{new Date(item.updated_at).toLocaleString()}</td><td>{attendanceLabel(item)}</td><td>{item.ot_minutes}</td><td>{item.manual_ot_minutes ?? 0}</td><td>{money(item.deduction)}</td><td>{item.reason || 'Original entry'}</td></tr>)}
         </tbody></table></TableWrap>)}
       {showHistory && (events.isLoading ? <LoadingState /> : events.isError ? <ErrorState error={events.error} onRetry={()=>void events.refetch()} /> :
         <TableWrap layout="records"><table><thead><tr><th>Reviewer / time</th><th>Deduction before / after</th><th>Decision / reason</th></tr></thead><tbody>
