@@ -3235,7 +3235,12 @@ function DailyWorkDialog({
   const previewOutTime = checkoutOutsideShift || checkingFingerprintShift ? '' : outTime
   const scheduledHours = calculateAttendance(isAbsent ? '' : inTime, previewOutTime,
     night ? effectiveShift : { ...effectiveShift, day_end: shiftEnd }, night, rule.rounding_minutes, shiftPolicy)
-  const rawAttendance = otOnly ? { total: scheduledHours.total, day: 0, ot: scheduledHours.total, late: 0, blocks: 0 } : scheduledHours
+  // Match private.ot_day_minutes. Time outside 08:00–17:00 stays fully payable.
+  const daytimeMinutes = Math.min(timeline.departure, 17 * 60) - Math.max(timeline.arrival, 8 * 60)
+  const mealMinutes = otOnly && scheduledHours.total > 0 ? Math.max(0, daytimeMinutes - 480) : 0
+  const rawAttendance = otOnly
+    ? { total: scheduledHours.total, day: 0, ot: scheduledHours.total - mealMinutes / 60, late: 0, blocks: 0 }
+    : scheduledHours
   const otEnabled = otOnly || (shiftPolicy?.ot_enabled ?? !night)
   const showManual = modern && !isAbsent && otEnabled && canAdjustOt
   const adjustment = modern && !isAbsent && otEnabled ? manualOtMinutes(manualHours) : 0
@@ -3632,6 +3637,7 @@ function DailyWorkDialog({
           <Card>
             <span>{modern ? 'Auto OT' : 'Overtime Hours'}</span>
             <strong>{quantity(worked.ot, 2)}h</strong>
+            {mealMinutes > 0 && <small>Meal break · {mealMinutes} min deducted</small>}
             {modern && !otOnly && validTimes && <small>Before shift {quantity(Math.max(0,Math.min(timeline.departure,timeline.start)-timeline.arrival)/60,2)}h · After shift {quantity(Math.max(0,timeline.departure-Math.max(timeline.arrival,timeline.end))/60,2)}h</small>}
             {showManual && <Field label="Manual OT (Hours)" error={otError}>
               <Input type="text" placeholder="+1.5 or -1" value={manualHours}

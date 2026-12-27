@@ -36,7 +36,7 @@ begin
   if not exists(select 1 from attendance_register where employee_id=staff and deduction=1200 and outcome='no_pay') then raise exception 'missing deduction'; end if;
   work:=jsonb_build_object('company_id',company,'employee_id',staff,'work_date',d+6,'scheduled_shift','day','attendance_choice','present','is_absent',false,'in_time','06:00','out_time','22:00','target_hours',0,'target_percent',0);
   saved:=(public.erp_execute('daily_target.upsert',work,'day-ot-'||actor)->>'id')::uuid;
-  if not exists(select 1 from attendance_register where daily_work_id=saved and ot_minutes=960 and day_hours=0 and ot_calculated_amount=5600) then raise exception 'OT mismatch'; end if;
+  if not exists(select 1 from attendance_register where daily_work_id=saved and ot_minutes=900 and day_hours=0 and ot_calculated_amount=5250) then raise exception 'OT mismatch'; end if;
   work:=work||jsonb_build_object('work_date',d+5,'day_type','normal','target_hours',5,'target_percent',100,'in_time','08:00','out_time','17:00');
   perform public.erp_execute('daily_target.upsert',work,'day-sat-'||actor);
   if not exists(select 1 from attendance_register where employee_id=staff and work_date=d+5 and ot_minutes=240) then raise exception 'Saturday mismatch'; end if;
@@ -56,8 +56,8 @@ begin
     'payroll_date',d+8,'status','payable','earnings',jsonb_build_array(jsonb_build_object('type','monthly_salary',
     'description','Basic salary','quantity',1,'rate',60000,'amount',60000,'account_code','WAGES_EXPENSE')));
   preview:=public.erp_execute('payroll.preview',work,'preview-'||staff);
-  -- 21 OT hours at 350 + 25, plus the travel allowance, less one No Pay day.
-  if (preview#>>'{totals,net}')::numeric is distinct from 67025 then
+  -- 20 OT hours at 350 + 25, plus the travel allowance, less one No Pay day.
+  if (preview#>>'{totals,net}')::numeric is distinct from 66650 then
     raise exception 'Unexpected payroll %',preview;
   end if;
   perform public.erp_execute('payroll.post',work||jsonb_build_object('expected_totals',preview->'totals'),'post-'||staff);
