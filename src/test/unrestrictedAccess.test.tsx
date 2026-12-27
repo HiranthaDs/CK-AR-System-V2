@@ -207,6 +207,7 @@ describe('permission-scoped workspace access', () => {
       expect(form.getByText('OT Rate').parentElement).toHaveTextContent(/350\.00/)
       await user.type(form.getByLabelText(/Manual OT/), '-1')
       expect(form.getByText('Total OT Amount').parentElement).toHaveTextContent(/2,100\.00/)
+      expect(form.getByText(/Daily Full Amount/)).toHaveTextContent(/2,450.00/)
       expect(form.getByText('Final OT 6h')).toBeInTheDocument()
       await user.type(form.getByLabelText(/Adjustment reason/), 'Verified')
       if (choice !== 'present') {
@@ -263,6 +264,12 @@ describe('permission-scoped workspace access', () => {
     }
     await user.click(await screen.findByRole('button', { name: 'New employee' }))
     const add = within(await screen.findByRole('dialog'))
+    await user.click(add.getByLabelText('Job role'))
+    await user.click(await screen.findByRole('option', { name: 'Manager' }))
+    await user.click(add.getByLabelText('Department'))
+    await waitFor(() => expect(screen.getByLabelText('Search Department')).toHaveFocus())
+    await user.type(screen.getByPlaceholderText('Type department'), 'Packing')
+    await user.click(screen.getByRole('button', { name: 'Use value' }))
     fireEvent.change(add.getByLabelText(/^Full name/), { target: { value: staff.name } })
     fireEvent.change(add.getByLabelText('Monthly rate'), { target: { value: '60000' } })
     expect(add.getByLabelText('Hourly Target')).toHaveTextContent(/0\.00/)
@@ -270,7 +277,7 @@ describe('permission-scoped workspace access', () => {
     expect(add.getByLabelText('Hourly Target')).toHaveTextContent(/25\.00/)
     expect(add.getByLabelText('8-hour Daily Target')).toHaveTextContent(/200\.00/)
     await user.click(add.getByRole('button', { name: 'Save employee' }))
-    await waitFor(() => expect(post).toHaveBeenCalledWith('/employees', expect.objectContaining({ monthly_incentive: 5000 })))
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/employees', expect.objectContaining({ monthly_incentive: 5000, job_role: 'Manager', department: 'Packing' })))
     const before = await openWork()
     await waitFor(() => expect(before.getByText('8-hour Daily Target').parentElement).toHaveTextContent(/200\.00/))
     await user.click(before.getByRole('button', { name: 'Cancel' }))
@@ -297,17 +304,18 @@ describe('permission-scoped workspace access', () => {
     await waitFor(() => expect(correction.getByText('Daily Target Amount').parentElement).toHaveTextContent(/225\.06/))
   })
 
-  it('uses the saved work date rate and allows OT when the target incentive is zero', async () => {
+  it.each([false, true])('saves automatic OT and restricts signed changes to supervisors (supervisor %s)', async supervisor => {
     const user = userEvent.setup()
     const employee = { id: '00000000-0000-4000-8000-000000000002', name: 'Daily Worker', employee_no: 'CK004',
       pay_model: 'daily', daily_rate: 2400, ot_rate: 0, monthly_incentive: 0 }
-    vi.spyOn(api, 'get').mockResolvedValue({
+    vi.spyOn(api, 'get').mockImplementation(path => Promise.resolve(path === '/attendance/ot-rate' ? { rate: 450, bands: [] } : {
       user_id: 'authenticated-user', active_company_id: '00000000-0000-4000-8000-000000000001',
       active_company_code: 'CK', active_company_name: 'CK Plastics', is_super_admin: false,
-      role_codes: ['payroll'], permission_codes: ['employees.read', 'employees.write', 'payroll.read'],
-    })
+      role_codes: ['payroll'], permission_codes: ['employees.read', 'employees.write', 'payroll.read', ...(supervisor ? ['attendance.supervise'] : [])],
+    }))
     vi.spyOn(api, 'list').mockImplementation((path, query) => {
-      const work = { work_date: query?.from_date, status: 'posted', night_ot_hours: 7, hourly_target: 0,
+      const work = { id: 'work-id', attendance_day_id: 'attendance-id', auto_ot_minutes: 120, manual_ot_minutes: 300,
+        in_time: '07:00', out_time: '18:00', shift_start: '08:00', regular_end: '17:00', work_date: query?.from_date, status: 'posted', night_ot_hours: 7, hourly_target: 0,
         ot_pay_rate: 450, ot_pay_amount: 3150 }
       const items = path === '/employees' ? [employee] : path === '/daily-work' && query?.employee_id ? [work] : []
       return Promise.resolve({ items, page: 1, page_size: 25, total: items.length, pages: 1 })
@@ -325,9 +333,22 @@ describe('permission-scoped workspace access', () => {
     await user.click(await screen.findByRole('option', { name: /Daily Worker/ }))
     expect(await dialog.findByText(/450.00/)).toBeInTheDocument()
     expect(dialog.getAllByText(/3,150.00/)).toHaveLength(2)
+    const manual = dialog.getByLabelText(/Manual OT/)
+    expect(manual).toHaveValue('5')
+    if (supervisor) {
+      expect(dialog.getByText(/Auto OT · 2h/)).toBeInTheDocument()
+      expect(dialog.getByText(/Before shift 1h · After shift 1h/)).toBeInTheDocument()
+      fireEvent.change(manual, { target: { value: '+1.5' } })
+      expect(await dialog.findAllByText(/1,575.00/)).toHaveLength(2)
+      expect(dialog.getByRole('button', { name: 'Save OT' })).toBeDisabled()
+      fireEvent.change(manual, { target: { value: '-1' } })
+      await user.type(dialog.getByLabelText(/Adjustment reason/), 'Checked scans')
+      expect(dialog.getByText('1 final OT hours.')).toBeInTheDocument()
+    } else expect(manual).toBeDisabled()
     await user.click(dialog.getByRole('button', { name: 'Save OT' }))
     await waitFor(() => expect(post).toHaveBeenCalledWith('/overtime', expect.objectContaining({
-      employee_id: employee.id, hours: 7, target_hours: 7,
+      employee_id: employee.id, hours: supervisor ? 1 : 7, target_hours: supervisor ? 1 : 7,
+      ...(supervisor ? { manual_ot_minutes: -60, previous_manual_minutes: 300, adjustment_reason: 'Checked scans' } : {}),
     })))
   })
 

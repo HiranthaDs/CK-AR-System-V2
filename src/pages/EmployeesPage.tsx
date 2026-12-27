@@ -34,7 +34,7 @@ import {
 import { z } from 'zod/v3'
 import { api, getActiveCompanyId } from '../lib/api'
 import { AttendanceWorkspace, FingerprintPunchSuggestions, useAttendanceSettings, useAttendanceRules, type AttendancePrefill } from '../components/AttendanceWorkspace'
-import { attendancePayrollTypes, attendanceRuleForDate, deductibleHours, calculateAttendance, manualOtMinutes, previewOtPay, type OtPricing, formatFingerprintUid, isFingerprintCheckoutWithinShift, shiftTimeline, shiftCalendarDate, lateAmount } from '../lib/attendance'
+import { attendancePayrollTypes, attendanceRuleForDate, deductibleHours, calculateAttendance, payForHours, manualOtMinutes, previewOtPay, type OtPricing, formatFingerprintUid, isFingerprintCheckoutWithinShift, shiftTimeline, shiftCalendarDate, lateAmount } from '../lib/attendance'
 import { supabase } from '../lib/supabase'
 import { dateForFiscalYear, monthForFiscalYear } from '../lib/fiscalYear'
 import {
@@ -77,6 +77,7 @@ import { useToast } from '../components/Toast'
 import { ConfirmDialog, Dialog } from '../components/Dialog'
 import { RemoteSelect } from '../components/RemoteSelect'
 import { PopupSelect } from '../components/PopupSelect'
+import { useSavedFieldOptions } from '../lib/fieldSuggestions'
 import { SavedSuggestionInput } from '../components/SavedSuggestionInput'
 import {
   EmployeeDailyLogDialog,
@@ -463,6 +464,7 @@ export function EmployeesPage() {
   const canWritePayroll = admin || me.permission_codes.includes('payroll.write')
   const canManageEmployees = admin || me.permission_codes.includes('employees.manage') || (canWriteWork && !(me.role_codes ?? []).some(role => role === 'supervisor' || role === 'data_entry'))
   const attendanceSupervisor = admin || me.permission_codes.includes('attendance.supervise')
+  const canViewOtPay = attendanceSupervisor || me.permission_codes.includes('payroll.read') || me.permission_codes.includes('employees.manage')
   const attendanceAccess = canWriteWork || attendanceSupervisor || me.permission_codes.includes('payroll.read')
   const canReadEmployees = canWriteWork || me.permission_codes.includes('employees.read')
   const attendanceSettings = useAttendanceSettings(me.active_company_id, attendanceAccess || canReadEmployees)
@@ -1070,6 +1072,7 @@ export function EmployeesPage() {
         </Card>}
         <DailyWorkList
           query={dailyWorkQuery}
+          canViewOtPay={canViewOtPay}
           page={page}
           setPage={setPage}
           canWrite={canWriteWork}
@@ -1240,7 +1243,7 @@ export function EmployeesPage() {
         settingsUnavailable={attendanceSettings.isPending || attendanceSettings.isError}
         prefill={workPrefill}
         canAdjustOt={attendanceSupervisor}
-        canViewOtPay={attendanceSupervisor || me.permission_codes.includes('payroll.read') || me.permission_codes.includes('employees.manage')}
+        canViewOtPay={canViewOtPay}
         canReadCompensation={me.permission_codes.includes('payroll.read')}
         onAdvance={canWritePayroll ? (employee, date) => {
           setAdvancePrefillEmployee(employee)
@@ -2452,6 +2455,8 @@ function EmployeeDialog({
   mutation: ReturnType<typeof useMutation<MutationReceipt, Error, { id?: string | undefined; values: EmployeeValues }>>
   onClose: () => void
 }) {
+  const jobRoles = useSavedFieldOptions('job_role', { enabled: open && !casual, presets: staffOptions.job_role })
+  const departments = useSavedFieldOptions('department', { enabled: open && !casual })
   const bank = record?.bank_details
   const [imageFile, setImageFile] = useState<File | null>(null)
   const [imageError, setImageError] = useState<string | null>(null)
@@ -2757,10 +2762,16 @@ function EmployeeDialog({
             <Input type="date" {...form.register('left_date')} />
           </Field>
           <Field label="Job role" error={form.formState.errors.job_role?.message}>
-            <SavedSuggestionInput fieldKey="job_role" enabled={open} presets={staffOptions.job_role} maxLength={100} {...form.register('job_role')} />
+            <Controller control={form.control} name="job_role" render={({ field }) => (
+              <PresetOrCustomSelect label="Job role" value={field.value} onChange={field.onChange}
+                options={jobRoles} manualPlaceholder="Type job role" maxLength={100} />
+            )} />
           </Field>
           <Field label="Department">
-            <SavedSuggestionInput fieldKey="department" enabled={open} maxLength={100} {...form.register('department')} />
+            <Controller control={form.control} name="department" render={({ field }) => (
+              <PresetOrCustomSelect label="Department" value={field.value} onChange={field.onChange}
+                options={departments} manualPlaceholder="Type department" maxLength={100} />
+            )} />
           </Field>
           <Field label="Employment type">
             <Controller
@@ -2966,13 +2977,6 @@ function clockMinutes(value: string) {
 // Daily Work rounds the hourly incentive to cents before multiplying by hours.
 function hourlyTargetFromIncentive(incentive: number) {
   return Math.round(Math.round(incentive * 100) / 200) / 100
-}
-
-// Daily Work and the OT register store hours and rates to two decimal places.
-function payForHours(hours: number, rate: number) {
-  const hundredths = Math.round(hours * 100)
-  const cents = Math.round(rate * 100)
-  return Math.round(hundredths * cents / 100) / 100
 }
 
 function workHourBreakdown(
@@ -3290,6 +3294,12 @@ function DailyWorkDialog({
   const targetPercent = numberValue(form.watch('target_percent'))
   const targetAmount = dailyTarget == null ? undefined
     : Math.round(Math.round(dailyTarget * 100) * Math.round(targetPercent * 100) / 10000) / 100
+  const otTargetAmount = modern && otTargetRate != null ? payForHours(finalMinutes / 60, otTargetRate) : 0
+  const fullOtHours = modern ? finalMinutes / 60 : worked.ot
+  const fullOtTarget = modern ? otTargetAmount : payForHours(fullOtHours, hourlyTarget ?? 0)
+  const fullAmount = !validTimes || targetAmount == null || otError || (showOtPay && fullOtHours > 0 && !otPay)
+    ? undefined
+    : (otOnly ? 0 : targetAmount) + (otPay?.amount ?? 0) + fullOtTarget + (allowExtra ? allowance : 0)
   const targetMoney = (value: number | undefined) => isAbsent ? money(0)
     : recordEmployeeQuery.isFetching ? 'Loading…' : recordEmployeeQuery.isError || value == null ? '—' : money(value)
   const needsReason = modern && !!((canAdjustOt && adjustment) || record || (prefill && !prefill.punchIds))
@@ -3515,6 +3525,7 @@ function DailyWorkDialog({
             Production · Open earnings · {row.description} · {money(row.amount)}
           </div>)}
           <Field label="Daily work / activity" className="daily-target-note">
+            {canViewOtPay && !!employeeId && <strong aria-live="polite">Daily Full Amount · {targetMoney(fullAmount)}</strong>}
             <Textarea rows={2} placeholder="Example: Grinding 60 pcs" {...form.register('activity')} />
           </Field>
           <Field label="Notes" className="daily-target-note">
@@ -3601,9 +3612,9 @@ function DailyWorkDialog({
               </div>
               {modern && otTargetRate != null && <div>
                 <span>OT Target · {quantity(finalMinutes / 60, 2)}h × {money(otTargetRate)}</span>
-                <strong>{money(payForHours(finalMinutes / 60, otTargetRate))}</strong>
+                <strong>{money(otTargetAmount)}</strong>
                 <span>Total OT earnings</span>
-                <strong>{otPay ? money(otPay.amount + payForHours(finalMinutes / 60, otTargetRate)) : '—'}</strong>
+                <strong>{otPay ? money(otPay.amount + otTargetAmount) : '—'}</strong>
               </div>}
             </>}
           </Card>}
@@ -3691,19 +3702,24 @@ function OvertimeDialog({
   const sourceDailyWork = (completedTargetQuery.data?.items ?? []).find(
     (item) => item.work_date === workDate && item.status !== 'reversed' && !item.is_absent,
   )
-  const [manual, setManual] = useState('')
+  const [manual, setManual] = useState<string | null>(null)
   const [reason, setReason] = useState('')
   useEffect(() => {
-    setManual('')
+    setManual(null)
     setReason('')
-  }, [open, employeeId, workDate])
+  }, [open, employeeId, workDate, sourceDailyWork?.id])
   const saved = sourceDailyWork?.manual_ot_minutes ?? 0
-  const canAdjust = supervisor && !!sourceDailyWork?.attendance_day_id && !sourceDailyWork.attendance_claimed_payroll_id
-  const adjustment = canAdjust && manual.trim() ? manualOtMinutes(manual) : saved
+  const claimed = sourceDailyWork?.attendance_claimed_payroll_id || sourceDailyWork?.claimed_payroll_id
+  const canAdjust = supervisor && !!sourceDailyWork?.attendance_day_id && !claimed
+  const manualValue = manual ?? (saved ? String(Math.round(saved * 100 / 60) / 100) : '')
+  const adjustment = canAdjust && manual !== null ? manualOtMinutes(manual) : saved
   const changed = adjustment !== null && adjustment !== saved
-  const auto = sourceDailyWork?.auto_ot_minutes ?? Math.round(numberValue(sourceDailyWork?.night_ot_hours)*60)-saved
+  const auto = sourceDailyWork?.auto_ot_minutes ?? Math.round(numberValue(sourceDailyWork?.night_ot_hours) * 60) - saved
   const minutes = auto + (adjustment ?? 0)
-  const automaticOtHours = Math.round(minutes*100/60)/100
+  const finalOtHours = Math.round(minutes * 100 / 60) / 100
+  const timeline = sourceDailyWork?.in_time && sourceDailyWork.out_time
+    ? shiftTimeline(sourceDailyWork.in_time, sourceDailyWork.out_time, sourceDailyWork.shift_start ?? '08:00', sourceDailyWork.regular_end ?? '17:00')
+    : null
   const pricing = useQuery({
     queryKey:['daily-work-ot-rate',company,employeeId,workDate,sourceDailyWork?.scheduled_shift,sourceDailyWork?.id],
     queryFn:({signal})=>api.get<OtPricing>('/attendance/ot-rate',{
@@ -3711,14 +3727,13 @@ function OvertimeDialog({
     },signal),
     enabled:open && canAdjust && changed,
   })
-  const adjusted = changed && pricing.data && sourceDailyWork && minutes>0
-    ? previewOtPay(pricing.data,shiftTimeline(sourceDailyWork.in_time ?? '',sourceDailyWork.out_time ?? '',
-      sourceDailyWork.shift_start ?? '08:00',sourceDailyWork.regular_end ?? '17:00'),auto,adjustment)
+  const adjusted = changed && pricing.data && timeline && minutes > 0
+    ? previewOtPay(pricing.data, timeline, auto, adjustment)
     : null
   const otRate = adjusted?.rate ?? numberValue(sourceDailyWork?.ot_pay_rate)
   const targetRate = numberValue(sourceDailyWork?.ot_target_rate ?? sourceDailyWork?.hourly_target)
   const otAmount = changed ? adjusted?.amount ?? 0 : sourceDailyWork?.ot_pay_amount == null
-    ? payForHours(automaticOtHours, otRate) : numberValue(sourceDailyWork.ot_pay_amount)
+    ? payForHours(finalOtHours, otRate) : numberValue(sourceDailyWork.ot_pay_amount)
   const targetAmount = payForHours(Math.max(0,minutes)/60, targetRate)
   const error = adjustment===null ? 'Enter signed hours such as +1.5 or -1.'
     : minutes<0 || minutes>1440 ? 'Final OT must be between 0 and 24 hours.'
@@ -3726,11 +3741,11 @@ function OvertimeDialog({
     : changed && !reason.trim() ? 'Enter an adjustment reason.' : undefined
   const canSave = !error && !completedTargetQuery.isFetching && completedTargetQuery.isSuccess
     && (!changed || (!!adjusted && !pricing.isFetching && !pricing.isError))
-    && automaticOtHours > 0 && otRate > 0 && otAmount > 0
+    && finalOtHours > 0 && otRate > 0 && otAmount > 0
   useEffect(() => {
-    form.setValue('hours', automaticOtHours)
-    form.setValue('target_hours', automaticOtHours)
-  }, [form, automaticOtHours, open, record])
+    form.setValue('hours', finalOtHours)
+    form.setValue('target_hours', finalOtHours)
+  }, [form, finalOtHours, open, record])
   const submit = form.handleSubmit((values) => {
     if (canSave) mutation.mutate({ id: record?.id, values: changed && sourceDailyWork ? {
       ...values, manual_ot_minutes:adjustment, previous_manual_minutes:saved,
@@ -3742,7 +3757,7 @@ function OvertimeDialog({
     <Dialog
       open={open}
       title={record ? 'Edit OT hours' : 'Add OT hours'}
-      description="Select the employee and date. OT hours include the saved Daily Work adjustment. Pay is calculated automatically."
+      description="Select the employee and date. Final OT is Auto OT plus Manual OT. Pay is calculated automatically."
       size="workspace"
       onClose={onClose}
       closeDisabled={mutation.isPending}
@@ -3802,28 +3817,38 @@ function OvertimeDialog({
             <Input type="number" min="0" max="24" step="0.25" readOnly {...form.register('target_hours')} />
           </Field>
         </div>
-        {canAdjust && <div className="form-stack">
-          <strong>Auto OT · {quantity(auto/60,2)}h</strong>
+        <div className="form-stack">
+          <strong>Auto OT · {sourceDailyWork ? quantity(auto / 60, 2) + 'h' : '—'}</strong>
+          {timeline && sourceDailyWork?.shift_start && sourceDailyWork.regular_end && sourceDailyWork.day_type !== 'ot' && <small>
+            Before shift {quantity(Math.max(0, Math.min(timeline.departure, timeline.start) - timeline.arrival) / 60, 2)}h
+            {' · '}After shift {quantity(Math.max(0, timeline.departure - Math.max(timeline.arrival, timeline.end)) / 60, 2)}h
+          </small>}
           <div className="row-actions">
-            <Field label="Manual OT (Hours)" hint={'Saved adjustment '+quantity(saved/60,2)+'h · Enter 0 to reset'}>
-              <Input value={manual} placeholder="+1.5 or -1" onChange={event=>setManual(event.target.value)} />
+            <Field label="Manual OT (Hours)" hint={!sourceDailyWork ? 'Select a saved Daily Work entry.'
+              : claimed ? 'Locked by payroll.'
+              : !supervisor ? 'Requires attendance supervision permission.'
+              : !canAdjust ? 'Requires linked attendance.'
+              : 'Use + to add or - to deduct. Enter 0 to reset.'}>
+              <Input value={manualValue} disabled={!canAdjust} placeholder="+1.5 or -1"
+                onChange={event => setManual(event.target.value)} />
             </Field>
-            {changed && <Field label="Adjustment reason" required>
-              <Input value={reason} maxLength={500} onChange={event=>setReason(event.target.value)} />
+            {canAdjust && <Field label="Adjustment reason" required={changed}>
+              <Input value={reason} maxLength={500} disabled={!changed} placeholder="Reason for changing OT"
+                onChange={event => setReason(event.target.value)} />
             </Field>}
           </div>
           {error && <span role="alert">{error}</span>}
-          {changed && pricing.isError && <ErrorState error={pricing.error} onRetry={()=>void pricing.refetch()} />}
-        </div>}
+          {changed && pricing.isError && <ErrorState error={pricing.error} onRetry={() => void pricing.refetch()} />}
+        </div>
         {completedTargetQuery.isError ? <ErrorState error={completedTargetQuery.error} onRetry={() => void completedTargetQuery.refetch()} /> :
           <div className={`ot-target-state${canSave ? ' ready' : ''}`} role="status">
             {completedTargetQuery.isFetching ? 'Checking Daily Work attendance…'
               : !sourceDailyWork ? 'Record present Daily Work with In and Out times for this employee and date first.'
               : error ? 'Check manual OT before saving.'
               : changed && pricing.isFetching ? 'Checking OT rate…'
-              : automaticOtHours <= 0 ? 'Daily Work has zero OT hours for this date.'
+              : finalOtHours <= 0 ? 'Daily Work has zero OT hours for this date.'
               : !canSave ? 'Check the employee OT rate or salary effective on this work date.'
-              : `${quantity(automaticOtHours, 2)} final OT hours.`}
+              : `${quantity(finalOtHours, 2)} final OT hours.`}
           </div>}
         <div className="ot-entry-summary">
           <Card>

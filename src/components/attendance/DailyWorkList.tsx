@@ -2,7 +2,8 @@ import { useState } from 'react'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { ChevronRight, Plus, Pencil, RotateCcw } from 'lucide-react'
 import type { Page, DailyWork } from '../../types/api'
-import { money, quantity, shortDate, titleCase } from '../../lib/format'
+import { payForHours } from '../../lib/attendance'
+import { numberValue, money, quantity, shortDate, titleCase } from '../../lib/format'
 import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, Pagination, SectionTitle } from '../UI'
 import { RecordPanel } from './RecordPanel'
 import { useRecordDetails } from './useRecordDetails'
@@ -25,6 +26,13 @@ function attendance(row: DailyWork) {
   }
 }
 
+function dailyFullAmount(row: DailyWork) {
+  const otHours = numberValue(row.night_ot_hours)
+  const pay = row.ot_pay_amount ?? payForHours(otHours, numberValue(row.ot_pay_rate))
+  const target = row.ot_target_amount ?? payForHours(otHours, numberValue(row.ot_target_rate ?? row.hourly_target))
+  return numberValue(row.target_amount) + numberValue(pay) + numberValue(target) + numberValue(row.extra_allowance)
+}
+
 function hours(value: DailyWork['total_hours']) {
   return value == null ? '—' : quantity(value) + 'h'
 }
@@ -35,6 +43,7 @@ export function DailyWorkList({
   setPage,
   canWrite,
   supervisor,
+  canViewOtPay,
   onAdd,
   onEdit,
   onReverse,
@@ -44,6 +53,7 @@ export function DailyWorkList({
   setPage: (page: number) => void
   canWrite: boolean
   supervisor: boolean
+  canViewOtPay: boolean
   onAdd: () => void
   onEdit: (work: DailyWork) => void
   onReverse: (work: DailyWork) => void
@@ -149,6 +159,9 @@ export function DailyWorkList({
                     {!!selected.manual_ot_minutes && <><dt>Manual OT</dt><dd>{selected.manual_ot_minutes} min</dd></>}
                     {selected.allowance_items?.map((item,index)=><div key={index}><dt>{item.description}</dt><dd>{money(item.amount)}</dd></div>)}
                     <dt>Daily activity</dt><dd>{selected.activity || '—'}</dd>
+                    {canViewOtPay && !selected.is_absent && <>
+                      <dt>Daily Full Amount</dt><dd>{money(dailyFullAmount(selected))}</dd>
+                    </>}
                     <dt>Notes</dt><dd>{selected.notes || '—'}</dd>
                   </dl>
                   <dl>

@@ -29,8 +29,9 @@ describe('production conversions', () => {
     const types = CONVERSION_TYPE_OPTIONS.map((name, index) => ({ id: String(index), name }))
 
     expect(bulkMaterials.map((material) => conversionTypeForBulkMaterial(types, material)?.name)).toEqual(CONVERSION_TYPE_OPTIONS)
-    expect(autoChipStockNameForConversion('ABS Bulk to ABS Chip', 'ABS Chip')).toBe('Auto ABS Chip')
-    expect(autoChipStockNameForConversion('Black Masterbatch Bulk to Chip', 'Black Masterbatch Chip')).toBe('Auto Black Masterbatch Chip')
+    expect(autoChipStockNameForConversion('ABS Bulk to ABS Chip', 'ABS Chip')).toBe('ABS Chip')
+    expect(autoChipStockNameForConversion('ABS Bulk to ABS Chip', 'Auto ABS Chip')).toBe('ABS Chip')
+    expect(autoChipStockNameForConversion('Black Masterbatch Bulk to Chip', 'Black Masterbatch Chip')).toBe('Black Masterbatch Chip')
   })
 
   it('orders and auto-fills new conversions, displays their type, and saves edits as corrections', async () => {
@@ -139,11 +140,11 @@ describe('production conversions', () => {
     await waitFor(() => expect(within(dialog).getByRole('combobox', { name: 'Conversion type' })).toHaveValue(absTypeId))
     expect(within(dialog).getByRole('spinbutton', { name: 'Input kg' })).toHaveValue(90)
     expect(within(dialog).getByRole('spinbutton', { name: 'Input kg' })).toHaveAttribute('max', '90')
-    expect(within(dialog).getByRole('textbox', { name: 'Chip stock name' })).toHaveValue('Auto ABS Chip')
+    expect(within(dialog).getByRole('textbox', { name: 'Chip stock name' })).toHaveValue('ABS Chip')
     expect(within(dialog).getByRole('textbox', { name: 'Chip stock name' })).toHaveAttribute('readonly')
 
     await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Conversion type' }), hipsTypeId)
-    expect(within(dialog).getByRole('textbox', { name: 'Chip stock name' })).toHaveValue('Auto HIPS Chip')
+    expect(within(dialog).getByRole('textbox', { name: 'Chip stock name' })).toHaveValue('HIPS Chip')
     await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Conversion type' }), absTypeId)
     await user.click(within(dialog).getByRole('combobox', { name: 'Worker 1' }))
     await user.click(await screen.findByRole('option', { name: /Production Worker.*EMP-001/ }))

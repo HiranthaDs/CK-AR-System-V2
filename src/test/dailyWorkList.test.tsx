@@ -16,18 +16,19 @@ const work: DailyWork = {
 function mount(items: DailyWork[]) {
   const query = { data: { items, pages: 1, total: items.length } } as UseQueryResult<Page<DailyWork>, Error>
   const onEdit = vi.fn()
-  render(<DailyWorkList query={query} page={1} setPage={vi.fn()} canWrite supervisor={false}
+  render(<DailyWorkList query={query} page={1} setPage={vi.fn()} canWrite canViewOtPay supervisor={false}
     onAdd={vi.fn()} onEdit={onEdit} onReverse={vi.fn()} />)
   return onEdit
 }
 
 it('opens the selected day for the same employee and closes details before correction', async () => {
   const user = userEvent.setup()
-  const second = { ...work, id: 'work-2', work_date: '2026-12-02', activity: 'Sorting' }
+  const second = { ...work, id: 'work-2', work_date: '2026-12-02', activity: 'Sorting', night_ot_hours: 2, ot_pay_amount: 700, extra_allowance: 50 }
   const onEdit = mount([work, second])
   expect(screen.queryByText('Sorting')).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: /Nimal on 02 Dec/ }))
   expect(screen.getByRole('complementary')).toHaveTextContent('Sorting')
+  expect(screen.getByRole('complementary')).toHaveTextContent(/1,550.00/)
   await user.click(screen.getByRole('button', { name: 'Correct' }))
   expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
   expect(onEdit).toHaveBeenCalledWith(second)

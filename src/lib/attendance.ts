@@ -183,3 +183,10 @@ export function attendanceRuleForDate(rules: AttendanceRule[] | undefined, date:
 export function deductibleHours(day: AttendanceDay) {
   return (day.deductible_minutes ?? day.half_hours * 30) / 60
 }
+
+// Daily Work and the OT register store hours and rates to two decimal places.
+export function payForHours(hours: number, rate: number) {
+  const hundredths = Math.round(hours * 100)
+  const cents = Math.round(rate * 100)
+  return Math.round(hundredths * cents / 100) / 100
+}

@@ -36,8 +36,7 @@ export function chipStockNameForConversion(conversionType: string) {
 
 export function autoChipStockNameForConversion(conversionType: string, defaultChipName?: string | null) {
   const chipName = defaultChipName?.trim() || chipStockNameForConversion(conversionType)
-  if (!chipName) return ''
-  return /^auto\s+/i.test(chipName) ? chipName : `Auto ${chipName}`
+  return chipName.replace(/^auto\s+/i, '')
 }
 
 function materialKey(value: string) {
