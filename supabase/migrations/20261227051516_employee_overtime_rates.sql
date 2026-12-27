@@ -186,6 +186,10 @@ begin
   execute replace(body,old_target,'set target_rate = v_hourly_target, attendance_amount = v_ot_amount,');
 
   body := pg_get_functiondef('private.perform_operation_before_attendance(text,jsonb,uuid)'::regprocedure);
+  -- Some deployments wrap the original Daily Work implementation for employee numbering.
+  if strpos(body,'private.perform_operation_before_company_numbers(')>0 then
+    body := pg_get_functiondef('private.perform_before_rs9n(text,jsonb,uuid)'::regprocedure);
+  end if;
   if strpos(body,incentive_guard)=0 then raise exception 'Legacy incentive validation changed'; end if;
   body := replace(body,incentive_guard,'');
   -- Attendance-off dates still use the two contiguous company shift windows.

@@ -1,7 +1,7 @@
 import { PayrollRun } from '../components/PayrollRun'
 import { fetchStaffRows, salaryMonthRange } from '../lib/staffRows'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import {
   Controller,
   useFieldArray,
@@ -430,6 +430,16 @@ function statusTone(status: string | null | undefined) {
   return 'neutral' as const
 }
 
+function refreshEmployeeTerms(client: QueryClient) {
+  return Promise.all([
+    client.invalidateQueries({ queryKey: ['employees'] }),
+    client.invalidateQueries({ queryKey: ['employee'] }),
+    client.invalidateQueries({ queryKey: ['employee-compensation'] }),
+    client.invalidateQueries({ queryKey: ['daily-work-ot-rate'] }),
+    client.invalidateQueries({ queryKey: ['lookup'], predicate: query => String(query.queryKey[1]).endsWith('-employee') }),
+  ])
+}
+
 export function EmployeesPage() {
   const { year, me } = useAppContext()
   const admin = me.permission_codes.includes('system.admin')
@@ -504,7 +514,7 @@ export function EmployeesPage() {
       )
       return staffPage(rows, allRows, page)
     },
-    enabled: tab === 'employees',
+    enabled: tab === 'employees' || employeeOpen,
   })
   const today = localIsoDate()
   const presentToday = useQuery({
@@ -674,8 +684,7 @@ export function EmployeesPage() {
 
   const invalidate = async () => {
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['employees'] }),
-      queryClient.invalidateQueries({ queryKey: ['employee-compensation'] }),
+      refreshEmployeeTerms(queryClient),
       queryClient.invalidateQueries({ queryKey: ['field-suggestions'] }),
       queryClient.invalidateQueries({ queryKey: ['daily-work'] }),
       queryClient.invalidateQueries({ queryKey: ['casual-wages'] }),
@@ -1169,6 +1178,7 @@ export function EmployeesPage() {
       ) : null}
 
       <EmployeeDialog
+        directory={directory}
         open={employeeOpen}
         record={editingEmployee}
         casual={tab === 'casual'}
@@ -2395,7 +2405,16 @@ async function uploadEmployeePhoto(file: File) {
   return path
 }
 
+function nextEmployeeNumber(directory: Employee[]) {
+  const highest = directory.reduce((max, employee) => {
+    const match = employee.employee_no?.match(/^CKP ([0-9]+)$/)
+    return match ? Math.max(max, Number(match[1])) : max
+  }, 0)
+  return `CKP ${String(highest + 1).padStart(3, '0')}`
+}
+
 function EmployeeDialog({
+  directory,
   open,
   record,
   casual,
@@ -2411,6 +2430,7 @@ function EmployeeDialog({
   initialNic: string
   reactivating: boolean
   fingerprintConfigured: boolean
+  directory: Employee[] | undefined
   mutation: ReturnType<typeof useMutation<MutationReceipt, Error, { id?: string | undefined; values: EmployeeValues }>>
   onClose: () => void
 }) {
@@ -2549,6 +2569,7 @@ function EmployeeDialog({
     }
   })
   const payModel = form.watch('pay_model')
+  const hourlyIncentive = hourlyTargetFromIncentive(numberValue(form.watch('monthly_incentive')))
   const currentPhoto = imagePreview || savedPhotoUrl
 
   if (casual && !record) return (
@@ -2686,7 +2707,11 @@ function EmployeeDialog({
             }
             error={form.formState.errors.employee_no?.message}
           >
-            <Input readOnly placeholder="CKP 001 · assigned on save" {...form.register('employee_no')} />
+            <Input
+              readOnly
+              value={record ? record.employee_no ?? '' : directory ? nextEmployeeNumber(directory) : ''}
+              placeholder="Assigned on save"
+            />
           </Field>
           <Field label="Full name" required error={form.formState.errors.name?.message}>
             <Input {...form.register('name')} />
@@ -2871,8 +2896,14 @@ function EmployeeDialog({
                 <Input type="number" min="0" max="100" step="0.01" {...form.register(key)} />
               </Field>
             ))}
-            <Field label="Monthly Incentive" hint="Hourly Target = Monthly Incentive ÷ 200">
+            <Field label="Monthly Incentive" hint="Hourly Target = Monthly Incentive ÷ 200" error={form.formState.errors.monthly_incentive?.message}>
               <Input type="number" min="0" step="0.01" {...form.register('monthly_incentive')} />
+            </Field>
+            <Field label="Hourly Target">
+              <output className="input">{money(hourlyIncentive)}</output>
+            </Field>
+            <Field label="8-hour Daily Target">
+              <output className="input">{money(payForHours(8, hourlyIncentive))}</output>
             </Field>
           </div>
           <label className="check-field">
@@ -2914,7 +2945,12 @@ function clockMinutes(value: string) {
   return Number.isFinite(hours) && Number.isFinite(minutes) ? hours * 60 + minutes : 0
 }
 
-// The separate OT register stores hours and rates to two decimal places.
+// Daily Work rounds the hourly incentive to cents before multiplying by hours.
+function hourlyTargetFromIncentive(incentive: number) {
+  return Math.round(Math.round(incentive * 100) / 200) / 100
+}
+
+// Daily Work and the OT register store hours and rates to two decimal places.
 function payForHours(hours: number, rate: number) {
   const hundredths = Math.round(hours * 100)
   const cents = Math.round(rate * 100)
@@ -2981,7 +3017,6 @@ function DailyWorkDialog({
   onAdvance?: ((employee: Employee, date: string) => void) | undefined
   onClose: () => void
 }) {
-  const [employee, setEmployee] = useState<Employee | null>(null)
   const [manualHours, setManualHours] = useState('')
   const [recordAdvance, setRecordAdvance] = useState(false)
   const company = getActiveCompanyId() || ''
@@ -3017,12 +3052,14 @@ function DailyWorkDialog({
     queryFn: ({ signal }) => api.list<ShiftSettings>('/shift-settings', { page: 1, page_size: 1 }, signal),
     enabled: open,
   })
+  const employeeId = form.watch('employee_id')
   const recordEmployeeQuery = useQuery({
-    queryKey: ['employee', company, 'daily-target-dialog', record?.employee_id ?? prefill?.employeeId],
-    queryFn: ({ signal }) => api.get<Employee>('/employees/' + (record?.employee_id ?? prefill?.employeeId), undefined, signal),
-    enabled: open && Boolean(record?.employee_id ?? prefill?.employeeId),
+    queryKey: ['employee', company, 'daily-target-dialog', employeeId],
+    queryFn: ({ signal }) => api.get<Employee & { hourly_target?: number }>('/employees/' + employeeId, { fields: 'daily-work' }, signal),
+    enabled: open && !!employeeId,
+    staleTime: 0,
   })
-  const activeEmployee = employee ?? recordEmployeeQuery.data ?? null
+  const activeEmployee = recordEmployeeQuery.data ?? null
   const workDate = form.watch('work_date')
   const modern = !!attendanceRecord || (!!settings && settings.mode !== 'off' && workDate >= settings.effective_date)
   const historicalDate = !!activeEmployee?.pay_effective_from && workDate < activeEmployee.pay_effective_from
@@ -3062,7 +3099,6 @@ function DailyWorkDialog({
   const absenceNotice = form.watch('absence_notice')
   useEffect(() => {
     if (!open) return
-    setEmployee(null)
     setRecordAdvance(false)
     const savedAdjustment = attendanceRecord?.manual_ot_minutes ?? 0
     setManualHours(savedAdjustment ? String(Number((savedAdjustment / 60).toFixed(2))) : '')
@@ -3178,13 +3214,19 @@ function DailyWorkDialog({
     if ((!record || record.is_absent) && !form.formState.dirtyFields.target_percent && numberValue(form.getValues('target_percent')) === 0)
       form.setValue('target_percent', 100, { shouldValidate: true })
   }, [isAbsent, worked.total, form, record])
-  const hourlyTarget = numberValue(record?.hourly_target) || numberValue(activeEmployee?.monthly_incentive) / 200
+  // The save operation uses the employee's current incentive even on a correction.
+  const incentive = activeEmployee?.monthly_incentive
+  const hourlyTarget = incentive != null ? hourlyTargetFromIncentive(numberValue(incentive)) : activeEmployee?.hourly_target
   const targetHours = numberValue(form.watch('target_hours'))
-  const dailyTarget = hourlyTarget * targetHours
+  const dailyTarget = hourlyTarget == null ? undefined : payForHours(targetHours, hourlyTarget)
   const targetPercent = numberValue(form.watch('target_percent'))
-  const targetAmount = (dailyTarget * targetPercent) / 100
+  const targetAmount = dailyTarget == null ? undefined
+    : Math.round(Math.round(dailyTarget * 100) * Math.round(targetPercent * 100) / 10000) / 100
+  const targetMoney = (value: number | undefined) => isAbsent ? money(0)
+    : recordEmployeeQuery.isFetching ? 'Loading…' : recordEmployeeQuery.isError || value == null ? '—' : money(value)
   const needsReason = modern && !!(record || (prefill && !prefill.punchIds))
   const saveBlocked = !!otError || settingsUnavailable || existingAttendance.isFetching || existingAttendance.isError
+    || (!!employeeId && !isAbsent && (recordEmployeeQuery.isFetching || recordEmployeeQuery.isError))
     || checkingFingerprintShift || checkoutOutsideShift || (modern && !rules.isSuccess)
     || (modern && !isAbsent && (!shiftQuery.isSuccess || rosterAssignment.isLoading || rosterAssignment.isError))
   const submit = () => {
@@ -3229,7 +3271,7 @@ function DailyWorkDialog({
     <Dialog
       open={open}
       title={record ? 'Correct Daily Work' : 'Record Daily Work'}
-      description="Record attendance and In / Out times once. Working hours, overtime, and Daily Target values are calculated automatically from Shift & OT Settings."
+      description="In / Out times and shift settings determine OT. Daily Target uses the employee’s current Monthly Incentive and target hours."
       size="workspace"
       onClose={onClose}
       closeDisabled={mutation.isPending}
@@ -3256,9 +3298,8 @@ function DailyWorkDialog({
             endpoint="/employees"
             queryKey="daily-work-employee"
             query={{ status: 'active' }}
-            value={form.watch('employee_id')}
+            value={employeeId}
             onChange={(value) => { form.setValue('employee_id', value, { shouldValidate: true }); form.resetField('scheduled_shift'); setManualHours('') }}
-            onSelectItem={(selected) => setEmployee(selected ?? null)}
             optionValue={(employee) => employee.id}
             optionLabel={(employee) => `${employee.name} · ${employee.employee_no || 'No number'}`}
             required
@@ -3323,10 +3364,10 @@ function DailyWorkDialog({
             />
           </Field>
           <Field label="Hourly Target" hint="Monthly Incentive ÷ 200">
-            <div className="daily-target-metric">{money(isAbsent ? 0 : hourlyTarget)}</div>
+            <div className="daily-target-metric">{targetMoney(hourlyTarget)}</div>
           </Field>
           <Field label="Daily Target" hint="Target Hours × Hourly Target">
-            <div className="daily-target-metric">{money(isAbsent ? 0 : dailyTarget)}</div>
+            <div className="daily-target-metric">{targetMoney(dailyTarget)}</div>
           </Field>
           <Field label="Target %" required={!isAbsent} error={form.formState.errors.target_percent?.message}>
             <Input
@@ -3355,6 +3396,7 @@ function DailyWorkDialog({
         </div>
         {attendanceRecord?.target_pending && <Card><strong>Daily target review required</strong><p>Enter the actual performance percentage and save the correction.</p></Card>}
         {settingsUnavailable && <Card>Attendance settings are unavailable. Reload settings before recording work.</Card>}
+        {recordEmployeeQuery.isError && <ErrorState error={recordEmployeeQuery.error} onRetry={() => void recordEmployeeQuery.refetch()} />}
         {existingAttendance.isError && <ErrorState error={existingAttendance.error} onRetry={() => void existingAttendance.refetch()} />}
         {modern && !isAbsent && shiftQuery.isError && <ErrorState error={shiftQuery.error} onRetry={() => void shiftQuery.refetch()} />}
         {modern && !isAbsent && rosterAssignment.isError && <ErrorState error={rosterAssignment.error} onRetry={() => void rosterAssignment.refetch()} />}
@@ -3420,21 +3462,21 @@ function DailyWorkDialog({
               </div>
             </>}
           </Card>}
-          <Card>
+          {incentive != null && <Card>
             <span>Monthly Incentive</span>
-            <strong>{money(isAbsent ? 0 : activeEmployee?.monthly_incentive)}</strong>
-          </Card>
+            <strong>{targetMoney(numberValue(incentive))}</strong>
+          </Card>}
           <Card>
             <span>Hourly Target</span>
-            <strong>{money(isAbsent ? 0 : hourlyTarget)}</strong>
+            <strong>{targetMoney(hourlyTarget)}</strong>
           </Card>
           <Card>
             <span>{quantity(targetHours, 2)}-hour Daily Target</span>
-            <strong>{money(isAbsent ? 0 : dailyTarget)}</strong>
+            <strong>{targetMoney(dailyTarget)}</strong>
           </Card>
           <Card>
             <span>Daily Target Amount</span>
-            <strong>{money(isAbsent ? 0 : targetAmount)}</strong>
+            <strong>{targetMoney(targetAmount)}</strong>
           </Card>
         </div>}
       </form>
@@ -4004,7 +4046,7 @@ function PayrollDialog({
       syncPayTermsIntoPayroll(variables.terms)
       setSelectedEmployee({ ...variables.employee, ...variables.terms })
       setEditPayTerms(false)
-      await queryClient.invalidateQueries({ queryKey: ['employees'] })
+      await refreshEmployeeTerms(queryClient)
       toast.success('Pay terms saved', 'The saved rates will be reused for future payroll and OT entries.')
     },
     onError: (error) => toast.error('Pay terms were not saved', error instanceof Error ? error.message : 'Try again.'),

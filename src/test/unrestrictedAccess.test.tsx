@@ -171,7 +171,8 @@ describe('permission-scoped workspace access', () => {
       shift: 'Day', monthly_incentive: 0,
     }
     vi.spyOn(api, 'get').mockImplementation(path => Promise.resolve(path === '/attendance/ot-rate'
-      ? { rate: 350, bands: [] } : {
+      ? { rate: 350, bands: [] } : path === '/employees/' + staff.id
+        ? { id: staff.id, name: staff.name, shift: 'Day', hourly_target: 25 } : {
         user_id: 'authenticated-user', active_company_id: '00000000-0000-4000-8000-000000000001',
         active_company_code: 'CK', active_company_name: 'CK Plastics', is_super_admin: false,
         role_codes: ['payroll'], permission_codes: ['employees.read', 'employees.write', 'attendance.supervise'],
@@ -197,6 +198,8 @@ describe('permission-scoped workspace access', () => {
       fireEvent.change(form.getByLabelText(/In Time/), { target: { value: '06:00' } })
       fireEvent.change(form.getByLabelText(/Out Time/), { target: { value: '22:00' } })
       expect(await form.findByText(/2,450\.00/)).toBeInTheDocument()
+      expect(form.getByText('8-hour Daily Target').parentElement).toHaveTextContent(/200\.00/)
+      expect(form.queryByText('Monthly Incentive')).not.toBeInTheDocument()
       expect(form.getByText('OT Rate').parentElement).toHaveTextContent(/350\.00/)
       await user.type(form.getByLabelText(/Manual OT/), '-1')
       expect(form.getByText('Total OT Amount').parentElement).toHaveTextContent(/2,100\.00/)
@@ -216,6 +219,77 @@ describe('permission-scoped workspace access', () => {
         for (const key of ['scheduled_shift','in_time','out_time','manual_ot_minutes','punch_ids']) expect(payload).not.toHaveProperty(key)
       }
     }
+  })
+
+  it('refreshes Daily Work and correction targets after adding and editing an employee incentive', async () => {
+    const user = userEvent.setup()
+    const staff = { id: '00000000-0000-4000-8000-000000000002', name: 'Target Worker', employee_no: 'CK004',
+      joined_date: '2026-01-01', status: 'active', pay_model: 'monthly', monthly_rate: 60000, monthly_incentive: 5000 }
+    const work = { id: 'w1', employee_id: staff.id, employee_name: staff.name, work_date: '2026-12-12',
+      status: 'posted', in_time: '08:00', out_time: '17:00', target_hours: 8, target_percent: 75, hourly_target: 25 }
+    let current: typeof staff | undefined
+    vi.spyOn(api, 'get').mockImplementation(path => Promise.resolve(path === '/employees/' + staff.id
+      ? current : path === '/attendance/ot-rate' ? { rate: 350, bands: [] } : {
+        user_id: 'authenticated-user', active_company_id: '00000000-0000-4000-8000-000000000001',
+        active_company_code: 'CK', active_company_name: 'CK Plastics', is_super_admin: false,
+        role_codes: ['staff'], permission_codes: ['employees.read', 'employees.write', 'employees.manage'],
+      }))
+    vi.spyOn(api, 'list').mockImplementation(path => {
+      const items = path === '/employees' && current ? [current] : path === '/daily-work' ? [work] : []
+      return Promise.resolve({ items, page: 1, page_size: 25, total: items.length, pages: 1 })
+    })
+    const save = (_path: string, body: unknown) => {
+      current = { ...staff, monthly_incentive: (body as typeof staff).monthly_incentive }
+      return Promise.resolve({ ok: true, id: staff.id })
+    }
+    const post = vi.spyOn(api, 'post').mockImplementation(save)
+    const patch = vi.spyOn(api, 'patch').mockImplementation(save)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30000 } } })
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/ck/employees']}><ToastProvider>
+      <Routes><Route path="/:companyCode" element={<AppShell />}><Route path="employees" element={<EmployeesPage />} /></Route></Routes>
+    </ToastProvider></MemoryRouter></QueryClientProvider>)
+    const openWork = async () => {
+      await user.click(await screen.findByRole('tab', { name: 'Work & OT' }))
+      await user.click(await screen.findByRole('button', { name: 'Record Daily Target' }))
+      const form = within(await screen.findByRole('dialog'))
+      await user.click(form.getByRole('combobox', { name: 'Employee' }))
+      await user.click(await screen.findByRole('option', { name: /Target Worker/ }))
+      return form
+    }
+    await user.click(await screen.findByRole('button', { name: 'New employee' }))
+    const add = within(await screen.findByRole('dialog'))
+    fireEvent.change(add.getByLabelText(/^Full name/), { target: { value: staff.name } })
+    fireEvent.change(add.getByLabelText('Monthly rate'), { target: { value: '60000' } })
+    expect(add.getByLabelText('Hourly Target')).toHaveTextContent(/0\.00/)
+    fireEvent.change(add.getByLabelText(/^Monthly Incentive/), { target: { value: '5000' } })
+    expect(add.getByLabelText('Hourly Target')).toHaveTextContent(/25\.00/)
+    expect(add.getByLabelText('8-hour Daily Target')).toHaveTextContent(/200\.00/)
+    await user.click(add.getByRole('button', { name: 'Save employee' }))
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/employees', expect.objectContaining({ monthly_incentive: 5000 })))
+    const before = await openWork()
+    await waitFor(() => expect(before.getByText('8-hour Daily Target').parentElement).toHaveTextContent(/200\.00/))
+    await user.click(before.getByRole('button', { name: 'Cancel' }))
+    await user.click(screen.getByRole('tab', { name: 'Employees' }))
+    const row = await screen.findByRole('row', { name: /Target Worker/ })
+    await user.click(within(row).getByRole('button', { name: 'Actions' }))
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    const edit = within(await screen.findByRole('dialog'))
+    const input = edit.getByLabelText(/^Monthly Incentive/)
+    expect(input).toHaveValue(5000)
+    fireEvent.change(input, { target: { value: '7501' } })
+    expect(edit.getByLabelText('Hourly Target')).toHaveTextContent(/37\.51/)
+    expect(edit.getByLabelText('8-hour Daily Target')).toHaveTextContent(/300\.08/)
+    await user.click(edit.getByRole('button', { name: 'Save employee' }))
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/employees/' + staff.id, expect.objectContaining({ monthly_incentive: 7501 })))
+    const after = await openWork()
+    await waitFor(() => expect(after.getByText('8-hour Daily Target').parentElement).toHaveTextContent(/300\.08/))
+    fireEvent.change(after.getByLabelText(/^Target hours/), { target: { value: '4' } })
+    expect(after.getByText('4-hour Daily Target').parentElement).toHaveTextContent(/150\.04/)
+    await user.click(after.getByRole('button', { name: 'Cancel' }))
+    await user.click(await screen.findByRole('button', { name: /View daily work for Target Worker/ }))
+    await user.click(await screen.findByRole('button', { name: 'Correct' }))
+    const correction = within(await screen.findByRole('dialog'))
+    await waitFor(() => expect(correction.getByText('Daily Target Amount').parentElement).toHaveTextContent(/225\.06/))
   })
 
   it('uses the saved work date rate and allows OT when the target incentive is zero', async () => {

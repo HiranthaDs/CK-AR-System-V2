@@ -243,11 +243,14 @@ function reversePayload(id, value) {
   return result
 }
 
+function canReadEmployeePay(ctx) {
+  return ctx.principal.permissions.some(p => ['payroll.read', 'employees.manage', 'system.admin'].includes(p))
+}
+
 function staffProjection(ctx, source, select) {
   if (source !== 'employees') return select || '*'
   if (ctx.query.get('fields') === 'attendance') return 'id,name,employee_no,shift,status,joined_date,left_date'
-  const canReadPay = ctx.principal.permissions.some(p => ['payroll.read', 'employees.manage', 'system.admin'].includes(p))
-  return canReadPay ? '*' : 'id,name,employee_no,shift,status,joined_date,left_date,job_role,department,employment_type,pay_model'
+  return canReadEmployeePay(ctx) ? '*' : 'id,name,employee_no,shift,status,joined_date,left_date,job_role,department,employment_type,pay_model'
 }
 
 function normalize(source, row) {
@@ -315,12 +318,17 @@ async function listHandler(ctx, spec) {
 
 async function detailHandler(ctx, spec) {
   const id = requireUuid(ctx.params[spec.param], spec.param)
+  // Daily Work writers can already see the hourly target on saved work.
+  // Return only that derived value to writers without compensation access.
+  const targetOnly = spec.source === 'employees' && ctx.query.get('fields') === 'daily-work'
+    && ctx.principal.permissions.includes('employees.write') && !canReadEmployeePay(ctx)
   const options = {
     token: ctx.principal.token,
     requestId: ctx.requestId,
     companyId: ctx.principal.companyId,
     select: staffProjection(ctx, spec.source, spec.select),
   }
+  if (targetOnly) options.select += ',monthly_incentive'
   let record
   try {
     record = await ctx.gateway.selectOne(spec.source, id, options)
@@ -330,6 +338,11 @@ async function detailHandler(ctx, spec) {
       ...options,
       select: spec.fallbackSelect,
     })
+  }
+  if (targetOnly && record) {
+    const { monthly_incentive, ...employee } = record
+    const cents = Math.round(Number(monthly_incentive) * 100)
+    return { body: { ...employee, hourly_target: Math.round(cents / 200) / 100 } }
   }
   return { body: normalize(spec.source, record) }
 }

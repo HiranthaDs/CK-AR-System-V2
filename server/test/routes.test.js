@@ -199,6 +199,25 @@ describe('Payroll access', () => {
 })
 
 describe('System attendance', () => {
+  it('provides a rounded hourly target on Daily Work detail without returning restricted pay fields', async () => {
+    const id = '00000000-0000-4000-8000-000000000002'
+    const { route, params } = matchRoute('GET', '/employees/' + id)
+    const query = new URLSearchParams({ fields: 'daily-work' })
+    const selectOne = vi.fn().mockResolvedValueOnce({ id, monthly_incentive: '7501.00' }).mockResolvedValue({ id })
+    const principal = { companyId: 'ck', permissions: ['employees.read', 'employees.write'] }
+    const ctx = { params, query, principal, gateway: { selectOne } }
+    expect(await route.handler(ctx)).toEqual({ body: { id, hourly_target: 37.51 } })
+    expect(selectOne.mock.calls[0][2].select).toContain('monthly_incentive')
+    expect(selectOne.mock.calls[0][2].select).not.toMatch(/monthly_rate|ot_rate|daily_rate|\*/)
+    principal.permissions = ['employees.read']
+    await route.handler(ctx)
+    expect(selectOne.mock.calls[1][2].select).not.toContain('monthly_incentive')
+    principal.permissions.push('employees.write')
+    query.delete('fields')
+    await route.handler(ctx)
+    expect(selectOne.mock.calls[2][2].select).not.toContain('monthly_incentive')
+  })
+
   it('scopes OT preview to the current company and checks pay access', async () => {
     const { route } = matchRoute('GET', '/attendance/ot-rate')
     expect(() => authorize({ permissions: ['employees.write'] }, route)).toThrow()
