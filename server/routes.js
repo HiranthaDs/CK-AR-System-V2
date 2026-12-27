@@ -1836,7 +1836,7 @@ const mutations = [
   ['POST', '/shift-settings', ['employees.write'], schemas.shiftSettings, 'shift_settings.upsert', 'body', 200],
   ['POST', '/products', ['production.write'], schemas.product, 'product.upsert', 'body', 201],
   ['PATCH', '/products/:product_id', ['production.write'], schemas.product, 'product.upsert', 'upsert'],
-  ['DELETE', '/products/:product_id', ['production.write'], null, 'product.reverse', 'delete'],
+  ['DELETE', '/products/:product_id', ['production.write'], z.object({ confirmation: z.literal('delete') }).strict(), 'product.delete', 'upsert'],
   ['POST', '/rm-purchases', ['inventory.write'], schemas.rmPurchase, 'rm_purchase.post', 'body', 201],
   ['PATCH', '/rm-purchases/:purchase_id', ['inventory.write'], schemas.rmPurchase, 'rm_purchase.replace', 'replace'],
   ['DELETE', '/rm-purchases/:purchase_id', ['inventory.write'], schemas.reverse, 'rm_purchase.reverse', 'reverse'],

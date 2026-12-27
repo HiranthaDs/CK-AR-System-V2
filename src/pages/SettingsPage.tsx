@@ -4,7 +4,7 @@ import { AlertOctagon, BookOpen, Boxes, Copy, Database, ExternalLink, KeyRound, 
 import { Link, useNavigate } from 'react-router-dom'
 import { ConfirmDialog, Dialog } from '../components/Dialog'
 import { ConversionTypeDialog, PieceworkRateDialog } from '../components/ConversionSetupDialogs'
-import { ProductCards, ProductDialog, type ProductValues } from '../components/ProductSetup'
+import { DeleteProductDialog, ProductCards, ProductDialog, type ProductValues } from '../components/ProductSetup'
 import { BrandLogo } from '../components/BrandLogo'
 import { useToast } from '../components/Toast'
 import { Badge, Button, Card, EmptyState, ErrorState, Field, InlineNotice, Input, LoadingState, PageHeader, SectionTitle, TableWrap } from '../components/UI'
@@ -194,7 +194,7 @@ export function SettingsPage() {
   const [editingRate, setEditingRate] = useState<PieceworkRate | null>(null)
   const [productOpen, setProductOpen] = useState(false)
   const [editingProduct, setEditingProduct] = useState<InventoryItem | null>(null)
-  const [reversingProduct, setReversingProduct] = useState<InventoryItem | null>(null)
+  const [deletingProduct, setDeletingProduct] = useState<InventoryItem | null>(null)
   const [catalogAction, setCatalogAction] = useState<{ companyId: string; action: 'rotate' | 'revoke' } | null>(null)
   const [newCatalogLink, setNewCatalogLink] = useState<{ companyId: string; apiId: string } | null>(null)
   const [catalogUnlockCompanyId, setCatalogUnlockCompanyId] = useState<string | null>(null)
@@ -299,14 +299,14 @@ export function SettingsPage() {
     },
     onError: (error) => toast.error('Product was not saved', error instanceof Error ? error.message : 'Try again.'),
   })
-  const reverseProductMutation = useMutation({
-    mutationFn: (product: InventoryItem) => api.delete<MutationReceipt>(`/products/${product.id}`),
+  const deleteProductMutation = useMutation({
+    mutationFn: (product: InventoryItem) => api.delete<MutationReceipt>(`/products/${product.id}`, { confirmation: 'delete' }),
     onSuccess: async () => {
-      setReversingProduct(null)
+      setDeletingProduct(null)
       await queryClient.invalidateQueries({ queryKey: ['products'] })
-      toast.success('Product reversed', 'It is hidden from the customer catalogue and new transactions.')
+      toast.success('Product deleted')
     },
-    onError: (error) => toast.error('Product could not be reversed', error instanceof Error ? error.message : 'Try again.'),
+    onError: (error) => toast.error('Product could not be deleted', error instanceof Error ? error.message : 'Try again.'),
   })
   const rotateCatalogKeyMutation = useMutation({
     mutationFn: () => api.post<CatalogApiKeyReceipt, Record<string, never>>('/catalog-api-credential/rotate', {}),
@@ -562,7 +562,7 @@ export function SettingsPage() {
           <a className="button button--secondary" href={catalogueLink} target="_blank" rel="noreferrer"><ExternalLink size={17} /> Open catalogue</a>
         </div>
         <Input value={catalogueLink} readOnly aria-label="Customer catalogue link" onFocus={(event) => event.currentTarget.select()} />
-        {productsQuery.isLoading ? <LoadingState label="Loading products…" /> : productsQuery.isError ? <ErrorState error={productsQuery.error} onRetry={() => void productsQuery.refetch()} /> : productsQuery.data?.items.length ? <ProductCards products={productsQuery.data.items} onEdit={(product) => { setEditingProduct(product); setProductOpen(true) }} onReverse={setReversingProduct} /> : <EmptyState message="No products have been added yet." action={<Button icon={Plus} onClick={() => setProductOpen(true)}>Add first product</Button>} />}
+        {productsQuery.isLoading ? <LoadingState label="Loading products…" /> : productsQuery.isError ? <ErrorState error={productsQuery.error} onRetry={() => void productsQuery.refetch()} /> : productsQuery.data?.items.length ? <ProductCards products={productsQuery.data.items} onEdit={(product) => { setEditingProduct(product); setProductOpen(true) }} onDelete={setDeletingProduct} /> : <EmptyState message="No products have been added yet." action={<Button icon={Plus} onClick={() => setProductOpen(true)}>Add first product</Button>} />}
       </Card>
 
       <Card className="conversion-settings">
@@ -819,7 +819,7 @@ export function SettingsPage() {
         onCancel={() => setCatalogAction(null)}
         onConfirm={() => activeCatalogAction === 'revoke' ? revokeCatalogKeyMutation.mutate() : rotateCatalogKeyMutation.mutate()}
       />
-      <ConfirmDialog open={Boolean(reversingProduct)} title="Reverse this product?" message={`${reversingProduct?.name ?? 'This product'} will be hidden from the customer catalogue and new transactions. Existing history is preserved.`} destructive confirmLabel="Reverse product" busy={reverseProductMutation.isPending} onCancel={() => setReversingProduct(null)} onConfirm={() => { if (reversingProduct) reverseProductMutation.mutate(reversingProduct) }} />
+      {deletingProduct && <DeleteProductDialog key={deletingProduct.id} product={deletingProduct} busy={deleteProductMutation.isPending} onCancel={() => setDeletingProduct(null)} onConfirm={() => deleteProductMutation.mutate(deletingProduct)} />}
     </div>
   )
 }

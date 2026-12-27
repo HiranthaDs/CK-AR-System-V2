@@ -33,7 +33,7 @@ import { ConfirmDialog, Dialog } from '../components/Dialog'
 import { RemoteSelect } from '../components/RemoteSelect'
 import { ConversionTypeDialog, PieceworkRateDialog } from '../components/ConversionSetupDialogs'
 import { ActionMenu } from '../components/ActionMenu'
-import { ProductCards, ProductDialog, type ProductValues } from '../components/ProductSetup'
+import { DeleteProductDialog, ProductCards, ProductDialog, type ProductValues } from '../components/ProductSetup'
 import { BulkRmInvoiceDialog, BulkRmPurchaseDialog, BulkRmRateDialog, BulkRmRateListEmpty, type BulkRmPurchaseMutationInput } from '../components/BulkRmSetup'
 import {
   Badge,
@@ -166,7 +166,7 @@ export function ProductionPage() {
   const [editingRun, setEditingRun] = useState<ProductionRun | null>(null)
   const [editingProduct, setEditingProduct] = useState<InventoryItem | null>(null)
   const [productionProduct, setProductionProduct] = useState<InventoryItem | null>(null)
-  const [reversingProduct, setReversingProduct] = useState<InventoryItem | null>(null)
+  const [deletingProduct, setDeletingProduct] = useState<InventoryItem | null>(null)
   const [reverseTarget, setReverseTarget] = useState<ReverseTarget | null>(null)
 
   const summaryQuery = useQuery({
@@ -261,10 +261,10 @@ export function ProductionPage() {
     onSuccess: async () => { setProductOpen(false); setEditingProduct(null); await invalidate(); toast.success('Product saved', 'The product is ready for production, quotations, and invoices.') },
     onError: (error) => toast.error('Product not saved', error.message),
   })
-  const reverseProductMutation = useMutation({
-    mutationFn: (product: InventoryItem) => api.delete<MutationReceipt>(`/products/${product.id}`),
-    onSuccess: async () => { setReversingProduct(null); await invalidate(); toast.success('Product reversed', 'It is hidden from new production, sales, and customer orders while history remains intact.') },
-    onError: (error) => toast.error('Product could not be reversed', error instanceof Error ? error.message : 'Try again.'),
+  const deleteProductMutation = useMutation({
+    mutationFn: (product: InventoryItem) => api.delete<MutationReceipt>(`/products/${product.id}`, { confirmation: 'delete' }),
+    onSuccess: async () => { setDeletingProduct(null); await invalidate(); toast.success('Product deleted') },
+    onError: (error) => toast.error('Product could not be deleted', error instanceof Error ? error.message : 'Try again.'),
   })
   const reverseMutation = useMutation({
     mutationFn: (target: ReverseTarget) => api.delete<MutationReceipt, { reason: string }>(`/${target.type}/${target.id}`, { reason: `Reversed from ${titleCase(target.type)} workspace` }),
@@ -292,7 +292,7 @@ export function ProductionPage() {
       ]} />
 
       {tab === 'dashboard' ? summaryQuery.isLoading ? <LoadingState label="Calculating manufacturing position…" /> : summaryQuery.isError ? <ErrorState error={summaryQuery.error} onRetry={() => void summaryQuery.refetch()} /> : summaryQuery.data ? <ProductionDashboard summary={summaryQuery.data} /> : null : null}
-      {tab === 'products' ? <ProductList query={productsQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => { setEditingProduct(null); setProductOpen(true) }} onEdit={(product) => { setEditingProduct(product); setProductOpen(true) }} onReverse={setReversingProduct} onProduce={(product) => openRun(undefined, product)} /> : null}
+      {tab === 'products' ? <ProductList query={productsQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => { setEditingProduct(null); setProductOpen(true) }} onEdit={(product) => { setEditingProduct(product); setProductOpen(true) }} onDelete={setDeletingProduct} onProduce={(product) => openRun(undefined, product)} /> : null}
       {tab === 'purchases' ? <PurchaseList query={purchasesQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openPurchase()} onAddRate={() => openBulkRate()} onEdit={openPurchase} onInvoice={(record) => setInvoicePurchaseId(record.id)} onReverse={(record) => setReverseTarget({ type: 'rm-purchases', id: record.id, reference: record.invoice_no ?? record.reference_no ?? record.id })} /> : null}
       {tab === 'bulk-rates' ? <BulkRateList query={bulkRatesQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openBulkRate()} onEdit={openBulkRate} onDeactivate={setDeactivatingBulkRate} /> : null}
       {tab === 'conversions' ? <ConversionList query={conversionsQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openConversion()} onAddType={() => setConversionTypeOpen(true)} onAddRate={() => openRate()} onEdit={openConversion} onReverse={(record) => setReverseTarget({ type: 'conversions', id: record.id, reference: record.reference_no ?? record.id })} /> : null}
@@ -307,7 +307,7 @@ export function ProductionPage() {
       <PieceworkRateDialog open={rateOpen} record={editingRate} onClose={() => { setRateOpen(false); setEditingRate(null) }} />
       {productOpen ? <ProductDialog open record={editingProduct} mutation={productMutation} onClose={() => { setProductOpen(false); setEditingProduct(null) }} /> : null}
       <ProductionDialog open={runOpen} record={editingRun} initialProduct={productionProduct} mutation={runMutation} onClose={() => { setRunOpen(false); setEditingRun(null); setProductionProduct(null) }} />
-      <ConfirmDialog open={Boolean(reversingProduct)} title="Reverse this product?" message={`${reversingProduct?.name ?? 'This product'} will be removed from the customer catalogue and new transactions. Existing orders, quotations, invoices, production, and stock history remain unchanged.`} destructive confirmLabel="Reverse product" busy={reverseProductMutation.isPending} onCancel={() => setReversingProduct(null)} onConfirm={() => { if (reversingProduct) reverseProductMutation.mutate(reversingProduct) }} />
+      {deletingProduct && <DeleteProductDialog key={deletingProduct.id} product={deletingProduct} busy={deleteProductMutation.isPending} onCancel={() => setDeletingProduct(null)} onConfirm={() => deleteProductMutation.mutate(deletingProduct)} />}
       <ConfirmDialog open={Boolean(deactivatingBulkRate)} title="Deactivate this Bulk RM rate?" message={`${deactivatingBulkRate?.material_type ?? 'This rate'} will no longer be available for new purchases. Existing purchase and invoice values remain unchanged.`} destructive confirmLabel="Deactivate rate" busy={deactivateBulkRateMutation.isPending} onCancel={() => setDeactivatingBulkRate(null)} onConfirm={() => { if (deactivatingBulkRate) deactivateBulkRateMutation.mutate(deactivatingBulkRate) }} />
       <ConfirmDialog open={Boolean(reverseTarget)} title="Reverse this posted record?" message={`${reverseTarget?.reference ?? 'This record'} will remain in the audit trail. Inventory and financial effects will be offset atomically.`} destructive confirmLabel="Post reversal" busy={reverseMutation.isPending} onCancel={() => setReverseTarget(null)} onConfirm={() => { if (reverseTarget) reverseMutation.mutate(reverseTarget) }} />
     </div>
@@ -333,7 +333,7 @@ function ProductionDashboard({ summary }: { summary: ProductionSummary }) {
   </div>
 }
 
-function ProductList({ query, search, setSearch, page, setPage, onAdd, onEdit, onReverse, onProduce }: {
+function ProductList({ query, search, setSearch, page, setPage, onAdd, onEdit, onDelete, onProduce }: {
   query: ReturnType<typeof useQuery<Page<InventoryItem>>>
   search: string
   setSearch: (value: string) => void
@@ -341,7 +341,7 @@ function ProductList({ query, search, setSearch, page, setPage, onAdd, onEdit, o
   setPage: (value: number) => void
   onAdd: () => void
   onEdit: (product: InventoryItem) => void
-  onReverse: (product: InventoryItem) => void
+  onDelete: (product: InventoryItem) => void
   onProduce: (product: InventoryItem) => void
 }) {
   const rows = query.data?.items ?? []
@@ -349,7 +349,7 @@ function ProductList({ query, search, setSearch, page, setPage, onAdd, onEdit, o
     <SectionTitle title="Product catalogue" description="Add images, categories, customer descriptions, and selling prices once, then reuse them throughout production, sales, and online orders." actions={<Button icon={Plus} onClick={onAdd}>Add product</Button>} />
     <div className="toolbar"><SearchBox value={search} onChange={(value) => { setSearch(value); setPage(1) }} placeholder="Search product name" /></div>
     {query.isLoading ? <LoadingState /> : query.isError ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : rows.length ? <>
-      <ProductCards products={rows} onEdit={onEdit} onReverse={onReverse} onProduce={onProduce} />
+      <ProductCards products={rows} onEdit={onEdit} onDelete={onDelete} onProduce={onProduce} />
       <Pagination page={query.data?.page ?? page} pages={query.data?.pages ?? 0} total={query.data?.total ?? 0} onChange={setPage} />
     </> : <EmptyState message="No finished products have been saved yet." action={<Button icon={Plus} onClick={onAdd}>Create first product</Button>} />}
   </Card>

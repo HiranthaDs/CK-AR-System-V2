@@ -2,7 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import type { UseMutationResult } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
-import { Boxes, Factory, ImagePlus, PackageOpen, Pencil, RotateCcw, Trash2 } from 'lucide-react'
+import { Boxes, Factory, ImagePlus, PackageOpen, Pencil, Trash2 } from 'lucide-react'
 import { z } from 'zod/v3'
 import { supabase } from '../lib/supabase'
 import { money, numberValue } from '../lib/format'
@@ -174,16 +174,16 @@ export function ProductDialog({ open, record, mutation, onClose }: {
   </Dialog>
 }
 
-export function ProductCards({ products, onEdit, onReverse, onProduce }: {
+export function ProductCards({ products, onEdit, onDelete, onProduce }: {
   products: InventoryItem[]
   onEdit: (product: InventoryItem) => void
-  onReverse: (product: InventoryItem) => void
+  onDelete: (product: InventoryItem) => void
   onProduce?: (product: InventoryItem) => void
 }) {
   return <div className="product-admin-grid">{products.map((product) => <article className={`product-admin-card${product.is_active ? '' : ' product-admin-card--inactive'}`} key={product.id}>
     <div className="product-admin-card__image">
       {product.image_url ? <img src={product.image_url} alt={product.name} loading="lazy" /> : <PackageOpen size={32} aria-hidden="true" />}
-      <Badge tone={product.is_active ? 'success' : 'neutral'}>{product.is_active ? 'Active' : 'Reversed'}</Badge>
+      <Badge tone={product.is_active ? 'success' : 'neutral'}>{product.is_active ? 'Active' : 'Inactive'}</Badge>
     </div>
     <div className="product-admin-card__body">
       <div><span className="eyebrow">{product.product_type || 'Uncategorized'}</span><h3>{product.name}</h3><span className="mono product-admin-card__sku">{product.sku || 'Auto SKU'}</span></div>
@@ -193,7 +193,27 @@ export function ProductCards({ products, onEdit, onReverse, onProduce }: {
     <div className="product-admin-card__actions">
       {onProduce ? <Button variant="ghost" size="small" icon={Factory} disabled={!product.is_active} onClick={() => onProduce(product)}>Produce</Button> : null}
       <Button variant="ghost" size="small" icon={Pencil} onClick={() => onEdit(product)}>Edit</Button>
-      <Button variant="ghost" size="small" icon={RotateCcw} disabled={!product.is_active} onClick={() => onReverse(product)}>Reverse</Button>
+      <Button variant="ghost" size="small" icon={Trash2} onClick={() => onDelete(product)}>Delete</Button>
     </div>
   </article>)}</div>
+}
+
+export function DeleteProductDialog({ product, busy, onCancel, onConfirm }: {
+  product: InventoryItem
+  busy: boolean
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  const [confirmation, setConfirmation] = useState('')
+  return <Dialog open title="Delete product?" onClose={onCancel} closeDisabled={busy}
+    description={`Permanently delete ${product.name} from the shared catalogue? This cannot be undone.`}
+    footer={<>
+      <Button variant="secondary" disabled={busy} onClick={onCancel}>Cancel</Button>
+      <Button variant="danger" loading={busy} disabled={busy || confirmation !== 'delete'} onClick={onConfirm}>Delete product</Button>
+    </>}
+  >
+    <Field label="Type delete to confirm">
+      <Input autoFocus autoComplete="off" disabled={busy} value={confirmation} onChange={event => setConfirmation(event.target.value)} />
+    </Field>
+  </Dialog>
 }
