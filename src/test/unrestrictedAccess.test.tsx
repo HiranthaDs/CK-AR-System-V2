@@ -277,13 +277,18 @@ describe('permission-scoped workspace access', () => {
       fireEvent.change(workDate, { target: { value: workDate.value.slice(0, 4) + '-01-05' } })
       await user.selectOptions(form.getByLabelText(/Day type/), 'normal')
       fireEvent.change(form.getByLabelText(/In time/), { target: { value: '06:00' } })
+      fireEvent.change(form.getByLabelText(/Out time/), { target: { value: '' } })
+      const autoOt = form.getByText('Auto OT · —')
+      expect(autoOt.parentElement).toContainElement(form.getByLabelText(/Manual OT/))
       fireEvent.change(form.getByLabelText(/Out time/), { target: { value: '22:00' } })
+      expect(autoOt).toHaveTextContent('Auto OT · 7h')
       expect(await form.findByText(/2,450\.00/)).toBeInTheDocument()
       expect(form.queryByText(/^0$/)).not.toBeInTheDocument()
       expect(form.getByText('8-hour daily target').parentElement).toHaveTextContent(/200\.00/)
       expect(form.queryByText('Monthly incentive')).not.toBeInTheDocument()
       expect(form.getByText('OT rate').parentElement).toHaveTextContent(/350\.00/)
       await user.type(form.getByLabelText(/Manual OT/), '-1')
+      expect(autoOt).toHaveTextContent('Auto OT · 7h')
       if (choice === 'present') {
         const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
         const originalDate = workDate.value

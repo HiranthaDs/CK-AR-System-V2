@@ -3617,7 +3617,10 @@ function DailyWorkDialog({
             <Field label="Out time" hint={modern && night && inTime && outTime ? shortDate(departureDate) : undefined} required={!isAbsent} error={form.formState.errors.out_time?.message}>
               <Input type="time" disabled={isAbsent} {...form.register('out_time', {onChange: () => { editedTimes.current.out = true }})} />
             </Field>
-              {showManual && <Field label="Manual OT (hours)" error={otError}>
+              {showManual && <Field label="Manual OT (hours)" className="work-manual-ot" error={otError}>
+                <span className="work-auto-ot" aria-live="polite">
+                  Auto OT · {validTimes ? quantity(worked.ot, 2) + 'h' : '—'}
+                </span>
                 <Input type="text" placeholder="+1.5 or -1" value={manualHours}
                   onChange={(event) => setManualHours(event.target.value)} />
               </Field>}
