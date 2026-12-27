@@ -94,7 +94,9 @@ export async function createPayrollPaysheetPdfBlob(input: PayrollPaysheetPdfInpu
   autoTable(document, {
     startY: cursorY,
     margin: { left: margin, right: margin },
-    body: paysheetSummaryRows(paysheetSummary(details)).map(row => [...row]),
+    body: paysheetSummaryRows(paysheetSummary(details)).map(row =>
+      row.length === 2 ? [{ content: row[0], colSpan: 3 }, row[1]] : [...row],
+    ),
     theme: 'grid',
     styles: { fontSize: 8, cellPadding: 2 },
     columnStyles: { 1: { halign: 'right', fontStyle: 'bold' }, 3: { halign: 'right', fontStyle: 'bold' } },

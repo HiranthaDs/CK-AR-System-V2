@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { paysheetSummary } from '../lib/paysheetSummary'
+import { paysheetSummary, paysheetSummaryRows } from '../lib/paysheetSummary'
 
 function line(earning_type: string, line_kind: string, amount: number, quantity?: number) {
   return { id: earning_type, description: earning_type, earning_type, line_kind, amount, quantity: quantity ?? null }
@@ -18,10 +18,14 @@ describe('monthly paysheet summary', () => {
       line('attendance_ot_target', 'earning', 250),
     ])
     expect(result).toEqual({
-      funds: { epf: { employee: 4800, employer: 7200 }, etf: { employee: 0, employer: 1800 } },
+      funds: { employeeEpf: 4800, employerEpf: 7200, employerEtf: 1800 },
       otHours: '3.25',
       otPay: 1850,
     })
+    expect(paysheetSummaryRows(result).slice(1)).toEqual([
+      ['Employee EPF deduction', expect.stringContaining('4,800.00')],
+      ['Company EPF contribution', expect.stringContaining('7,200.00'), 'Company ETF contribution', expect.stringContaining('1,800.00')],
+    ])
   })
 
   it('keeps posted OT pay visible when the hours are missing', () => {

@@ -6050,8 +6050,9 @@ export function EmployeePayrollProfileDialog({
       <tbody>
         {summaryRows.map(([left, leftValue, right, rightValue]) => (
           <tr key={left}>
-            <td>{left}</td><td className="num"><strong>{leftValue}</strong></td>
-            <td>{right}</td><td className="num"><strong>{rightValue}</strong></td>
+            <td colSpan={right ? 1 : 3}>{left}</td>
+            <td className="num"><strong>{leftValue}</strong></td>
+            {right && <><td>{right}</td><td className="num"><strong>{rightValue}</strong></td></>}
           </tr>
         ))}
       </tbody>
@@ -6788,7 +6789,7 @@ export function EmployeePayrollProfileDialog({
             {summaryRows.map(([left, leftValue, right, rightValue]) => (
               <div key={left}>
                 <div className="thermal-row"><span>{left}</span><strong>{leftValue}</strong></div>
-                <div className="thermal-row"><span>{right}</span><strong>{rightValue}</strong></div>
+                {right && <div className="thermal-row"><span>{right}</span><strong>{rightValue}</strong></div>}
               </div>
             ))}
             {[

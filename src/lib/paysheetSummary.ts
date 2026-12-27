@@ -6,7 +6,7 @@ export function normalizePayrollType(line: PayrollLine) {
 }
 
 export function paysheetSummary(details: PayrollLine[]) {
-  const funds = { epf: { employee: 0, employer: 0 }, etf: { employee: 0, employer: 0 } }
+  const funds = { employeeEpf: 0, employerEpf: 0, employerEtf: 0 }
   let hours = 0
   let amount = 0
   let missingHours = false
@@ -18,12 +18,12 @@ export function paysheetSummary(details: PayrollLine[]) {
       if (line.quantity == null) missingHours = true
       else hours += numberValue(line.quantity)
     }
-    const fund = type.split('_').find(part => part === 'epf' || part === 'etf')
-    if (!fund) continue
-    if (kind === 'deduction' || (!kind && type.includes('employee'))) {
-      funds[fund].employee += numberValue(line.amount)
-    } else if (kind === 'employer_contribution' || kind === 'contribution' || (!kind && type.includes('employer'))) {
-      funds[fund].employer += numberValue(line.amount)
+    if (!kind || kind === 'deduction') {
+      if (type === 'employee_epf' || type === 'epf_employee') funds.employeeEpf += numberValue(line.amount)
+    }
+    if (!kind || kind === 'employer_contribution' || kind === 'contribution') {
+      if (type === 'employer_epf' || type === 'epf_employer') funds.employerEpf += numberValue(line.amount)
+      if (type === 'employer_etf' || type === 'etf_employer') funds.employerEtf += numberValue(line.amount)
     }
   }
   return {
@@ -36,7 +36,7 @@ export function paysheetSummary(details: PayrollLine[]) {
 export function paysheetSummaryRows({ funds, otHours, otPay }: ReturnType<typeof paysheetSummary>) {
   return [
     ['OT hours', otHours, 'OT pay', money(otPay)],
-    ['Employee EPF deduction', money(funds.epf.employee), 'Company EPF contribution', money(funds.epf.employer)],
-    ['Employee ETF deduction', money(funds.etf.employee), 'Company ETF contribution', money(funds.etf.employer)],
+    ['Employee EPF deduction', money(funds.employeeEpf)],
+    ['Company EPF contribution', money(funds.employerEpf), 'Company ETF contribution', money(funds.employerEtf)],
   ] as const
 }
