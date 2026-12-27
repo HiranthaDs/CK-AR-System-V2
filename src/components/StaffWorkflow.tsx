@@ -444,6 +444,9 @@ export function EmployeeDailyLogDialog({
                     {attendance?.late_minutes ? <small className="table-subtext">{formatDuration(attendance.late_minutes)} late · {formatDuration(deductibleHours(attendance) * 60)} deductible</small> : null}
                     {attendance?.leave_remaining != null && attendance.choice === 'absent' && <small className="table-subtext">{attendance.leave_remaining} days leave left</small>}
                     {attendance && attendance.notice != null && <small className="table-subtext">{attendance.notice ? 'Reported' : 'Unreported'}</small>}
+                    {(work?.leave_date || attendance?.leave_date) && (
+                      <small className="table-subtext">Covering for {shortDate(work?.leave_date ?? attendance?.leave_date)}</small>
+                    )}
                     {attendance?.covered != null && <small className="table-subtext">{attendance.covered ? 'Covering confirmed' : 'No covering'}</small>}
                     {attendance && Number(attendance.deduction) > 0 && <small className="table-subtext attendance-deduction-value">{money(attendance.deduction)} deduction</small>}
                   </td>
