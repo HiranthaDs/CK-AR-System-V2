@@ -46,7 +46,7 @@ import type {
 import { ActionMenu } from './ActionMenu'
 import { AttendanceReview } from './AttendanceWorkspace'
 import { punchPairLabels } from './attendance/AttendanceOperations'
-import { attendanceLabel, deductibleHours } from '../lib/attendance'
+import { attendanceLabel, deductibleHours, payForHours } from '../lib/attendance'
 import { Dialog } from './Dialog'
 import { RemoteSelect } from './RemoteSelect'
 import {
@@ -177,6 +177,7 @@ export function EmployeeDailyLogDialog({
   year,
   company,
   attendanceEnabled,
+  canViewOtPay,
   supervisor,
   onEdit,
   onClose,
@@ -185,6 +186,7 @@ export function EmployeeDailyLogDialog({
   year: number
   company: string
   attendanceEnabled: boolean
+  canViewOtPay: boolean
   supervisor: boolean
   onEdit?: ((work: DailyWork, attendance: AttendanceDay | null) => void) | undefined
   onClose: () => void
@@ -273,9 +275,15 @@ export function EmployeeDailyLogDialog({
       const present = Boolean(work) && !absent
       const late = Boolean(work && !absent && (attendance ? attendance.late_minutes : work.is_late))
       const otHours = overtime ? numberValue(overtime.hours) : numberValue(work?.night_ot_hours)
+      const otRate = overtime ? overtime.rate : work?.ot_pay_rate
+      const otAmount = overtime ? overtime.amount : work?.ot_pay_amount
+      const special = attendance?.template_policy?.special_ot
+      // An independently posted rate can differ from the attendance snapshot.
+      const otPolicy = !overtime || (work?.ot_pay_rate != null && numberValue(otRate) === numberValue(work.ot_pay_rate))
+        ? special : undefined
       const fingerprint = scanQuery.data?.items.find(item=>item.work_date===date && !!item.fingerprint_status)
       const advances = (advancesQuery.data ?? []).filter((item) => item.advance_date === date)
-      return { date, work, absent, present, late, otHours, attendance, advances, fingerprint }
+      return { date, work, absent, present, late, otHours, otRate, otAmount, otPolicy, attendance, advances, fingerprint }
     })
   }, [month, workQuery.data?.items, overtimeQuery.data?.items, attendanceQuery.data?.items, advancesQuery.data, scanQuery.data?.items])
   const coveredOn = new Map<string, string>()
@@ -440,13 +448,14 @@ export function EmployeeDailyLogDialog({
                 <th>Covering date</th>
                 <th>In / Out Time</th>
                 <th>Working Hours</th>
+                {canViewOtPay && <th>OT rate</th>}
                 <th>Salary advances</th>
                 <th>Daily Work / Activity</th>
                 <th>Notes</th>
               </tr>
             </thead>
             <tbody>
-              {visibleRows.map(({ date, work, absent, present, late, otHours, attendance, advances, fingerprint }) => (
+              {visibleRows.map(({ date, work, absent, present, late, otHours, otRate, otAmount, otPolicy, attendance, advances, fingerprint }) => (
                 <tr key={date}>
                   <td data-label="Date">
                     <strong>
@@ -484,6 +493,17 @@ export function EmployeeDailyLogDialog({
                       Day {quantity(work?.day_hours, 2)}h · OT {quantity(otHours, 2)}h
                     </span>
                   </td>
+                  {canViewOtPay && <td data-label="OT rate">
+                    {otHours > 0 && otRate != null ? <>
+                      <strong>{money(otRate)}/h</strong>
+                      {otPolicy && <small className="table-subtext">
+                        {otPolicy.factor}× {otPolicy.basis === 'basic' ? 'Basic hourly rate' : 'Employee OT rate'}
+                      </small>}
+                      <small className="table-subtext">
+                        {quantity(otHours, 2)}h · {money(otAmount ?? payForHours(otHours, numberValue(otRate)))}
+                      </small>
+                    </> : '—'}
+                  </td>}
                   <td data-label="Salary advances">{advances.length ? advances.map((advance) =>
                     <div key={advance.id}><strong>{money(advance.amount)}</strong><small className="table-subtext">{advance.reference_no} · {advance.claimed_payroll_id ? 'Deducted' : 'Pending payroll'}</small></div>
                   ) : '—'}</td>

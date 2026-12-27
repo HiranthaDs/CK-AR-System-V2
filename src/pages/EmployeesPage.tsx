@@ -1234,6 +1234,7 @@ export function EmployeesPage() {
       <EmployeeDailyLogDialog
         key={`${dailyLogEmployee?.id ?? 'closed'}-${year}`}
         employee={dailyLogEmployee}
+        canViewOtPay={canViewOtPay}
         year={year}
         attendanceEnabled={attendanceAccess && attendanceSettings.isSuccess}
         company={me.active_company_id}
