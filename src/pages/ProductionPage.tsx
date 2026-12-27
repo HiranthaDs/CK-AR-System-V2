@@ -64,7 +64,12 @@ const workerSchema = z.object({
   rate_id: z.string().optional(),
   task: z.string().min(2),
   quantity_kg: z.coerce.number().positive(),
-  rate_per_kg: z.coerce.number().positive(),
+  rate_per_kg: z.coerce.number().nonnegative(),
+  daily: z.boolean().optional(),
+  daily_target_kg: z.coerce.number().optional(),
+  daily_pay: z.coerce.number().optional(),
+}).refine(row => row.daily ? Number(row.daily_target_kg) > 0 && Number(row.daily_pay) > 0 : row.rate_per_kg > 0, {
+  message: 'Enter a positive rate or daily target and pay.',
 })
 
 const conversionSchema = z.object({
@@ -109,6 +114,10 @@ type ConversionValues = z.infer<typeof conversionSchema>
 type ProductionValues = z.infer<typeof productionSchema>
 type ConversionMutationInput = { id?: string; body: Record<string, unknown> }
 
+function workerPay(row: ConversionValues['workers'][number]) {
+  return row.daily ? numberValue(row.daily_pay) : Math.round(numberValue(row.quantity_kg) * numberValue(row.rate_per_kg) * 100) / 100
+}
+
 function conversionDefaults(record?: Conversion | null): ConversionValues {
   const workers = record?.conversion_workers ?? record?.workers ?? []
   return {
@@ -125,7 +134,10 @@ function conversionDefaults(record?: Conversion | null): ConversionValues {
       rate_id: worker.rate_id ?? '',
       task: worker.task,
       quantity_kg: numberValue(worker.quantity_kg),
-      rate_per_kg: numberValue(worker.rate_per_kg),
+      rate_per_kg: worker.daily_target_kg ? 0 : numberValue(worker.rate_per_kg),
+      daily: !!worker.daily_target_kg,
+      daily_target_kg: numberValue(worker.daily_target_kg),
+      daily_pay: worker.daily_target_kg ? numberValue(worker.amount) : 0,
     })) : [{ employee_id: '', rate_id: '', task: '', quantity_kg: 0, rate_per_kg: 0 }],
   }
 }
@@ -409,13 +421,14 @@ function ConversionDialog({ open, record, mutation, onClose }: { open: boolean; 
   const visibleRates = selectedTypeId
     ? effectiveRates.filter((rate) => rate.conversion_type_id === selectedTypeId || (!rate.conversion_type_id && rate.work_type === selectedType?.name))
     : effectiveRates
-  const labor = watched.workers.reduce((sum, worker) => sum + numberValue(worker.quantity_kg) * numberValue(worker.rate_per_kg), 0)
+  const labor = watched.workers.reduce((sum, worker) => sum + workerPay(worker), 0)
   const waste = numberValue(watched.input_kg) - numberValue(watched.output_kg)
   const availableInputKg = selectedBulk
     ? numberValue(selectedBulk.quantity_on_hand) + (record?.source_item_id === selectedBulk.item_id ? numberValue(record.input_kg) : 0)
     : undefined
   const chooseRate = (index: number, rateId: string) => {
-    if (rateId === '__manual__') {
+    form.setValue(`workers.${index}.daily`, rateId === '__daily__')
+    if (rateId === '__manual__' || rateId === '__daily__') {
       form.setValue(`workers.${index}.rate_id`, '', { shouldValidate: true })
       return
     }
@@ -441,6 +454,7 @@ function ConversionDialog({ open, record, mutation, onClose }: { open: boolean; 
     const matchingRates = effectiveRates.filter((rate) => rate.conversion_type_id === value || (!rate.conversion_type_id && rate.work_type === type.name))
     const validIds = new Set(matchingRates.map((rate) => rate.id))
     watched.workers.forEach((worker, index) => {
+      if (worker.daily) return
       if (matchingRates.length === 1) {
         chooseRate(index, matchingRates[0]!.id)
       } else if (worker.rate_id && !validIds.has(worker.rate_id)) {
@@ -472,7 +486,12 @@ function ConversionDialog({ open, record, mutation, onClose }: { open: boolean; 
     }
     mutation.mutate({
       ...(record ? { id: record.id } : {}),
-      body: { conversion_date: values.conversion_date, conversion_type_id: values.conversion_type_id || null, source_item_id: values.source_item_id, chip_name: values.chip_name, chip_type: selectedType?.name ?? (values.chip_type || null), input_kg: values.input_kg, output_kg: values.output_kg, overhead_cost: values.overhead_cost, workers: values.workers.map((worker) => ({ employee_id: worker.employee_id, rate_id: worker.rate_id || null, task: worker.task, quantity_kg: worker.quantity_kg, rate_per_kg: worker.rate_per_kg, amount: Math.round(worker.quantity_kg * worker.rate_per_kg * 100) / 100 })) },
+      body: { conversion_date: values.conversion_date, conversion_type_id: values.conversion_type_id || null, source_item_id: values.source_item_id, chip_name: values.chip_name, chip_type: selectedType?.name ?? (values.chip_type || null), input_kg: values.input_kg, output_kg: values.output_kg, overhead_cost: values.overhead_cost, workers: values.workers.map(worker => ({
+        employee_id: worker.employee_id, task: worker.task, quantity_kg: worker.quantity_kg,
+        ...(worker.daily
+          ? { daily_target_kg: worker.daily_target_kg, daily_pay: worker.daily_pay }
+          : { rate_id: worker.rate_id || null, rate_per_kg: worker.rate_per_kg, amount: workerPay(worker) }),
+      })) },
     })
   })
   return (
@@ -519,11 +538,11 @@ function ConversionDialog({ open, record, mutation, onClose }: { open: boolean; 
           {(typesQuery.isError || ratesQuery.isError) ? <SetupGuidance tone="warning" title="Some saved setup values are unavailable">Manual type, task, and rate entry remains available. Saved selections will return after the database request succeeds.</SetupGuidance> : null}
           {!ratesQuery.isLoading && !ratesQuery.isError && !effectiveRates.length ? <SetupGuidance title="No effective conversion rates for this date">Choose Manual in Rate source and enter the task and rate. Use Add rate on the Conversions page to save it for future entries.</SetupGuidance> : null}
         </div>
-        <SectionTitle title="Worker allocation & employee earnings" description="Each row creates a dated open earning on the selected employee profile." actions={<Button type="button" variant="secondary" size="small" icon={Plus} onClick={appendWorker}>Add worker</Button>} />
+        <SectionTitle title="Worker allocation & employee earnings" description="Choose Daily amount to enter the target kg and agreed pay separately. Each row creates one earning for this date." actions={<Button type="button" variant="secondary" size="small" icon={Plus} onClick={appendWorker}>Add worker</Button>} />
         <InlineNotice tone="success" title="Ready for daily or monthly payroll">After posting, every amount below is available in Staff & payroll → Open earnings and can be included when settling that employee.</InlineNotice>
         <TableWrap>
           <table className="entry-table">
-            <thead><tr><th>Employee</th><th>Rate source</th><th>Task / earning</th><th className="numeric">Kg</th><th className="numeric">Rate / kg</th><th className="numeric">Income amount</th><th /></tr></thead>
+            <thead><tr><th>Employee</th><th>Rate source</th><th>Task / earning</th><th className="numeric">Actual kg</th><th className="numeric">Rate / kg or daily target</th><th className="numeric">Income amount</th><th /></tr></thead>
             <tbody>{fields.fields.map((field, index) => {
               const row = watched.workers[index]
               const taskField = form.register(`workers.${index}.task`)
@@ -533,16 +552,21 @@ function ConversionDialog({ open, record, mutation, onClose }: { open: boolean; 
               }
               return <tr key={field.id}>
                 <td><RemoteSelect<Employee> compact label={`Worker ${index + 1}`} endpoint="/employees" queryKey={`conversion-worker-${index}`} query={{ status: 'active' }} value={row?.employee_id ?? ''} onChange={(value) => form.setValue(`workers.${index}.employee_id`, value, { shouldValidate: true })} optionValue={(employee) => employee.id} optionLabel={(employee) => `${employee.name} · ${employee.employee_no ?? 'No ID'}`} placeholder="Select employee" /></td>
-                <td><Select aria-label={`Rate source ${index + 1}`} value={row?.rate_id || '__manual__'} onChange={(event) => chooseRate(index, event.target.value)}><option value="__manual__">Manual — enter below</option>{ratesQuery.isLoading ? <option value="" disabled>Loading rates…</option> : null}{visibleRates.map((rate) => <option value={rate.id} key={rate.id}>{rate.work_type ?? rate.type ?? 'Rate'} · {money(rate.rate_per_kg)}</option>)}</Select></td>
+                <td><Select aria-label={`Rate source ${index + 1}`} value={row?.daily ? '__daily__' : row?.rate_id || '__manual__'} onChange={(event) => chooseRate(index, event.target.value)}><option value="__manual__">Manual rate / kg</option><option value="__daily__">Daily amount</option>{ratesQuery.isLoading ? <option value="" disabled>Loading rates…</option> : null}{visibleRates.map((rate) => <option value={rate.id} key={rate.id}>{rate.work_type ?? rate.type ?? 'Rate'} · {money(rate.rate_per_kg)}</option>)}</Select></td>
                 <td><Input aria-label={`Task ${index + 1}`} {...taskField} onChange={(event) => { void taskField.onChange(event); switchToManual() }} title={row?.rate_id ? 'Editing this saved value switches the rate source to Manual.' : undefined} /></td>
-                <td><Input aria-label={`Worker quantity ${index + 1}`} type="number" min="0.000001" step="0.001" {...form.register(`workers.${index}.quantity_kg`)} /></td>
-                <td><Input aria-label={`Worker rate ${index + 1}`} type="number" min="0.01" step="0.01" {...rateField} onChange={(event) => { void rateField.onChange(event); switchToManual() }} title={row?.rate_id ? 'Editing this saved value switches the rate source to Manual.' : undefined} /></td>
-                <td className="numeric"><strong>{money(numberValue(row?.quantity_kg) * numberValue(row?.rate_per_kg))}</strong></td>
+                <td><Input aria-label={`Worker quantity ${index + 1}`} type="number" min="0.001" step="0.001" {...form.register(`workers.${index}.quantity_kg`)} /></td>
+                <td>{row?.daily
+                  ? <Field label="Daily target (kg)"><Input aria-label={`Daily target kg ${index + 1}`} type="number" required min="0.001" step="0.001" {...form.register(`workers.${index}.daily_target_kg`)} /></Field>
+                  : <Input aria-label={`Worker rate ${index + 1}`} type="number" min="0.01" step="0.01" {...rateField} onChange={(event) => { void rateField.onChange(event); switchToManual() }} title={row?.rate_id ? 'Editing this saved value switches the rate source to Manual.' : undefined} />}</td>
+                <td className="numeric">{row?.daily
+                  ? <Field label="Daily pay (LKR)"><Input aria-label={`Daily pay ${index + 1}`} type="number" required min="0.01" step="0.01" {...form.register(`workers.${index}.daily_pay`)} /></Field>
+                  : <strong>{row && money(workerPay(row))}</strong>}</td>
                 <td><button type="button" className="icon-button icon-button--danger" disabled={fields.fields.length <= 1} onClick={() => fields.remove(index)} aria-label={`Remove worker ${index + 1}`}><Trash2 size={16} /></button></td>
               </tr>
             })}</tbody>
           </table>
         </TableWrap>
+        {fields.fields.map((field, i) => form.formState.errors.workers?.[i] && <span key={field.id} role="alert" className="field__error">Worker {i + 1} · Check employee, task, quantity and pay.</span>)}
         {form.formState.errors.workers?.message ? <span className="field__error" role="alert">{form.formState.errors.workers.message}</span> : null}
       </form>
     </Dialog>

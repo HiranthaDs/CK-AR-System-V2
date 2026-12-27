@@ -27,6 +27,14 @@ describe('Node request validation', () => {
     expectValidation(() => parse(schemas.casualWage, { ...wage, daily_rate: 0 }), /Too small/)
   })
 
+  it('accepts independent conversion targets and pay without mixing per-kg rates', () => {
+    const worker = { employee_id: ids.employee, task: 'Grinding', daily_target_kg: 100, quantity_kg: 83, daily_pay: 1500 }
+    const batch = { conversion_date: '2026-12-20', source_item_id: ids.item, chip_name: 'ABS Chip', input_kg: 100, output_kg: 90 }
+    expect(parse(schemas.conversion, {...batch, workers:[worker]}).workers).toEqual([worker])
+    for (const change of [{daily_pay: undefined}, {rate_id: ids.item}, {rate_per_kg: 20}])
+      expectValidation(() => parse(schemas.conversion, {...batch, workers:[{...worker,...change}]}), /daily target/)
+  })
+
   it('keeps shifts and manual OT exclusive to present attendance', () => {
     const absent = { employee_id: ids.employee, work_date: '2026-12-20', is_absent: true,
       attendance_choice: 'absent', absence_notice: false, target_hours: 0, target_percent: 0 }
@@ -36,6 +44,7 @@ describe('Node request validation', () => {
     expectValidation(() => parse(schemas.dailyTarget, { ...absent, manual_ot_minutes: 30 }), /Manual OT/)
     const work = { employee_id: ids.employee, work_date: '2026-12-26', is_absent: false, attendance_choice: 'present',
       in_time: '06:00', out_time: '22:00', scheduled_shift: 'day', target_hours: 8, target_percent: 100 }
+    expectValidation(() => parse(schemas.dailyTarget, { ...work, production_total: 1500, production_cover: 1501 }), /coverage/)
     expectValidation(() => parse(schemas.dailyTarget, { ...work, manual_ot_minutes: -60 }), /reason/)
     expectValidation(() => parse(schemas.dailyTarget, { ...work, day_type:'covering',covering_type:'weekday',leave_date:work.work_date }), /earlier absence/)
     expectValidation(() => parse(schemas.dailyTarget, { ...work, day_type:'ot',extra_allowance:100,allowance_note:'Meal' }), /allowance/)

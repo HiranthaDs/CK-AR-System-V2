@@ -163,12 +163,17 @@ describe('production conversions', () => {
     expect(within(dialog).getByRole('combobox', { name: 'Conversion type' })).toHaveValue(absTypeId)
     expect(within(dialog).getByRole('textbox', { name: 'Chip stock name' })).toHaveValue('ABS')
     expect(within(dialog).getByRole('spinbutton', { name: 'Input kg' })).toHaveValue(90)
+    await user.selectOptions(within(dialog).getByLabelText('Rate source 1'), '__daily__')
+    await user.type(within(dialog).getByLabelText('Daily target kg 1'), '100')
+    await user.type(within(dialog).getByLabelText('Daily pay 1'), '1500')
+    expect(within(dialog).getByText(/1,500.00/)).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Save correction' }))
 
     await waitFor(() => expect(patch).toHaveBeenCalledWith(`/conversions/${conversionId}`, expect.objectContaining({
       conversion_type_id: absTypeId,
       source_item_id: bulkId,
       chip_name: 'ABS',
+      workers: [{employee_id: workerId, task: 'Grinding', quantity_kg: 80, daily_target_kg: 100, daily_pay: 1500}],
       input_kg: 90,
       output_kg: 80,
     })))

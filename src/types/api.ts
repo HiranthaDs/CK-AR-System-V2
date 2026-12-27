@@ -391,6 +391,7 @@ export interface RawMaterialPurchase extends JsonRecord {
 }
 
 export interface ConversionWorker extends JsonRecord {
+  daily_target_kg?: Numeric | null
   id: Id
   conversion_id?: Id
   employee_id: Id
@@ -769,6 +770,9 @@ export interface AttendancePunchPair {
 }
 
 export interface DailyWork extends JsonRecord {
+  production_total?: Numeric
+  production_cover?: Numeric
+  production_source_ids?: string[]
   ot_target_rate?: Numeric
   allowance_items?: {description:string, amount:number}[]
   manual_ot_minutes?: number
@@ -1089,6 +1093,7 @@ export interface Payroll extends JsonRecord {
 }
 
 export interface OpenEarning extends JsonRecord {
+  daily_target_kg?: Numeric | null
   employee_id: Id
   employee_no?: string | null
   employee_name: string

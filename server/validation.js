@@ -237,13 +237,17 @@ const conversionWorker = z
     rate_id: optional(uuid),
     task: optional(text()),
     quantity_kg: positiveQuantity,
+    daily_target_kg: number(0.001, 1e9).multipleOf(0.001).optional(),
+    daily_pay: number(0.01, 1e9).multipleOf(0.01).optional(),
     rate_per_kg: optional(positiveMoney),
     amount: optional(positiveMoney),
   })
   .strict()
   .refine(
-    (value) => value.rate_id || (value.task && value.rate_per_kg != null),
-    'manual worker allocation requires task and rate_per_kg',
+    (value) => value.daily_target_kg != null || value.daily_pay != null
+      ? value.task && value.daily_target_kg && value.daily_pay && !value.rate_id && value.rate_per_kg == null && value.amount == null
+      : value.rate_id || (value.task && value.rate_per_kg != null),
+    'Enter the task and either a rate per kg or both daily target kg and daily pay',
   )
 
 const conversion = z
@@ -292,6 +296,8 @@ const dailyTarget = z
     day_type: z.enum(['normal','ot','covering']).optional(),
     covering_type: z.enum(['weekday','saturday']).optional(),
     leave_date: date.optional(),
+    production_cover: number(0).multipleOf(0.01).optional(),
+    production_total: number(0).multipleOf(0.01).optional(),
     extra_allowance: number(0, 1000000).optional(),
     allowance_items: z.array(z.object({description: text(80,1), amount: number(0.01,1000000)}).strict()).max(20).optional(),
     allowance_note: optional(text(150, 0)),
@@ -308,6 +314,10 @@ const dailyTarget = z
   })
   .strict()
   .superRefine((value, ctx) => {
+    if ((value.production_cover != null || value.production_total != null) &&
+        (value.is_absent || value.day_type === 'ot' || value.production_total == null ||
+          value.production_cover == null || value.production_cover > value.production_total))
+      ctx.addIssue({ code: 'custom', message: 'Check production earnings and target coverage' })
     if (value.day_type && value.attendance_choice !== 'present')
       ctx.addIssue({ code: 'custom', message: 'Day type requires present attendance' })
     if (value.day_type === 'covering' ? !value.covering_type || !value.leave_date || value.leave_date >= value.work_date

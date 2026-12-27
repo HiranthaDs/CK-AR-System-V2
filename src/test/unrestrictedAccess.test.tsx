@@ -175,15 +175,20 @@ describe('permission-scoped workspace access', () => {
         ? { id: staff.id, name: staff.name, shift: 'Day', hourly_target: 25 } : {
         user_id: 'authenticated-user', active_company_id: '00000000-0000-4000-8000-000000000001',
         active_company_code: 'CK', active_company_name: 'CK Plastics', is_super_admin: false,
-        role_codes: ['payroll'], permission_codes: ['employees.read', 'employees.write', 'attendance.supervise'],
+        role_codes: ['payroll'], permission_codes: ['employees.read', 'employees.write', 'attendance.supervise', 'payroll.read'],
       }))
     const lists: Record<string, unknown[]> = {
       '/employees': [staff], '/attendance/settings': [{ mode: 'payroll', effective_date: '2020-01-01' }],
       '/shift-settings': [{ day_start: '08:00', day_end: '17:00', night_start: '17:00', night_end: '08:00' }],
     }
-    vi.spyOn(api, 'list').mockImplementation(path => Promise.resolve({
-      items: lists[path] ?? [], page: 1, page_size: 25, total: lists[path]?.length ?? 0, pages: 1,
-    }))
+    vi.spyOn(api, 'list').mockImplementation((path, query) => {
+      const items = path === '/open-earnings' ? [
+        {employee_id: staff.id, work_date: query?.from_date, source_id:'a', source_type:'conversion_piecework', amount:100, quantity:80, daily_target_kg:100, description:'Grinding'},
+        {employee_id: staff.id, work_date: query?.from_date, source_id:'b', source_type:'conversion_piecework', amount:50, quantity:30, description:'Sorting'},
+        {employee_id: staff.id, work_date: query?.from_date, source_id:'c', source_type:'daily_wage', amount:3000},
+      ] : lists[path] ?? []
+      return Promise.resolve({ items, page: 1, page_size: 25, total: items.length, pages: 1 })
+    })
     const post = vi.spyOn(api, 'post').mockResolvedValue({ ok: true })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={['/ck/employees']}><ToastProvider>
@@ -208,6 +213,16 @@ describe('permission-scoped workspace access', () => {
       await user.type(form.getByLabelText(/Manual OT/), '-1')
       expect(form.getByText('Total OT Amount').parentElement).toHaveTextContent(/2,100\.00/)
       expect(form.getByText(/Daily Full Amount/)).toHaveTextContent(/2,450.00/)
+      const cover = await form.findByLabelText(/Covered by production/)
+      expect(cover).toHaveValue(150)
+      expect(form.getByText('Remaining Daily Target').parentElement).toHaveTextContent(/50.00/)
+      fireEvent.change(cover, {target:{value:'151'}})
+      expect(form.getByRole('button',{name:'Save Daily Work'})).toBeDisabled()
+      await user.click(form.getByRole('button',{name:'Use auto'}))
+      fireEvent.change(form.getByLabelText(/Target %/), {target:{value:'50'}})
+      expect(cover).toHaveValue(100)
+      fireEvent.change(cover, {target:{value:'75'}})
+      expect(form.getByText('Remaining Daily Target').parentElement).toHaveTextContent(/25.00/)
       expect(form.getByText('Final OT 6h')).toBeInTheDocument()
       await user.type(form.getByLabelText(/Adjustment reason/), 'Verified')
       if (choice !== 'present') {
@@ -218,11 +233,11 @@ describe('permission-scoped workspace access', () => {
       await user.click(form.getByRole('button', { name: 'Save Daily Work' }))
       await waitFor(() => expect(post).toHaveBeenCalledWith('/daily-work', expect.objectContaining({ attendance_choice: choice })))
       const payload = JSON.parse(JSON.stringify(post.mock.calls.at(-1)?.[1])) as Record<string, unknown>
-      if (choice === 'present') expect(payload).toMatchObject({ scheduled_shift: 'day', manual_ot_minutes: -60 })
+      if (choice === 'present') expect(payload).toMatchObject({ scheduled_shift: 'day', manual_ot_minutes: -60, production_total: 150, production_cover: 75 })
       else {
         expect(payload).toMatchObject({ is_absent: true, target_hours: 0, target_percent: 0 })
         expect(payload.absence_notice).toBe(choice === 'absent' ? true : undefined)
-        for (const key of ['scheduled_shift','in_time','out_time','manual_ot_minutes','punch_ids']) expect(payload).not.toHaveProperty(key)
+        for (const key of ['scheduled_shift','in_time','out_time','manual_ot_minutes','punch_ids','production_cover','production_total']) expect(payload).not.toHaveProperty(key)
       }
     }
   })

@@ -366,6 +366,8 @@ type DailyWorkPayload = Omit<DailyWorkValues, 'in_time' | 'out_time'> & {
   day_type?: DailyWork['day_type']
   covering_type?: DailyWork['covering_type']
   leave_date?: string | undefined
+  production_total?: number
+  production_cover?: number
   extra_allowance?: number | undefined
   allowance_items?: DailyWork['allowance_items']
   allowance_note?: string | undefined
@@ -3156,13 +3158,19 @@ function DailyWorkDialog({
       && !day.claimed_payroll_id && (!day.covered || day.work_date === record?.leave_date)
       && !shift.ot_holidays?.includes(day.work_date) && dow !== 0 && (dow === 6) === (coverType === 'saturday')
   })
+  const [coverInput, setCoverInput] = useState<string | null>(null)
+  const savedProduction = record?.work_date === workDate ? numberValue(record.production_total) : 0
+  useEffect(() => {
+    setCoverInput(savedProduction > 0 ? String(numberValue(record?.production_cover)) : null)
+  }, [open, employeeId, workDate, record?.production_cover, savedProduction])
   const production = useQuery({
     queryKey: ['open-earnings', company, employeeId, workDate, 'production'],
     queryFn: ({ signal }) => fetchStaffRows<OpenEarning>('/open-earnings', {
       employee_id: employeeId, from_date: workDate, to_date: workDate,
     }, signal),
     enabled: open && !!employeeId && !!workDate && canReadCompensation && choice === 'present',
-    select: rows => rows.filter(row => ['conversion_worker','conversion_piecework'].includes(row.source_type)),
+    select: rows => rows.filter(row => row.work_date === workDate && row.employee_id === employeeId &&
+      ['conversion_worker','conversion_piecework'].includes(row.source_type)),
   })
   useEffect(() => {
     if (!open) return
@@ -3292,18 +3300,30 @@ function DailyWorkDialog({
   const otTargetRate = hourlyTarget == null ? undefined : hourlyTarget * (special?.target ?? 1)
   const dailyTarget = hourlyTarget == null ? undefined : payForHours(targetHours, hourlyTarget)
   const targetPercent = numberValue(form.watch('target_percent'))
-  const targetAmount = dailyTarget == null ? undefined
+  const grossTarget = dailyTarget == null ? undefined
     : Math.round(Math.round(dailyTarget * 100) * Math.round(targetPercent * 100) / 10000) / 100
+  // Saved sources may have been paid since the original entry. Add only new earnings on correction.
+  const productionRows = production.data ?? []
+  const productionTotal = productionRows.reduce((cents, row) =>
+    cents + (savedProduction && record?.production_source_ids?.includes(row.source_id) ? 0 : Math.round(numberValue(row.amount) * 100)),
+    Math.round(savedProduction * 100)) / 100
+  const canCover = !isAbsent && !otOnly && canReadCompensation
+  const autoCover = canCover ? Math.min(productionTotal, grossTarget ?? 0) : 0
+  const cover = canCover && coverInput !== null ? Number(coverInput) : autoCover
+  const coverError = canCover && (coverInput === '' || !Number.isFinite(cover) || cover < 0 || cover > autoCover || Number(cover.toFixed(2)) !== cover)
+    ? 'Enter an amount from 0 to ' + money(autoCover) + ' with up to two decimals.' : undefined
+  const targetAmount = grossTarget == null || coverError ? undefined : Math.round((grossTarget - cover) * 100) / 100
+  const checkingProduction = canCover && (production.isFetching || production.isError)
   const otTargetAmount = modern && otTargetRate != null ? payForHours(finalMinutes / 60, otTargetRate) : 0
   const fullOtHours = modern ? finalMinutes / 60 : worked.ot
   const fullOtTarget = modern ? otTargetAmount : payForHours(fullOtHours, hourlyTarget ?? 0)
-  const fullAmount = !validTimes || targetAmount == null || otError || (showOtPay && fullOtHours > 0 && !otPay)
+  const fullAmount = checkingProduction || !validTimes || targetAmount == null || otError || (showOtPay && fullOtHours > 0 && !otPay)
     ? undefined
-    : (otOnly ? 0 : targetAmount) + (otPay?.amount ?? 0) + fullOtTarget + (allowExtra ? allowance : 0)
+    : productionTotal + (otOnly ? 0 : targetAmount) + (otPay?.amount ?? 0) + fullOtTarget + (allowExtra ? allowance : 0)
   const targetMoney = (value: number | undefined) => isAbsent ? money(0)
     : recordEmployeeQuery.isFetching ? 'Loading…' : recordEmployeeQuery.isError || value == null ? '—' : money(value)
   const needsReason = modern && !!((canAdjustOt && adjustment) || record || (prefill && !prefill.punchIds))
-  const saveBlocked = (holiday && dayType === 'normal') || (covering && (!holiday || worked.day < coverHours || night || !leaves.some(day => day.work_date === leaveDate)))
+  const saveBlocked = checkingProduction || !!coverError || (holiday && dayType === 'normal') || (covering && (!holiday || worked.day < coverHours || night || !leaves.some(day => day.work_date === leaveDate)))
     || (allowExtra && extras.some(row=>!row.description.trim() || !(Number(row.amount)>0))) || !!otError || settingsUnavailable || existingAttendance.isFetching || existingAttendance.isError
     || (!!employeeId && !isAbsent && (recordEmployeeQuery.isFetching || recordEmployeeQuery.isError))
     || checkingFingerprintShift || checkoutOutsideShift || (modern && !rules.isSuccess)
@@ -3324,6 +3344,7 @@ function DailyWorkDialog({
       id: record?.id,
       body: {
         ...body,
+        ...(canCover && productionTotal > 0 ? { production_total: productionTotal, production_cover: cover } : {}),
         day_type: dayType,
         covering_type: covering ? coverType : undefined,
         leave_date: covering ? leaveDate : undefined,
@@ -3520,10 +3541,36 @@ function DailyWorkDialog({
               <Button type="button" variant="ghost" size="small" onClick={()=>setExtras(extras.filter((_,i)=>i!==index))}>Remove</Button>
             </div>)}
           </div>}
+          {canReadCompensation && !isAbsent && production.isFetching && <small role="status">Checking production earnings…</small>}
           {production.isError && <ErrorState error={production.error} onRetry={()=>void production.refetch()} />}
-          {production.data?.map(row => <div className="daily-target-metric" key={row.source_id}>
-            Production · Open earnings · {row.description} · {money(row.amount)}
-          </div>)}
+          {!isAbsent && canReadCompensation && productionTotal > 0 && <Card className="daily-ot-pay">
+            <div>
+              <span>Production earnings</span>
+              <strong>{money(productionTotal)}</strong>
+              {productionRows.map(row => <small className="table-subtext" key={row.source_id}>
+                {row.description} · {quantity(row.quantity, 3)} kg{row.daily_target_kg ? ' of ' + quantity(row.daily_target_kg, 3) + ' kg' : ''} · {money(row.amount)}
+              </small>)}
+              {savedProduction > 0 && <small className="table-subtext">Includes previously linked earnings of {money(savedProduction)}</small>}
+            </div>
+            {canCover && <>
+              <div>
+                <span>Target at {quantity(targetPercent, 2)}%</span>
+                <strong>{targetMoney(grossTarget)}</strong>
+              </div>
+              <div>
+                <Field label="Covered by production (LKR)" error={coverError} hint={'Auto · ' + money(autoCover)}>
+                  <Input type="number" min="0" max={autoCover} step="0.01" value={coverInput ?? autoCover}
+                    onChange={event => setCoverInput(event.target.value)} />
+                </Field>
+                {coverInput !== null && <Button type="button" variant="ghost" size="small" onClick={() => setCoverInput(null)}>Use auto</Button>}
+              </div>
+              <div aria-live="polite">
+                <span>Remaining Daily Target</span>
+                <strong>{targetMoney(targetAmount)}</strong>
+                <small className="table-subtext">Production is paid separately in full. Only this balance is added as Daily Target.</small>
+              </div>
+            </>}
+          </Card>}
           <Field label="Daily work / activity" className="daily-target-note">
             {canViewOtPay && !!employeeId && <strong aria-live="polite">Daily Full Amount · {targetMoney(fullAmount)}</strong>}
             <Textarea rows={2} placeholder="Example: Grinding 60 pcs" {...form.register('activity')} />
@@ -4122,14 +4169,6 @@ function PayrollDialog({
     return !isOvertime && (!item.work_date || item.work_date.startsWith(salaryMonth))
   })
 
-  useEffect(() => {
-    if (!open || !openQuery.isSuccess || initialized.current.has('work')) return
-    initialized.current.add('work')
-    if (open && prefill && !record && employeeId === prefill.employee.id && salaryMonth === prefill.month && openQuery.isSuccess) {
-      form.setValue('claim_ids', (openQuery.data.items ?? []).filter(item => item.source_type === 'daily_work').map(item => item.source_id))
-    }
-  }, [open, prefill, record, employeeId, salaryMonth, openQuery.data, openQuery.isSuccess, form])
-
   const overtimeRows = (overtimeQuery.data?.items ?? []).filter((item) => {
     const claimedByThisPayroll = Boolean(record && item.claimed_payroll_id === record.id)
     const claimedElsewhere = Boolean(item.claimed_payroll_id && !claimedByThisPayroll)
@@ -4144,6 +4183,16 @@ function PayrollDialog({
       !claimedElsewhere && item.status !== 'reversed' && (!item.work_date || item.work_date.startsWith(salaryMonth))
     )
   })
+  useEffect(() => {
+    if (!open || record || !openQuery.isSuccess || !dailyTargetQuery.isSuccess || initialized.current.has('work')) return
+    initialized.current.add('work')
+    const linked = new Set(dailyTargetRows.flatMap(row => row.production_source_ids ?? []))
+    const includeWages = prefill && employeeId === prefill.employee.id && salaryMonth === prefill.month
+    const ids = openClaims.filter(item => linked.has(item.source_id) || (includeWages && item.source_type === 'daily_work'))
+      .map(item => item.source_id)
+    if (ids.length) form.setValue('claim_ids', [...new Set([...form.getValues('claim_ids'), ...ids])])
+  }, [open, prefill, record, employeeId, salaryMonth, openQuery.isSuccess, dailyTargetQuery.isSuccess, dailyTargetRows, openClaims, form])
+
   const salaryAdvanceRows = (salaryAdvancesQuery.data ?? []).filter((item) => {
     const claimedByThisPayroll = Boolean(record && item.claimed_payroll_id === record.id)
     return (
@@ -4769,6 +4818,7 @@ function PayrollDialog({
                           <small>
                             {quantity(item.target_hours, 2)} hours · {quantity(item.target_percent, 2)}% · target{' '}
                             {money(item.daily_target)}
+                            {numberValue(item.production_cover) > 0 && ' · Covered by production ' + money(item.production_cover)}
                           </small>
                         </span>
                         <b>{money(item.target_amount)}</b>

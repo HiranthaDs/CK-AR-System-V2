@@ -30,7 +30,7 @@ function dailyFullAmount(row: DailyWork) {
   const otHours = numberValue(row.night_ot_hours)
   const pay = row.ot_pay_amount ?? payForHours(otHours, numberValue(row.ot_pay_rate))
   const target = row.ot_target_amount ?? payForHours(otHours, numberValue(row.ot_target_rate ?? row.hourly_target))
-  return numberValue(row.target_amount) + numberValue(pay) + numberValue(target) + numberValue(row.extra_allowance)
+  return numberValue(row.target_amount) + numberValue(row.production_total) + numberValue(pay) + numberValue(target) + numberValue(row.extra_allowance)
 }
 
 function hours(value: DailyWork['total_hours']) {
@@ -169,6 +169,10 @@ export function DailyWorkList({
                     <dt>Hourly target</dt><dd>{money(selected.hourly_target)}</dd>
                     <dt>Daily target</dt><dd>{money(selected.daily_target)}</dd>
                     <dt>Target percent</dt><dd>{quantity(selected.target_percent)}%</dd>
+                    {numberValue(selected.production_total) > 0 && <>
+                      <dt>Production earnings</dt><dd>{money(selected.production_total)}</dd>
+                      <dt>Covered by production</dt><dd>{money(selected.production_cover)}</dd>
+                    </>}
                     <dt>Target amount</dt><dd>{money(selected.target_amount)}</dd>
                     <dt>Payroll</dt><dd>{selected.claimed_payroll_reference || (isClaimed(selected) ? 'Claimed' : 'Not claimed')}</dd>
                   </dl>
