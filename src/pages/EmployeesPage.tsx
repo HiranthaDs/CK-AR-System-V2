@@ -34,7 +34,7 @@ import {
 import { z } from 'zod/v3'
 import { api, getActiveCompanyId } from '../lib/api'
 import { AttendanceWorkspace, FingerprintPunchSuggestions, useAttendanceSettings, useAttendanceRules, type AttendancePrefill } from '../components/AttendanceWorkspace'
-import { attendancePayrollTypes, attendanceRuleForDate, deductibleHours, calculateAttendance, manualOtMinutes, formatFingerprintUid, isFingerprintCheckoutWithinShift, shiftTimeline, shiftCalendarDate, lateAmount } from '../lib/attendance'
+import { attendancePayrollTypes, attendanceRuleForDate, deductibleHours, calculateAttendance, manualOtMinutes, previewOtPay, type OtPricing, formatFingerprintUid, isFingerprintCheckoutWithinShift, shiftTimeline, shiftCalendarDate, lateAmount } from '../lib/attendance'
 import { supabase } from '../lib/supabase'
 import { dateForFiscalYear, monthForFiscalYear } from '../lib/fiscalYear'
 import {
@@ -1214,6 +1214,7 @@ export function EmployeesPage() {
         settingsUnavailable={attendanceSettings.isPending || attendanceSettings.isError}
         prefill={workPrefill}
         canAdjustOt={attendanceSupervisor}
+        canViewOtPay={attendanceSupervisor || me.permission_codes.includes('payroll.read') || me.permission_codes.includes('employees.manage')}
         canReadCompensation={me.permission_codes.includes('payroll.read')}
         onAdvance={canWritePayroll ? (employee, date) => {
           setAdvancePrefillEmployee(employee)
@@ -2913,6 +2914,13 @@ function clockMinutes(value: string) {
   return Number.isFinite(hours) && Number.isFinite(minutes) ? hours * 60 + minutes : 0
 }
 
+// The separate OT register stores hours and rates to two decimal places.
+function payForHours(hours: number, rate: number) {
+  const hundredths = Math.round(hours * 100)
+  const cents = Math.round(rate * 100)
+  return Math.round(hundredths * cents / 100) / 100
+}
+
 function workHourBreakdown(
   inTime: string,
   outTime: string,
@@ -2955,6 +2963,7 @@ function DailyWorkDialog({
   mutation,
   onAdvance,
   canAdjustOt,
+  canViewOtPay,
   canReadCompensation,
   onClose,
 }: {
@@ -2967,6 +2976,7 @@ function DailyWorkDialog({
   prefill?: AttendancePrefill | undefined
   mutation: ReturnType<typeof useMutation<MutationReceipt, Error, { id?: string | undefined; body: DailyWorkPayload }>>
   canAdjustOt: boolean
+  canViewOtPay: boolean
   canReadCompensation: boolean
   onAdvance?: ((employee: Employee, date: string) => void) | undefined
   onClose: () => void
@@ -3114,7 +3124,8 @@ function DailyWorkDialog({
   const otEnabled = shiftPolicy?.ot_enabled ?? !night
   const showManual = modern && !isAbsent && otEnabled && canAdjustOt
   const adjustment = modern && !isAbsent && otEnabled ? manualOtMinutes(manualHours) : 0
-  const finalMinutes = Math.round(rawAttendance.ot * 60) + (adjustment ?? 0)
+  const autoMinutes = Math.round(rawAttendance.ot * 60)
+  const finalMinutes = autoMinutes + (adjustment ?? 0)
   const otError = adjustment === null ? 'Enter signed hours, e.g. +1.5 or -1 (up to 2 decimal places).'
     : finalMinutes < 0 ? 'The deduction exceeds Auto OT.'
     : finalMinutes > 1440 ? 'Final OT cannot exceed 24 hours.' : undefined
@@ -3128,6 +3139,25 @@ function DailyWorkDialog({
     blocks: Math.ceil((eligibleLate - allowanceCovered) / rule.rounding_minutes),
   }
   const worked = isAbsent ? { total: 0, day: 0, ot: 0 } : modern ? attendancePreview : workHourBreakdown(inTime, previewOutTime, shift)
+  const showOtPay = canViewOtPay && !isAbsent && (!modern || otEnabled)
+  const previewShift = night ? 'night' : 'day'
+  const otPricing = useQuery({
+    queryKey: ['daily-work-ot-rate', company, activeEmployee?.id, workDate, previewShift, record?.id],
+    queryFn: ({ signal }) => api.get<OtPricing>('/attendance/ot-rate', {
+      employee_id: activeEmployee!.id, work_date: workDate, shift: previewShift, work_id: record?.id,
+    }, signal),
+    enabled: open && showOtPay && !!activeEmployee?.id && !!workDate && (!requiresShift || !!scheduledShift),
+    retry: false,
+  })
+  const pricing = otPricing.data
+  const validTimes = !!inTime && !!previewOutTime && inTime !== previewOutTime
+  const pricingReady = otPricing.isSuccess && !otPricing.isFetching && !existingAttendance.isFetching
+    && shiftQuery.isSuccess && (!modern || (rules.isSuccess && !rosterAssignment.isLoading))
+  const otPay = showOtPay && pricingReady && pricing && !otError && validTimes
+    ? modern
+      ? previewOtPay(pricing, timeline, autoMinutes, adjustment ?? 0)
+      : { rate: pricing.rate, amount: payForHours(worked.ot, pricing.rate) }
+    : null
   const previousHourlyRate = attendanceRecord?.outcome === 'present' ? attendanceRecord.hourly_rate : undefined
   const lateDeduction = previousHourlyRate != null
     ? Math.round(attendancePreview.blocks * numberValue(previousHourlyRate) * rule.rounding_minutes / 60 * 100) / 100
@@ -3215,6 +3245,7 @@ function DailyWorkDialog({
       }
     >
       <style>{`
+        .daily-ot-pay{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px}
         .daily-target-form{gap:13px}.daily-target-grid{display:grid;grid-template-columns:minmax(280px,1.5fr) repeat(3,minmax(145px,1fr));gap:10px 12px;align-items:end}.daily-attendance-toggle{display:flex;min-height:41px;align-items:center;gap:9px;padding:8px 11px;color:#9f1d2d;background:#fff5f5;border:1px solid #fecdd3;border-radius:9px;font-weight:750}.daily-target-metric{min-height:41px;display:flex;align-items:center;padding:8px 11px;border:1px solid var(--border,#d1d5db);border-radius:9px;background:var(--surface-soft,#f8fafc);font-weight:750}.daily-target-note{grid-column:span 2}.daily-target-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}.daily-target-summary .card{padding:12px}.daily-target-summary span{display:block;font-size:11px;color:var(--text-muted,#64748b)}.daily-target-summary strong{display:block;margin-top:4px;font-size:17px}.daily-shift-caption{grid-column:1/-1;margin:0;color:var(--text-muted,#64748b);font-size:12px}@container (max-width:1100px){.daily-target-grid{grid-template-columns:1.5fr repeat(2,1fr)}.daily-target-summary{grid-template-columns:1fr 1fr}}@container (max-width:620px){.daily-target-grid,.daily-target-summary{grid-template-columns:1fr}.daily-target-note{grid-column:auto}}
       `}</style>
       <form className="form-stack daily-target-form" onSubmit={(event) => { event.preventDefault(); void submit() }}>
@@ -3375,6 +3406,20 @@ function DailyWorkDialog({
               Final OT {otError ? '—' : quantity(finalMinutes / 60, 2) + 'h'}
             </strong>}
           </Card>
+          {showOtPay && <Card className="daily-ot-pay" aria-live="polite">
+            {otPricing.isError ? <ErrorState error={otPricing.error} onRetry={() => void otPricing.refetch()} /> : <>
+              <div>
+                <span>OT Rate</span>
+                <strong>{otPricing.isFetching ? 'Loading…' : otPay ? money(otPay.rate) : '—'}</strong>
+              </div>
+              <div>
+                <span>Total OT Amount</span>
+                <strong>{otPay ? money(otPay.amount) : '—'}</strong>
+                {otPay && otPay.rate === 0 && (modern ? finalMinutes : worked.ot) > 0 &&
+                  <small>Check the OT rate or salary effective on this date.</small>}
+              </div>
+            </>}
+          </Card>}
           <Card>
             <span>Monthly Incentive</span>
             <strong>{money(isAbsent ? 0 : activeEmployee?.monthly_incentive)}</strong>
@@ -3460,9 +3505,9 @@ function OvertimeDialog({
   const otRate = numberValue(sourceDailyWork?.ot_pay_rate)
   const targetRate = numberValue(sourceDailyWork?.hourly_target)
   const otAmount = sourceDailyWork?.ot_pay_amount == null
-    ? Math.round(automaticOtHours * otRate * 100) / 100
+    ? payForHours(automaticOtHours, otRate)
     : numberValue(sourceDailyWork.ot_pay_amount)
-  const targetAmount = Math.round(automaticOtHours * targetRate * 100) / 100
+  const targetAmount = payForHours(automaticOtHours, targetRate)
   const canSave = !completedTargetQuery.isFetching && completedTargetQuery.isSuccess
     && automaticOtHours > 0 && otRate > 0 && otAmount > 0
   useEffect(() => {

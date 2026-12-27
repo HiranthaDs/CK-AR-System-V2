@@ -166,12 +166,16 @@ describe('permission-scoped workspace access', () => {
 
   it('submits signed OT and removes present-only fields when switching to Absent or No Pay', async () => {
     const user = userEvent.setup()
-    const staff = { id: '00000000-0000-4000-8000-000000000002', employee_no: 'CK004', name: 'Test Worker', shift: 'Day' }
-    vi.spyOn(api, 'get').mockResolvedValue({
-      user_id: 'authenticated-user', active_company_id: '00000000-0000-4000-8000-000000000001',
-      active_company_code: 'CK', active_company_name: 'CK Plastics', is_super_admin: false,
-      role_codes: ['payroll'], permission_codes: ['employees.read', 'employees.write', 'attendance.supervise'],
-    })
+    const staff = {
+      id: '00000000-0000-4000-8000-000000000002', employee_no: 'CK004', name: 'Test Worker',
+      shift: 'Day', monthly_incentive: 0,
+    }
+    vi.spyOn(api, 'get').mockImplementation(path => Promise.resolve(path === '/attendance/ot-rate'
+      ? { rate: 350, bands: [] } : {
+        user_id: 'authenticated-user', active_company_id: '00000000-0000-4000-8000-000000000001',
+        active_company_code: 'CK', active_company_name: 'CK Plastics', is_super_admin: false,
+        role_codes: ['payroll'], permission_codes: ['employees.read', 'employees.write', 'attendance.supervise'],
+      }))
     const lists: Record<string, unknown[]> = {
       '/employees': [staff], '/attendance/settings': [{ mode: 'payroll', effective_date: '2020-01-01' }],
       '/shift-settings': [{ day_start: '08:00', day_end: '17:00', night_start: '17:00', night_end: '08:00' }],
@@ -192,9 +196,15 @@ describe('permission-scoped workspace access', () => {
       await user.click(await screen.findByRole('option', { name: /Test Worker/ }))
       fireEvent.change(form.getByLabelText(/In Time/), { target: { value: '06:00' } })
       fireEvent.change(form.getByLabelText(/Out Time/), { target: { value: '22:00' } })
+      expect(await form.findByText(/2,450\.00/)).toBeInTheDocument()
+      expect(form.getByText('OT Rate').parentElement).toHaveTextContent(/350\.00/)
       await user.type(form.getByLabelText(/Manual OT/), '-1')
+      expect(form.getByText('Total OT Amount').parentElement).toHaveTextContent(/2,100\.00/)
       expect(form.getByText('Final OT 6h')).toBeInTheDocument()
-      if (choice !== 'present') await user.selectOptions(form.getByLabelText(/^Attendance/), choice)
+      if (choice !== 'present') {
+        await user.selectOptions(form.getByLabelText(/^Attendance/), choice)
+        expect(form.queryByText('Total OT Amount')).not.toBeInTheDocument()
+      }
       if (choice === 'absent') await user.selectOptions(form.getByLabelText(/Was the absence reported/), 'true')
       await user.click(form.getByRole('button', { name: 'Save Daily Work' }))
       await waitFor(() => expect(post).toHaveBeenCalledWith('/daily-work', expect.objectContaining({ attendance_choice: choice })))

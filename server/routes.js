@@ -725,6 +725,27 @@ add('POST', '/attendance/reconciliation/replay', {
   })
 })
 
+const otRateQuery = z.object({
+  employee_id: z.uuid(),
+  work_date: z.iso.date(),
+  shift: z.enum(['day', 'night']),
+  work_id: z.uuid().optional(),
+}).strict()
+
+add('GET', '/attendance/ot-rate', {
+  permissions: ['attendance.supervise', 'payroll.read', 'employees.manage'], anyPermission: true,
+}, async (ctx) => {
+  const data = parse(otRateQuery, Object.fromEntries(ctx.query))
+  const result = await ctx.gateway.rpcObject('erp_daily_work_ot_rate', {
+    p_company_id: ctx.principal.companyId,
+    p_employee_id: data.employee_id,
+    p_work_date: data.work_date,
+    p_shift: data.shift,
+    p_work_id: data.work_id ?? null,
+  }, { token: ctx.principal.token, requestId: ctx.requestId, retrySafe: true }, 'Invalid OT rate preview')
+  return { body: result }
+})
+
 const clockPermissions = ['attendance.supervise', 'employees.write']
 add('GET', '/attendance/clock', { permissions: clockPermissions }, async (ctx) => ({
   body: await ctx.gateway.selectPage('attendance_clock', {

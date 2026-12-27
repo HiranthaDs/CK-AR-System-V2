@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest'
+import { URLSearchParams } from 'node:url'
+import { describe, expect, it, vi } from 'vitest'
 import { authorize, matchRoute, routeManifest } from '../routes.js'
 
 const expected = `
@@ -29,6 +30,7 @@ GET /attendance/roster
 GET /attendance/rules
 GET /attendance/settings
 GET /attendance/clock
+GET /attendance/ot-rate
 POST /attendance/clock
 GET /attendance/history
 GET /attendance/days
@@ -197,6 +199,23 @@ describe('Payroll access', () => {
 })
 
 describe('System attendance', () => {
+  it('scopes OT preview to the current company and checks pay access', async () => {
+    const { route } = matchRoute('GET', '/attendance/ot-rate')
+    expect(() => authorize({ permissions: ['employees.write'] }, route)).toThrow()
+    expect(() => authorize({ permissions: ['attendance.supervise'] }, route)).not.toThrow()
+    const employee = '00000000-0000-4000-8000-000000000002'
+    const query = new URLSearchParams({ employee_id: employee, work_date: '2026-12-26', shift: 'day' })
+    const rpcObject = vi.fn().mockResolvedValue({ rate: 350, bands: [] })
+    const ctx = { query, gateway: { rpcObject }, principal: { companyId: 'ck', token: 'token' } }
+    expect(await route.handler(ctx)).toEqual({ body: { rate: 350, bands: [] } })
+    expect(rpcObject).toHaveBeenCalledWith('erp_daily_work_ot_rate', {
+      p_company_id: 'ck', p_employee_id: employee, p_work_date: '2026-12-26', p_shift: 'day', p_work_id: null,
+    }, expect.objectContaining({ token: 'token' }), expect.any(String))
+    query.set('company_id', 'ar')
+    await expect(route.handler(ctx)).rejects.toThrow()
+    expect(rpcObject).toHaveBeenCalledTimes(1)
+  })
+
   it.each(['GET','POST'])('requires supervisor and write access for %s', (method) => {
     const { route } = matchRoute(method, '/attendance/clock')
     for (const permission of ['employees.write','attendance.supervise','payroll.read']) {

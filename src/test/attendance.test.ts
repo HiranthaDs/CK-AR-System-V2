@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { shiftTimeline, shiftCalendarDate, calculateAttendance, manualOtMinutes, fingerprintUidRange, formatFingerprintUid, isFingerprintCheckoutWithinShift, lateAmount, parseFingerprintUid } from '../lib/attendance'
+import { shiftTimeline, shiftCalendarDate, calculateAttendance, manualOtMinutes, previewOtPay, fingerprintUidRange, formatFingerprintUid, isFingerprintCheckoutWithinShift, lateAmount, parseFingerprintUid } from '../lib/attendance'
 import type { Employee, ShiftSettings } from '../types/api'
 
 const shifts: ShiftSettings = {
@@ -71,6 +71,16 @@ describe('attendance payroll preview', () => {
     expect(calculateAttendance('07:40', '17:09', day, false, 30, policy).ot).toBe(0)
     expect(calculateAttendance('06:00', '22:00', day, false, 30, { ot_enabled: false }).ot).toBe(0)
     expect(calculateAttendance('16:30', '09:30', shifts, true, 30, policy).ot).toBe(2)
+  })
+
+  it('prices only eligible post-shift minutes in rate bands and rounds the total once', () => {
+    const timeline = shiftTimeline('06:00', '22:00', '08:00', '17:00')
+    const pricing = { rate: 300, bands: [{ from_minute: 0, to_minute: 60, hourly_rate: 400 }] }
+    expect(previewOtPay(pricing, timeline, 420, 0)).toEqual({ rate: 314.29, amount: 2200 })
+    expect(previewOtPay(pricing, timeline, 420, 90).amount).toBe(2650)
+    expect(previewOtPay(pricing, timeline, 420, -270).amount).toBe(800)
+    expect(previewOtPay(pricing, timeline, 420, -420)).toEqual({ rate: 300, amount: 0 })
+    expect(previewOtPay({ rate: 350, bands: [] }, timeline, 1, 0).amount).toBe(5.83)
   })
 
   it('converts signed decimal adjustments to minutes and rejects invalid input', () => {

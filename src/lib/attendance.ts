@@ -1,5 +1,5 @@
 import { numberValue, titleCase } from './format'
-import type { AttendanceDay, AttendanceHistoryEntry, Employee, ShiftSettings, ShiftAttendancePolicy, AttendanceRule } from '../types/api'
+import type { AttendanceDay, AttendanceHistoryEntry, Employee, OvertimeBand, ShiftSettings, ShiftAttendancePolicy, AttendanceRule } from '../types/api'
 
 export const attendancePayrollTypes = new Set(['attendance_late', 'attendance_no_pay', 'attendance_overtime'])
 
@@ -84,6 +84,34 @@ export function manualOtMinutes(hours: string) {
   if (!/^[+-]?(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(input)) return null
   const value = Number(input)
   return Math.abs(value) <= 24 ? Math.round(value * 60) : null
+}
+
+export interface OtPricing {
+  rate: number
+  bands: OvertimeBand[]
+}
+
+// Match apply_attendance_rules: only actual post-shift minutes use rate bands.
+// Calculate in cents and round once after combining the different rates.
+export function previewOtPay(
+  pricing: OtPricing, timeline: ReturnType<typeof shiftTimeline>, autoMinutes: number, adjustment: number,
+) {
+  const minutes = autoMinutes + adjustment
+  const { arrival, departure, end } = timeline
+  const offset = Math.max(0, arrival - end)
+  const afterShift = Math.min(autoMinutes, departure - Math.max(arrival, end))
+  const bandMinutes = Math.max(0, afterShift + Math.min(0, adjustment))
+  const baseCents = Math.round(pricing.rate * 100)
+  let weightedCents = baseCents * minutes
+  for (const band of pricing.bands) {
+    const from = Math.max(offset, band.from_minute)
+    const to = Math.min(offset + bandMinutes, band.to_minute)
+    weightedCents += Math.max(0, to - from) * (Math.round(band.hourly_rate * 100) - baseCents)
+  }
+  const amountCents = Math.round(weightedCents / 60)
+  const rateCents = minutes > 0 && bandMinutes > 0 && pricing.bands.length
+    ? Math.round(amountCents * 60 / minutes) : baseCents
+  return { rate: rateCents / 100, amount: amountCents / 100 }
 }
 
 export function lateAmount(blocks: number, employee: Employee | null, rounding = 30, divisor = 200) {

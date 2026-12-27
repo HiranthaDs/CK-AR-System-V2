@@ -8,6 +8,7 @@ declare
   d date := (date_trunc('month',current_date)-interval '1 month')::date + 5;
   config jsonb := '{"day":{"half_day_cutoff":"12:00","half_day":"half_pay","early_out":"missing_hours","ot_enabled":true,"ot_window_minutes":210,"sync_delay_minutes":15,"ot_rate":200,"ot_bands":[{"from_minute":0,"to_minute":60,"hourly_rate":300}]}}';
   sample record;
+  pricing jsonb;
   saved jsonb;
   work_id uuid;
   day_row public.attendance_register;
@@ -56,6 +57,11 @@ begin
   insert into public.company_user_roles(company_id,user_id,role_id)
     select company,clerk,id from public.roles where code='data_entry' on conflict do nothing;
   perform set_config('request.jwt.claim.sub',clerk::text,true);
+  set local role authenticated;
+  if public.erp_daily_work_ot_rate(company,staff,d,'day') is not null then
+    raise exception 'Data entry user read OT pricing';
+  end if;
+  reset role;
   begin
     perform public.erp_execute('daily_target.upsert',payload||'{"manual_ot_minutes":90}','unauthorized-'||staff);
     raise exception 'A data entry user changed OT';
@@ -66,6 +72,13 @@ begin
   select * into strict day_row from public.attendance_register where daily_work_id=(saved->>'id')::uuid;
   if day_row.auto_ot_minutes<>420 or day_row.ot_minutes<>420 or not day_row.ot_pending
     or day_row.day_hours<>8 or day_row.total_hours<>16 then raise exception 'Wrong initial OT %',to_jsonb(day_row); end if;
+  update public.employees set ot_rate=350 where id=staff;
+  set local role authenticated;
+  pricing:=public.erp_daily_work_ot_rate(company,staff,d,'day',(saved->>'id')::uuid);
+  reset role;
+  if pricing is distinct from '{"rate":100,"bands":[]}'::jsonb then
+    raise exception 'Correction preview lost the saved employee rate: %',pricing;
+  end if;
   payload:=payload||jsonb_build_object('attendance_reason','Correct OT','id',saved->>'id');
   saved:=public.erp_execute('daily_target.upsert',payload||'{"manual_ot_minutes":90}','add-'||staff);
   select * into strict day_row from public.attendance_register where daily_work_id=(saved->>'id')::uuid;
@@ -131,6 +144,14 @@ begin
       ((config->'day')-'ot_rate'-'ot_bands')||sample.settings)
       where company_id=company and effective_date=d;
     payload:=jsonb_build_object('company_id',company,'employee_id',staff,'work_date',d);
+    set local role authenticated;
+    pricing:=public.erp_daily_work_ot_rate(company,staff,d,'day');
+    reset role;
+    if pricing->'bands' is distinct from coalesce(sample.settings->'ot_bands','[]')
+      or (pricing->>'rate')::numeric is distinct from
+        (case when sample.settings ? 'ot_bands' then 300 else sample.expected_rate end) then
+      raise exception 'Wrong preview for %: %',sample,pricing;
+    end if;
     saved:=public.erp_execute('daily_target.upsert',payload||jsonb_build_object('scheduled_shift','day',
       'attendance_choice','present','is_absent',false,'in_time','06:00','out_time','22:00',
       'target_hours',8,'target_percent',100),'rate-work-'||staff);
@@ -160,6 +181,9 @@ begin
     raise exception 'Payroll preview must include exactly one OT payment using the exact band amount: %',saved;
   end if;
   update public.company_attendance_settings set mode='off' where company_id=company;
+  if public.erp_daily_work_ot_rate(company,staff,d+1,'day') is distinct from '{"rate":450,"bands":[]}'::jsonb then
+    raise exception 'Incorrect legacy OT rate';
+  end if;
   payload:=jsonb_build_object('company_id',company,'employee_id',staff,'work_date',d+1);
   saved:=public.erp_execute('daily_target.upsert',payload||jsonb_build_object('is_absent',false,
     'in_time','06:00','out_time','22:00','target_hours',8,'target_percent',100),'legacy-work-'||staff);
