@@ -513,7 +513,14 @@ export interface OvertimeBand {
   to_minute: number
   hourly_rate: number
 }
+export interface SpecialOt {
+  mode: 'full' | 'half'
+  basis: 'employee' | 'basic'
+  factor: 1 | 1.5 | 2 | 3
+  target: 1 | 2
+}
 export interface ShiftAttendancePolicy {
+  special_ot?: SpecialOt
   late_grace_minutes?: number
   early_grace_minutes?: number
   departure_bands?: DepartureBand[]
@@ -762,6 +769,7 @@ export interface AttendancePunchPair {
 }
 
 export interface DailyWork extends JsonRecord {
+  ot_target_rate?: Numeric
   allowance_items?: {description:string, amount:number}[]
   manual_ot_minutes?: number
   auto_ot_minutes?: number

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../lib/api'
 import { attendanceLabel, attendanceTone, attendanceRuleForDate, deductibleHours } from '../../lib/attendance'
 import { localIsoDate, money, numberValue, shortDate } from '../../lib/format'
-import type { AttendanceDay, AttendanceRule, NamedShiftTemplate, DepartureBand, OvertimeBand, ShiftAttendancePolicy, AttendanceHistoryEntry, AttendancePunchPair, EmployeeShiftRoster, SalaryAdvance, Employee } from '../../types/api'
+import type { AttendanceDay, AttendanceRule, NamedShiftTemplate, SpecialOt, DepartureBand, OvertimeBand, ShiftAttendancePolicy, AttendanceHistoryEntry, AttendancePunchPair, EmployeeShiftRoster, SalaryAdvance, Employee } from '../../types/api'
 import { useToast } from '../Toast'
 import { BulkAttendance, BulkOvertime } from './BulkAttendance'
 import { readAttendanceRows, describeRecord } from '../../lib/attendanceRecords'
@@ -106,28 +106,123 @@ function readShiftPolicy(fields: FormData, shift: string) {
   }
 }
 
+const poya: SpecialOt = {mode:'full', basis:'employee', factor:2, target:1}
+const halfOt: SpecialOt = {mode:'half', basis:'employee', factor:1, target:1}
+
+function templateRateLabel(rate: SpecialOt) {
+  return (rate.mode==='full' ? 'Full OT' : 'Half OT')+' · '+rate.factor+'× '+
+    (rate.basis==='basic' ? 'basic hourly rate' : 'employee OT rate')+' · '+rate.target+'× OT target'
+}
+
+function TemplateEditor({id, initial, expanded, remove}: {
+  id:string; initial:NamedShiftTemplate; expanded:boolean; remove:()=>void
+}) {
+  const [name,setName] = useState(initial.name)
+  const [shift,setShift] = useState(initial.shift)
+  const [start,setStart] = useState(initial.start)
+  const [end,setEnd] = useState(initial.end)
+  const [rate,setRate] = useState(initial.policy.special_ot)
+  const sampleHours = rate?.mode==='half' ? 4 : 8
+  const samplePay = 350 * (rate?.factor ?? 1) * sampleHours
+  const sampleTarget = 25 * (rate?.target ?? 1) * sampleHours
+  const changeMode = (mode:string) => {
+    if (mode==='half') {
+      setShift('day')
+      if (shift==='night') setStart('08:00')
+      setEnd('13:00')
+      setRate({...(rate ?? halfOt),mode:'half'})
+    } else {
+      if (rate?.mode==='half') setEnd('17:00')
+      setRate(mode==='full' ? {...(rate ?? poya), mode:'full'} : undefined)
+    }
+  }
+  return <details className="setup-ranges" open={expanded}>
+    <summary>{name || 'New shift template'} · {rate ? templateRateLabel(rate) : shift==='day' ? 'Day' : 'Night'}</summary>
+    <div className="form-stack">
+      <div className="setup-fields">
+        <Field label="Template name"><Input name={id+'_name'} value={name} onChange={event=>setName(event.target.value)} required maxLength={80} /></Field>
+        <Field label="Day type"><select className="input" value={rate?.mode ?? 'normal'} onChange={event=>changeMode(event.target.value)}>
+          <option value="normal">Normal shift</option><option value="full">Full OT day</option><option value="half">Half OT day</option>
+        </select></Field>
+        <Field label="Shift type"><select className="input" name={id+'_shift'} value={shift} onChange={event=>{
+          const night = event.target.value==='night'
+          setShift(night?'night':'day')
+          setStart(night?'17:00':'08:00')
+          setEnd(night?'08:00':'17:00')
+        }}><option value="day">Day</option><option value="night" disabled={rate?.mode==='half'}>Night</option></select></Field>
+        <Field label="Start time"><Input type="time" name={id+'_start'} value={start} onChange={event=>setStart(event.target.value)} required /></Field>
+        <Field label={rate?.mode==='half'?'OT starts at':'End time'}><Input type="time" name={id+'_end'} value={end} onChange={event=>setEnd(event.target.value)} required /></Field>
+      </div>
+      {rate ? <>
+        <input type="hidden" name={id+'_special'} value={JSON.stringify(rate)} />
+        <div className="setup-fields">
+          <Field label="Rate basis"><select className="input" value={rate.basis}
+            onChange={event=>setRate({...rate,basis:event.target.value==='basic'?'basic':'employee'})}>
+            <option value="employee">Employee OT rate</option><option value="basic">Basic hourly rate</option>
+          </select></Field>
+          <Field label="OT multiplier"><select className="input" value={rate.factor}
+            onChange={event=>setRate({...rate,factor:Number(event.target.value) as SpecialOt['factor']})}>
+            <option value="1">1× Standard</option><option value="1.5">1.5×</option><option value="2">2× Double</option><option value="3">3× Triple</option>
+          </select></Field>
+          <Field label="OT target"><select className="input" value={rate.target}
+            onChange={event=>setRate({...rate,target:event.target.value==='2'?2:1})}>
+            <option value="1">1× Normal</option><option value="2">2× Double</option>
+          </select></Field>
+        </div>
+        <div className="template-pay-preview" aria-live="polite">
+          <strong>{rate.mode==='full' ? 'All worked hours count as OT.' : 'Regular hours from '+start+' to '+end+'. Work outside these hours counts as OT.'}</strong>
+          <span>Example for {sampleHours} OT hours at LKR 350/hour and LKR 25/hour target</span>
+          <strong>{money(samplePay)} pay + {money(sampleTarget)} target = {money(samplePay+sampleTarget)}</strong>
+          {rate.basis==='employee' && <small>Without a fixed employee OT rate, the base is 1.5× basic hourly pay.</small>}
+        </div>
+      </> : <details className="setup-ranges">
+        <summary>Attendance, deductions &amp; overtime rules</summary>
+        <div className="form-stack"><ShiftPolicyFields prefix={id} shift={shift} policy={initial.policy} /></div>
+      </details>}
+      <div><Button type="button" variant="secondary" onClick={remove}>Remove template</Button></div>
+    </div>
+  </details>
+}
+
 function NamedTemplateFields({initial}: {initial:Record<string,NamedShiftTemplate>}) {
   const [templates,setTemplates] = useState(Object.entries(initial).map(([key,value])=>({key,...value})))
+  function add(name:string, rate?:SpecialOt) {
+    const key = crypto.randomUUID()
+    setTemplates(rows=>[...rows,{
+      key,name,shift:'day',start:'08:00',end:rate?.mode==='half'?'13:00':'17:00',
+      policy:{half_day_cutoff:'12:00',half_day:'half_pay',early_out:'missing_hours',ot_enabled:true,ot_window_minutes:210,
+        sync_delay_minutes:15,ot_rate:null,...(rate?{special_ot:rate}:{})},
+    }])
+  }
   return <section className="form-stack">
-    <SectionTitle title="Named shift templates" description="Create reusable schedules with their own hours and attendance pay rules." />
+    <SectionTitle title="Shift templates" description="Choose a preset, schedule the policy, then assign it to an employee and date in Shift roster." />
+    <div className="row-actions">
+      <Button type="button" disabled={templates.length>=30} onClick={()=>add('Poya Day – Double OT',poya)}>Poya · Double OT</Button>
+      <Button type="button" disabled={templates.length>=30} variant="secondary" onClick={()=>add('Half OT day',halfOt)}>Half OT</Button>
+      <Button type="button" disabled={templates.length>=30} variant="secondary" onClick={()=>add('')}>Custom shift</Button>
+    </div>
     <input type="hidden" name="template_keys" value={templates.map(row=>row.key).join(',')} />
-    {templates.map(template=><details className="setup-ranges" key={template.key} open={!initial[template.key]}>
-      <summary>{template.name || 'New shift template'} · {template.shift === 'day' ? 'Day' : 'Night'}</summary>
-      <div className="form-stack">
-      <div className="setup-fields">
-      <Field label="Template name"><Input name={template.key+'_name'} value={template.name} onChange={event=>setTemplates(rows=>rows.map(row=>row.key===template.key?{...row,name:event.target.value}:row))} required maxLength={80} /></Field>
-      <Field label="Shift type"><select className="input" name={template.key+'_shift'} value={template.shift} onChange={event=>setTemplates(rows=>rows.map(row=>row.key===template.key?{...row,shift:event.target.value==='night'?'night':'day'}:row))}><option value="day">Day</option><option value="night">Night</option></select></Field>
-      <Field label="Start time"><Input type="time" name={template.key+'_start'} defaultValue={template.start} required /></Field>
-      <Field label="End time"><Input type="time" name={template.key+'_end'} defaultValue={template.end} required /></Field>
-      </div>
-      <ShiftPolicyFields prefix={template.key} shift={template.shift} policy={template.policy} />
-      <Button type="button" variant="secondary" onClick={()=>setTemplates(rows=>rows.filter(row=>row.key!==template.key))}>Remove template</Button>
-    </div></details>)}
-    <Button type="button" variant="secondary" onClick={()=>setTemplates(rows=>[...rows,{
-      key:crypto.randomUUID(),name:'',shift:'day',start:'08:30',end:'17:30',
-      policy:{half_day_cutoff:'12:00',half_day:'half_pay',early_out:'missing_hours',ot_enabled:true,ot_window_minutes:210,sync_delay_minutes:15,ot_rate:null},
-    }])}>Add shift template</Button>
+    {templates.map(template=><TemplateEditor key={template.key} id={template.key} initial={template}
+      expanded={!initial[template.key]} remove={()=>setTemplates(rows=>rows.filter(row=>row.key!==template.key))} />)}
   </section>
+}
+
+function readTemplatePolicy(fields:FormData,key:string) {
+  const raw = fields.get(key+'_special')
+  if (typeof raw!=='string') return readShiftPolicy(fields,key)
+  const minutes = (time:FormDataEntryValue | null) => {
+    if (typeof time!=='string') throw new Error('Enter template hours')
+    return Number(time.slice(0,2))*60+Number(time.slice(3))
+  }
+  const start = minutes(fields.get(key+'_start'))
+  const end = minutes(fields.get(key+'_end'))
+  const middle = (start+Math.floor(((end-start+1440)%1440)/2))%1440
+  const cutoff = String(Math.floor(middle/60)).padStart(2,'0')+':'+String(middle%60).padStart(2,'0')
+  return {
+    special_ot:JSON.parse(raw) as SpecialOt,
+    half_day_cutoff:cutoff,half_day:'half_pay',early_out:'missing_hours',ot_enabled:true,
+    ot_window_minutes:210,sync_delay_minutes:15,ot_rate:null,
+  }
 }
 
 export function AttendanceRulesEditor({ company, admin, tab, onTab }: {
@@ -192,14 +287,16 @@ export function AttendanceRulesEditor({ company, admin, tab, onTab }: {
         shift_policies: Object.fromEntries((['day','night'] as const).map(shift => [shift, readShiftPolicy(fields,shift)])),
         shift_templates: Object.fromEntries((fields.get('template_keys') as string).split(',').filter(Boolean).map(key=>[key,{
           name:fields.get(key+'_name'),shift:fields.get(key+'_shift'),start:fields.get(key+'_start'),end:fields.get(key+'_end'),
-          policy:readShiftPolicy(fields,key),
+          policy:readTemplatePolicy(fields,key),
         }])),
 
       })
     }}>
       <div className="setup-policy-header">
         <Field label="Policy effective date" hint="Choose the first day of a future month." required>
-          <Input type="date" name="effective_date" min={localIsoDate()} required />
+          <Input type="date" name="effective_date" min={localIsoDate()} required
+            onChange={event=>event.target.setCustomValidity(event.target.value && (!event.target.value.endsWith('-01') || event.target.value<=localIsoDate())
+              ? 'Select the first day of a future month.' : '')} />
         </Field>
         <small>Pay, leave, day shift, night shift and templates are scheduled together. {rules.data.items[0] && 'Based on the policy dated '+shortDate(rules.data.items[0].effective_date)+'.'}</small>
       </div>
@@ -210,7 +307,7 @@ export function AttendanceRulesEditor({ company, admin, tab, onTab }: {
       <Field label="Salary divisor"><Input name="salary_divisor" type="number" min="1" max="1000" defaultValue={draft.salary_divisor} required /></Field>
       <Field label="No Pay per day (LKR)"><Input name="no_pay_rate" type="number" min="0" max="1000000" step="0.01" defaultValue={draft.no_pay_rate} required /></Field>
       <Field label="Annual leave"><Input name="annual_leave" type="number" min="0" max="366" defaultValue={draft.annual_leave} required /></Field>
-      <Field label="Monthly late allowance (minutes)"><Input name="monthly_late_allowance" type="number" min="0" max="44640" defaultValue={draft.shift_policies?.day ? draft.monthly_late_allowance ?? 30 : 30} required /></Field>
+      <Field label="Monthly late allowance (minutes)"><Input name="monthly_late_allowance" type="number" min="0" max="44640" defaultValue={draft.monthly_late_allowance ?? 0} required /></Field>
       </div>
       </section>
       {(['day','night'] as const).map(shift => {
@@ -380,6 +477,7 @@ export function ShiftRoster({ company, year, supervisor }: { company: string; ye
   const [anchor,setAnchor] = useState(date)
   const rosterRules = useAttendanceRules(company)
   const templateOptions = attendanceRuleForDate(rosterRules.data?.items,date).shift_templates ?? {}
+  const special = templateOptions[templateKey]?.policy.special_ot
   const client = useQueryClient()
   const toast = useToast()
   const query = useQuery({
@@ -390,7 +488,7 @@ export function ShiftRoster({ company, year, supervisor }: { company: string; ye
   const save = useMutation({
     mutationFn:(copy?: string) => api.post('/attendance/roster',{
       employee_id:employee,work_date:copy || date,end_date:copy ? undefined : endDate || undefined,
-      scheduled_shift:templateKey && templateOptions[templateKey] ? templateOptions[templateKey].shift : shift,template_key:copy ? undefined : templateKey || null,scheduled_half:shift!=='off'&&scheduledHalf,copy_previous_week:!!copy,
+      scheduled_shift:templateKey && templateOptions[templateKey] ? templateOptions[templateKey].shift : shift,template_key:copy ? undefined : templateKey || null,scheduled_half:!special&&shift!=='off'&&scheduledHalf,copy_previous_week:!!copy,
     }),
     onSuccess:async () => {
       await Promise.all(['attendance-roster','attendance-punch-pairs','attendance-history'].map(key => client.invalidateQueries({queryKey:[key]})))
@@ -418,7 +516,8 @@ export function ShiftRoster({ company, year, supervisor }: { company: string; ye
       <Field label="Work date"><Input type="date" min={year+'-01-01'} max={year+'-12-31'} value={date} onChange={event=>{setDate(event.target.value);setTemplateKey('')}} required /></Field>
       <Field label="Through date (optional)"><Input type="date" min={date} max={year+'-12-31'} value={endDate} onChange={event=>setEndDate(event.target.value)} /></Field>
       <Field label="Scheduled shift"><select className="input" value={templateKey || shift} onChange={event=>{const value=event.target.value; if(templateOptions[value]){setTemplateKey(value);setShift(templateOptions[value].shift)}else{setTemplateKey('');setShift(value as 'day'|'night'|'off')}}}><option value="day">Day</option><option value="night">Night</option><option value="off">Off</option>{Object.entries(templateOptions).map(([key,template])=><option key={key} value={key}>{template.name} ({template.start}–{template.end})</option>)}</select></Field>
-      {shift!=='off' && <label><input type="checkbox" checked={scheduledHalf} onChange={event=>setScheduledHalf(event.target.checked)} /> Scheduled half day</label>}
+      {special && <strong>{templateRateLabel(special)}</strong>}
+      {!special && shift!=='off' && <label><input type="checkbox" checked={scheduledHalf} onChange={event=>setScheduledHalf(event.target.checked)} /> Scheduled half day</label>}
       <Button type="submit" disabled={!employee} loading={save.isPending}>Assign shift</Button>
       {save.isError && <ErrorState error={save.error} />}
     </form>}

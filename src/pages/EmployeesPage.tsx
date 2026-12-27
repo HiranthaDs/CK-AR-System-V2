@@ -3122,10 +3122,20 @@ function DailyWorkDialog({
   const allowance = Math.round(extras.reduce((sum,row)=>sum+Number(row.amount),0)*100)/100
   const allowanceNote = extras.length===1 ? extras[0]?.description ?? '' : extras.length+' daily allowances'
   const shift = shiftQuery.data?.items[0] ?? defaultShiftSettings
+  const selectedTemplate = rule.shift_templates?.[rosterAssignment.data?.items[0]?.template_key ?? '']
+  const namedTemplate = selectedTemplate?.shift === (night ? 'night' : 'day') ? selectedTemplate : undefined
+  const namedStart = namedTemplate?.start
+  const namedEnd = namedTemplate?.end
+  const namedPolicy = namedTemplate?.policy
+  const savedPolicy = attendanceRecord?.scheduled_shift === (night ? 'night' : 'day') ? attendanceRecord.template_policy : null
+  const shiftPolicy = savedPolicy ?? namedPolicy ?? rule.shift_policies?.[night ? 'night' : 'day']
+  const special = shiftPolicy?.special_ot
   const weekday = new Date(workDate).getUTCDay()
   const holiday = weekday===0 || !!shift.ot_holidays?.includes(workDate)
   const coverHours = coverType==='saturday' ? shift.saturday_cover_hours ?? 5 : shift.weekday_cover_hours ?? 8
-  const dayType = modern && choice === 'present' ? selectedDay ?? (holiday ? 'ot' : 'normal') : undefined
+  const dayType = modern && choice === 'present'
+    ? special?.mode==='full' && selectedDay!=='covering' ? 'ot' : selectedDay ?? (holiday ? 'ot' : 'normal')
+    : undefined
   const covering = dayType === 'covering'
   const otOnly = dayType === 'ot'
   const allowExtra = !!employeeId && !!dayType && !otOnly
@@ -3178,11 +3188,6 @@ function DailyWorkDialog({
     })
   }, [open, record, attendanceRecord?.id, attendanceRecord?.choice, attendanceRecord?.manual_ot_minutes,
     attendanceRecord?.notice, attendanceRecord?.scheduled_shift, prefill, year, form])
-  const selectedTemplate = rule.shift_templates?.[rosterAssignment.data?.items[0]?.template_key ?? '']
-  const namedTemplate = selectedTemplate?.shift === (night ? 'night' : 'day') ? selectedTemplate : undefined
-  const namedStart = namedTemplate?.start
-  const namedEnd = namedTemplate?.end
-  const namedPolicy = namedTemplate?.policy
   useEffect(() => {
     const savedShift = shiftQuery.data?.items[0]
     if (!open || record || prefill || !savedShift) return
@@ -3216,8 +3221,6 @@ function DailyWorkDialog({
     || arrivalDate !== prefill.date || departureDate !== prefill.outDate
   )
   const previewOutTime = checkoutOutsideShift || checkingFingerprintShift ? '' : outTime
-  const savedPolicy = attendanceRecord?.scheduled_shift === (night ? 'night' : 'day') ? attendanceRecord.template_policy : null
-  const shiftPolicy = savedPolicy ?? namedPolicy ?? rule.shift_policies?.[night ? 'night' : 'day']
   const scheduledHours = calculateAttendance(isAbsent ? '' : inTime, previewOutTime,
     night ? effectiveShift : { ...effectiveShift, day_end: shiftEnd }, night, rule.rounding_minutes, shiftPolicy)
   const rawAttendance = otOnly ? { total: scheduledHours.total, day: 0, ot: scheduledHours.total, late: 0, blocks: 0 } : scheduledHours
@@ -3282,6 +3285,7 @@ function DailyWorkDialog({
   const incentive = activeEmployee?.monthly_incentive
   const hourlyTarget = incentive != null ? hourlyTargetFromIncentive(numberValue(incentive)) : activeEmployee?.hourly_target
   const targetHours = numberValue(form.watch('target_hours'))
+  const otTargetRate = hourlyTarget == null ? undefined : hourlyTarget * (special?.target ?? 1)
   const dailyTarget = hourlyTarget == null ? undefined : payForHours(targetHours, hourlyTarget)
   const targetPercent = numberValue(form.watch('target_percent'))
   const targetAmount = dailyTarget == null ? undefined
@@ -3394,7 +3398,7 @@ function DailyWorkDialog({
               setSelectedDay(event.target.value as DailyWork['day_type'])
               setManualHours('')
             }}>
-              <option value="normal" disabled={holiday}>Normal Day</option>
+              <option value="normal" disabled={holiday || special?.mode==='full'}>{special?.mode==='half' ? 'Half OT Day' : 'Normal Day'}</option>
               <option value="ot">OT Day</option>
               <option value="covering" disabled={!holiday}>Covering Day</option>
             </select>
@@ -3442,7 +3446,11 @@ function DailyWorkDialog({
               <option value="">Select Yes or No</option><option value="true">Yes</option><option value="false">No</option>
             </select>
           </Field>}
-          {namedTemplate && <Card><strong>{namedTemplate.name}</strong><span className="table-subtext">{shiftStart} – {shiftEnd}</span></Card>}
+          {!isAbsent && (namedTemplate || attendanceRecord?.template_label) && <Card>
+            <strong>{namedTemplate?.name ?? attendanceRecord?.template_label}</strong>
+            <span className="table-subtext">{shiftStart} – {shiftEnd}</span>
+            {special && <small>{special.factor}× {special.basis==='basic'?'basic hourly':'employee OT'} rate · {special.target}× OT target</small>}
+          </Card>}
           {modern && !isAbsent && (roster === 'rotating' || roster === 'flexible' || attendanceRecord || !!rosterAssignment.data?.items.length) && <Field label="Scheduled shift" required={requiresShift} error={form.formState.errors.scheduled_shift?.message}>
             <select className="input" value={scheduledShift || (requiresShift ? '' : night ? 'night' : 'day')}
               onChange={(event) => form.setValue('scheduled_shift', event.target.value ? event.target.value as 'day' | 'night' : undefined, { shouldDirty: true })}>
@@ -3591,11 +3599,11 @@ function DailyWorkDialog({
                 {otPay && otPay.rate === 0 && (modern ? finalMinutes : worked.ot) > 0 &&
                   <small>Check the OT rate or salary effective on this date.</small>}
               </div>
-              {modern && hourlyTarget != null && <div>
-                <span>OT Target · {quantity(finalMinutes / 60, 2)}h × {money(hourlyTarget)}</span>
-                <strong>{money(payForHours(finalMinutes / 60, hourlyTarget))}</strong>
+              {modern && otTargetRate != null && <div>
+                <span>OT Target · {quantity(finalMinutes / 60, 2)}h × {money(otTargetRate)}</span>
+                <strong>{money(payForHours(finalMinutes / 60, otTargetRate))}</strong>
                 <span>Total OT earnings</span>
-                <strong>{otPay ? money(otPay.amount + payForHours(finalMinutes / 60, hourlyTarget)) : '—'}</strong>
+                <strong>{otPay ? money(otPay.amount + payForHours(finalMinutes / 60, otTargetRate)) : '—'}</strong>
               </div>}
             </>}
           </Card>}
@@ -3708,7 +3716,7 @@ function OvertimeDialog({
       sourceDailyWork.shift_start ?? '08:00',sourceDailyWork.regular_end ?? '17:00'),auto,adjustment)
     : null
   const otRate = adjusted?.rate ?? numberValue(sourceDailyWork?.ot_pay_rate)
-  const targetRate = numberValue(sourceDailyWork?.hourly_target)
+  const targetRate = numberValue(sourceDailyWork?.ot_target_rate ?? sourceDailyWork?.hourly_target)
   const otAmount = changed ? adjusted?.amount ?? 0 : sourceDailyWork?.ot_pay_amount == null
     ? payForHours(automaticOtHours, otRate) : numberValue(sourceDailyWork.ot_pay_amount)
   const targetAmount = payForHours(Math.max(0,minutes)/60, targetRate)

@@ -400,6 +400,30 @@ describe('permission-scoped workspace access', () => {
     })
   })
 
+  it('schedules the Poya preset with independent pay and target multipliers', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, 'list').mockResolvedValue({ items: [], page: 1, page_size: 25, total: 0, pages: 1 })
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ok:true})
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={client}><ToastProvider>
+      <AttendanceWorkspace company="ck" companyCode="CK" year={2026} canWrite supervisor admin groupAdmin
+        settings={undefined} onEdit={vi.fn()} onCreate={vi.fn()} />
+    </ToastProvider></QueryClientProvider>)
+    for (const name of ['Settings','Setup']) await user.click(screen.getByRole('button',{name}))
+    await user.click(screen.getByRole('tab',{name:'Templates'}))
+    await user.click(await screen.findByRole('button',{name:/Poya/}))
+    expect(screen.getByText(/5,800.00/)).toBeVisible()
+    await user.selectOptions(screen.getByRole('combobox',{name:'OT target'}),'2')
+    expect(screen.getByText(/6,000.00/)).toBeVisible()
+    fireEvent.change(screen.getByLabelText(/Policy effective date/),{target:{value:'2099-01-01'}})
+    await user.click(screen.getByRole('button',{name:'Schedule policy'}))
+    await waitFor(()=>expect(post.mock.calls[0]?.[0]).toBe('/attendance/rules'))
+    const payload = post.mock.calls[0]?.[1] as {shift_templates:Record<string,unknown>}
+    expect(Object.values(payload.shift_templates)).toMatchObject([{
+      name:'Poya Day – Double OT',shift:'day',policy:{special_ot:{mode:'full',basis:'employee',factor:2,target:2}},
+    }])
+  })
+
   it('shows equivalent CK device management and keeps historical recovery disabled', async () => {
     const user = userEvent.setup()
     vi.spyOn(api, 'get').mockImplementation((path) => Promise.resolve(path === '/attendance/device-management' ? {

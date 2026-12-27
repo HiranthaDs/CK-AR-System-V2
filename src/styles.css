@@ -6400,3 +6400,15 @@ tbody tr:hover {
 @container (min-width: 750px) {
   .attendance-setup .setup-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+.template-pay-preview {
+  display: grid;
+  gap: 6px;
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  font-size: .87rem;
+  line-height: 1.5;
+}
+.template-pay-preview strong:last-of-type { color: var(--primary-hover); }
+.template-pay-preview small { margin: 0; }

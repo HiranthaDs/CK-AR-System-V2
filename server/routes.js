@@ -872,7 +872,14 @@ const attendanceActions = [
       shift: z.enum(['day','night']),
       start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
       end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-      policy: shiftPolicySchema,
+      policy: shiftPolicySchema.extend({
+        special_ot: z.object({
+          mode: z.enum(['full','half']),
+          basis: z.enum(['employee','basic']),
+          factor: z.literal([1,1.5,2,3]),
+          target: z.literal([1,2]),
+        }).strict().optional(),
+      }),
     }).strict()).optional(),
   }).strict()],
   ['bulk-absence', 'bulk_absence', 'employees.write', z.object({ employee_ids: z.array(z.uuid()).min(1).max(100), work_date: z.iso.date(), attendance_choice: z.enum(['absent','no_pay']), absence_notice: z.boolean().nullable() }).strict().refine(value => value.attendance_choice==='no_pay' || value.absence_notice!==null)],
