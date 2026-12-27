@@ -38,7 +38,9 @@ export function PopupSelect({
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
   const selected = options.find((option) => option.value === value)
-  const custom = Boolean(value) && !selected
+  // Keep typing possible when a longer name starts with an existing option.
+  const [typingCustom, setTypingCustom] = useState(false)
+  const custom = Boolean(value) && (typingCustom || !selected)
   const filtered = useMemo(() => {
     const term = search.trim().toLocaleLowerCase()
     if (!term) return options
@@ -77,7 +79,7 @@ export function PopupSelect({
         aria-haspopup="dialog"
         aria-expanded={open}
         disabled={disabled}
-        onClick={() => setOpen(true)}
+        onClick={() => { setTypingCustom(false); setOpen(true) }}
       >
         <span className={value ? '' : 'popup-select__placeholder'}>{selected?.label ?? (value || placeholder)}</span>
         <ChevronDown size={17} aria-hidden="true" />
@@ -156,7 +158,10 @@ export function PopupSelect({
                         value={custom ? value : ''}
                         maxLength={maxLength}
                         placeholder={customPlaceholder}
-                        onChange={(event) => onChange(event.target.value.slice(0, maxLength))}
+                        onChange={(event) => {
+                          setTypingCustom(true)
+                          onChange(event.target.value.slice(0, maxLength))
+                        }}
                       />
                       <button
                         type="button"

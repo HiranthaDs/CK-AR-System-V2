@@ -158,6 +158,18 @@ const staffOptions = {
     'Driver',
     'Storekeeper',
   ],
+  department: [
+    'Production',
+    'Packing',
+    'Quality Control',
+    'Maintenance',
+    'Stores',
+    'Sales',
+    'Accounts',
+    'Administration',
+    'Human Resources',
+    'Transport',
+  ],
   employment_type: ['Permanent', 'Contract', 'Temporary', 'Casual', 'Part time', 'Manpower'],
   shift: ['Day', 'Night', 'Rotating', 'Flexible'],
   bank_name: [
@@ -2458,7 +2470,10 @@ function EmployeeDialog({
   onClose: () => void
 }) {
   const jobRoles = useSavedFieldOptions('job_role', { enabled: open && !casual, presets: staffOptions.job_role })
-  const departments = useSavedFieldOptions('department', { enabled: open && !casual })
+  const departments = useSavedFieldOptions('department', {
+    enabled: open && !casual,
+    presets: [...staffOptions.department, ...(directory ?? []).map(employee => employee.department ?? '')],
+  })
   const bank = record?.bank_details
   const [imageFile, setImageFile] = useState<File | null>(null)
   const [imageError, setImageError] = useState<string | null>(null)
