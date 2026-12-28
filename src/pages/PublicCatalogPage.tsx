@@ -169,7 +169,10 @@ export function PublicCatalogPage() {
           {catalogQuery.isLoading ? <LoadingState label="Loading products…" /> : catalogQuery.isError ? <ErrorState error={catalogQuery.error} onRetry={() => void catalogQuery.refetch()} /> : visible.length ? <div className="catalog-product-grid">{visible.map((product) => {
             const quantity = cart[product.id] ?? 0
             return <article className="catalog-product-card" key={product.id}>
-              <button type="button" className="catalog-product-card__image" onClick={() => setSelectedProduct(product)} aria-label={`View ${product.name} details`}>{product.image_url ? <img src={product.image_url} alt={product.name} loading="lazy" /> : <PackageOpen size={40} aria-hidden="true" />}<span>View details</span></button>
+              <button type="button" className="catalog-product-card__preview" onClick={() => setSelectedProduct(product)} aria-label={`View ${product.name} details`}>
+                <span className="catalog-product-card__image">{product.image_url ? <img src={product.image_url} alt={product.name} loading="lazy" /> : <PackageOpen size={40} aria-hidden="true" />}</span>
+                <span className="catalog-product-card__link">View details <ChevronRight size={15} aria-hidden="true" /></span>
+              </button>
               <div className="catalog-product-card__body"><span>{product.category}</span><h2>{product.name}</h2><p>{product.description || 'Contact us for product specifications and available options.'}</p><div className="catalog-product-card__footer"><strong>{money(product.selling_price)}</strong>{quantity ? <div className="quantity-stepper"><button type="button" onClick={() => updateQuantity(product.id, quantity - 1)} aria-label={`Remove one ${product.name}`}><Minus size={15} /></button><CatalogQuantityInput product={product} quantity={quantity} onChange={(value) => updateQuantity(product.id, value)} /><button type="button" onClick={() => updateQuantity(product.id, quantity + 1)} aria-label={`Add one ${product.name}`}><Plus size={15} /></button></div> : <Button size="small" icon={Plus} onClick={() => openQuantityDialog(product)}>Add</Button>}</div></div>
             </article>
           })}</div> : <EmptyState message="No products match this search." />}
@@ -200,7 +203,7 @@ export function PublicCatalogPage() {
       onClose={() => setSelectedProduct(null)}
       title={selectedProduct?.name ?? 'Product details'}
       description={selectedProduct?.category}
-      size="wide"
+      size="medium"
       footer={selectedProduct ? <><strong className="catalog-product-detail__price">{money(selectedProduct.selling_price)}</strong><Button icon={Plus} onClick={() => { openQuantityDialog(selectedProduct); setSelectedProduct(null) }}>Choose quantity</Button></> : undefined}
     >
       {selectedProduct ? <div className="catalog-product-detail">

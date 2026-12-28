@@ -146,7 +146,7 @@ export function ProductDialog({ open, record, mutation, onClose }: {
         </label>
         {currentImage ? <Button type="button" size="small" variant="ghost" icon={Trash2} onClick={() => { setImageFile(null); form.setValue('image_url', '') }}>Remove image</Button> : null}
         {imageFile ? <small className="product-image-filename" title={imageFile.name}>Selected: {imageFile.name}</small> : null}
-        <small>One image only · JPG, PNG, or WebP · maximum 5 MB</small>
+        <small>One image only · Square (1:1) recommended · JPG, PNG, or WebP · maximum 5 MB</small>
         {imageError ? <span className="field__error" role="alert">{imageError}</span> : null}
       </div>
 
@@ -185,12 +185,14 @@ export function ProductCards({ canWrite = true, products, onEdit, onDelete, onPr
   return <div className="product-admin-grid">{products.map((product) => <article className={`product-admin-card${product.is_active ? '' : ' product-admin-card--inactive'}`} key={product.id}>
     <div className="product-admin-card__image">
       {product.image_url ? <img src={product.image_url} alt={product.name} loading="lazy" /> : <PackageOpen size={32} aria-hidden="true" />}
-      <Badge tone={product.is_active ? 'success' : 'neutral'}>{product.is_active ? 'Active' : 'Inactive'}</Badge>
     </div>
     <div className="product-admin-card__body">
       <div><span className="eyebrow">{product.product_type || 'Uncategorized'}</span><h3>{product.name}</h3><span className="mono product-admin-card__sku">{product.sku || 'Auto SKU'}</span></div>
       <p>{product.description || 'No description has been added yet.'}</p>
-      <strong className="product-admin-card__price">{money(product.selling_price)}</strong>
+      <div className="product-admin-card__summary">
+        <strong className="product-admin-card__price">{money(product.selling_price)}</strong>
+        <Badge tone={product.is_active ? 'success' : 'neutral'}>{product.is_active ? 'Active' : 'Inactive'}</Badge>
+      </div>
     </div>
     {canWrite && <div className="product-admin-card__actions">
       <ActionMenu accessibleLabel={`Actions for ${product.name}`}>
