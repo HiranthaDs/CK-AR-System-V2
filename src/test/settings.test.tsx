@@ -345,7 +345,7 @@ describe('super-admin settings', () => {
     }, {
       company_id: 'company-ar',
       company_code: 'AR',
-      company_name: 'AR Plastics',
+      company_name: 'AR Creation',
       user_id: 'staff-user',
       display_name: 'Accounts User',
       email: 'accounts@example.com',

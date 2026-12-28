@@ -248,6 +248,13 @@ function canReadEmployeePay(ctx) {
 }
 
 function staffProjection(ctx, source, select) {
+  if (source === 'daily_target_work_view' && !canReadEmployeePay(ctx)
+    && !ctx.principal.permissions.includes('attendance.supervise')) {
+    const work = 'id,reference_no,employee_id,employee_no,employee_name,work_date,is_absent,in_time,out_time,total_hours,day_hours,night_ot_hours,activity,notes,status,claimed_payroll_id,claimed_payroll_reference,is_late,attendance_day_id,attendance_outcome,attendance_claimed_payroll_id,target_pending,day_type,covering_type,leave_date,manual_ot_minutes,auto_ot_minutes,scheduled_shift,shift_start,regular_end,ot_pay_available'
+    return ctx.principal.permissions.includes('employees.write')
+      ? work + ',target_hours,hourly_target,daily_target,target_percent,target_amount,extra_allowance,allowance_note,allowance_items'
+      : work
+  }
   if (source !== 'employees') return select || '*'
   if (ctx.query.get('fields') === 'attendance') return 'id,name,employee_no,shift,status,joined_date,left_date'
   return canReadEmployeePay(ctx) ? '*' : 'id,name,employee_no,shift,status,joined_date,left_date,job_role,department,employment_type,pay_model'

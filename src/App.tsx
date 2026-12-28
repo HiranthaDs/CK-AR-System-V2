@@ -29,6 +29,11 @@ function ProtectedApp() {
   return <AppShell />
 }
 
+function ProductionWorkspace() {
+  const { me, year } = useAppContext()
+  return <ProductionPage key={me.active_company_id+'-'+year} company={me.active_company_id} year={year} permissions={me.permission_codes} />
+}
+
 function PortalIndex() {
   const portal = getCompanyPortal(useParams().companyCode)
   const { me } = useAppContext()
@@ -60,7 +65,7 @@ export function App() {
         <Route path="/:companyCode" element={<ProtectedApp />}>
           <Route index element={<PortalIndex />} />
           <Route path="dashboard" element={<PermissionPage permissions={['dashboard.read']}><DashboardPage /></PermissionPage>} />
-          <Route path="production" element={<PermissionPage permissions={['production.read', 'production.write']}><ProductionPage /></PermissionPage>} />
+          <Route path="production" element={<PermissionPage permissions={['production.read', 'production.write']}><ProductionWorkspace /></PermissionPage>} />
           <Route path="inventory" element={<PermissionPage permissions={['inventory.read', 'inventory.write']}><InventoryPage /></PermissionPage>} />
           <Route path="sales" element={<PermissionPage permissions={['sales.read', 'sales.write']}><SalesPage /></PermissionPage>} />
           <Route path="employees" element={<PermissionPage permissions={['employees.read', 'employees.write', 'payroll.read', 'payroll.write']}><EmployeesPage /></PermissionPage>} />

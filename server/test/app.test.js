@@ -17,7 +17,7 @@ function profile() {
     user_id: USER_ID, display_name: 'Test administrator', is_active: true, is_super_admin: true,
     companies: [
       { company_id: COMPANY_ID, code: 'CK', name: 'CK Plastics', is_primary: true, role_codes: ['admin'], permission_codes: ['system.admin'] },
-      { company_id: OTHER_COMPANY_ID, code: 'AR', name: 'AR Plastics', is_primary: false, role_codes: ['admin'], permission_codes: ['system.admin'] },
+      { company_id: OTHER_COMPANY_ID, code: 'AR', name: 'AR Creation', is_primary: false, role_codes: ['admin'], permission_codes: ['system.admin'] },
     ],
   }
 }

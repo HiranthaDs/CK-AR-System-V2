@@ -237,6 +237,64 @@ describe('permission-scoped workspace access', () => {
     })))
   })
 
+  it('links an explicitly selected Poya covering day and uses the shift end for OT', async () => {
+    const user = userEvent.setup()
+    const staff = {
+      id: '00000000-0000-4000-8000-000000000002', employee_no: 'CK004', name: 'Test Worker',
+      shift: 'Day', monthly_incentive: 0,
+    }
+    vi.spyOn(api, 'get').mockImplementation(path => Promise.resolve(path === '/attendance/ot-rate'
+      ? { rate: 225, bands: [] } : path === '/employees/' + staff.id
+        ? { id: staff.id, name: staff.name, shift: 'Day', hourly_target: 50 } : {
+        user_id: 'authenticated-user', active_company_id: '00000000-0000-4000-8000-000000000001',
+        active_company_code: 'CK', active_company_name: 'CK Plastics', is_super_admin: false,
+        role_codes: ['payroll'], permission_codes: ['employees.read', 'employees.write', 'attendance.supervise', 'payroll.read'],
+      }))
+    const lists: Record<string, unknown[]> = {
+      '/attendance/days': [{id:'leave',employee_id:staff.id,choice:'absent',notice:true,work_date:'2026-12-22'}],
+      '/employees': [staff], '/attendance/settings': [{ mode: 'payroll', effective_date: '2020-01-01' }],
+      '/shift-settings': [{ day_start: '08:00', day_end: '17:00', night_start: '17:00', night_end: '08:00' }],
+    }
+    vi.spyOn(api, 'list').mockImplementation((path, query) => {
+      const items = path === '/attendance/roster' && query?.effective && String(query.from_date).endsWith('-12-23')
+        ? [{scheduled_shift:'day',holiday_template:{
+          name:'Poya',shift:'day',start:'08:00',end:'17:00',
+          policy:{ot_enabled:true,special_ot:{mode:'full',factor:1,basis:'employee',target:1}},
+        }}] : lists[path] ?? []
+      return Promise.resolve({items,page:1,page_size:25,total:items.length,pages:1})
+    })
+    const post = vi.spyOn(api,'post').mockResolvedValue({ok:true})
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={['/ck/employees']}><ToastProvider>
+      <Routes><Route path="/:companyCode" element={<AppShell />}><Route path="employees" element={<EmployeesPage />} /></Route></Routes>
+    </ToastProvider></MemoryRouter></QueryClientProvider>)
+    await user.click(await screen.findByRole('tab', { name: 'Attendance' }))
+    await user.click(await screen.findByRole('button',{name:'Record Daily Work'}))
+    const form = within(await screen.findByRole('dialog'))
+    const date = form.getByLabelText<HTMLInputElement>(/Work date/)
+    const year = '2026'
+    fireEvent.change(date,{target:{value:year+'-12-23'}})
+    await user.click(form.getByRole('combobox',{name:'Employee'}))
+    await user.click(await screen.findByRole('option',{name:/Test Worker/}))
+    const day = form.getByLabelText(/Day type/)
+    await waitFor(()=>expect(day).toHaveValue('ot'))
+    expect(form.getByLabelText(/^Attendance/).compareDocumentPosition(day) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await user.selectOptions(day,'covering')
+    await form.findByRole('option',{name:/22 Dec 2026/})
+    const leave = form.getByLabelText(/Leave date/)
+    expect(leave).toHaveValue('')
+    await user.selectOptions(leave,'2026-12-22')
+    expect(form.getByText('Auto OT · 0h')).toBeInTheDocument()
+    fireEvent.change(form.getByLabelText(/In time/),{target:{value:'06:00'}})
+    fireEvent.change(form.getByLabelText(/Out time/),{target:{value:'22:00'}})
+    expect(form.getByText('Auto OT · 7h')).toBeInTheDocument()
+    expect(await form.findByText(/Daily full amount.*2,325/)).toBeInTheDocument()
+    await user.click(form.getByRole('button',{name:'Save Daily Work'}))
+    await waitFor(()=>expect(post).toHaveBeenCalledWith('/daily-work',expect.objectContaining({
+      day_type:'covering',leave_date:'2026-12-22',target_hours:8,work_date:'2026-12-23',
+    })))
+  })
+
   it('shows double holiday pay in the collapsed Work summary without doubling the target', async () => {
     const user = userEvent.setup()
     const staff = {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Employee, Payroll } from '../types/api'
 import {
-  annualPayrollTotals,
+  annualPayrollTotals, payrollWageBase,
   calculatePayrollPreview,
   contractualMonthlyPay,
   payrollEmployeeDisplay,
@@ -76,6 +76,13 @@ describe('employee payroll seeding', () => {
 })
 
 describe('payroll summaries', () => {
+  it('uses the same wage basis for bulk and individual monthly, daily and hybrid inputs', () => {
+    const work = [{source_type:'daily_wage',amount:'150.10'}, {source_type:'conversion_worker',amount:1650}]
+    expect(payrollWageBase([],work)).toBe(150.1)
+    expect(payrollWageBase([{type:'monthly_salary',amount:60000.20}],work)).toBe(60150.30)
+    expect(calculatePayrollPreview([{amount:'0.10'}],[{amount:'0.01'}],[],['0.20']).net).toBe(0.29)
+  })
+
   it('calculates a live preview with open-work claims as additional earnings', () => {
     expect(calculatePayrollPreview(
       [{ amount: '100000' }, { amount: 5_000 }],

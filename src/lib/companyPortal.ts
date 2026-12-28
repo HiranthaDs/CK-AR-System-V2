@@ -2,7 +2,7 @@ export type CompanyPortalCode = 'ck' | 'ar'
 
 export const companyPortals = {
   ck: { routeCode: 'ck', companyId: '00000000-0000-4000-8000-000000000001', companyCode: 'CK', name: 'CK Plastics' },
-  ar: { routeCode: 'ar', companyId: '00000000-0000-4000-8000-000000000002', companyCode: 'AR', name: 'AR Plastics' },
+  ar: { routeCode: 'ar', companyId: '00000000-0000-4000-8000-000000000002', companyCode: 'AR', name: 'AR Creation' },
 } as const satisfies Record<CompanyPortalCode, {
   routeCode: CompanyPortalCode
   companyId: string

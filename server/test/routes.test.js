@@ -265,3 +265,17 @@ describe('System attendance', () => {
     expect(() => authorize({ permissions: ['system.admin'] }, route)).not.toThrow()
   })
 })
+
+it('limits Daily Work pay projections to roles with pay access', async () => {
+  const { route } = matchRoute('GET','/daily-work')
+  const selectPage = vi.fn().mockResolvedValue({ items: [] })
+  const principal = {companyId:'ck',permissions:['employees.read']}
+  const ctx = {principal,query:new URLSearchParams(),config:{defaultPageSize:100,maxPageSize:100},gateway:{selectPage}}
+  await route.handler(ctx)
+  const fields = selectPage.mock.calls[0][1].select.split(',')
+  expect(fields).toContain('ot_pay_available')
+  expect(fields.filter(field => field !== 'ot_pay_available').join(',')).not.toMatch(/target_amount|ot_pay|hourly_target|\*/)
+  principal.permissions.push('attendance.supervise')
+  await route.handler(ctx)
+  expect(selectPage.mock.calls[1][1].select).toBe('*')
+})

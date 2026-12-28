@@ -36,7 +36,7 @@ export function AttendanceReview({ row, onClose }: { row: AttendanceDay; onClose
       override_deduction: override === 'reset' ? null : override ? Number(override) : undefined,
     }),
     onSuccess: async () => {
-      await Promise.all(['attendance-days', 'attendance-history', 'employee-daily-log', 'attendance-overview', 'attendance-review-events', 'attendance-revisions'].map((key) => client.invalidateQueries({ queryKey: [key] })))
+      await Promise.all(['daily-work', 'attendance-days', 'attendance-history', 'employee-daily-log', 'attendance-overview', 'attendance-review-events', 'attendance-revisions'].map((key) => client.invalidateQueries({ queryKey: [key] })))
       onClose()
       toast.success('Attendance decision saved')
     },

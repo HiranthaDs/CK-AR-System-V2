@@ -1,3 +1,4 @@
+import { ActionMenu } from './ActionMenu'
 import { zodResolver } from '@hookform/resolvers/zod'
 import type { UseMutationResult } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
@@ -174,7 +175,8 @@ export function ProductDialog({ open, record, mutation, onClose }: {
   </Dialog>
 }
 
-export function ProductCards({ products, onEdit, onDelete, onProduce }: {
+export function ProductCards({ canWrite = true, products, onEdit, onDelete, onProduce }: {
+  canWrite?: boolean
   products: InventoryItem[]
   onEdit: (product: InventoryItem) => void
   onDelete: (product: InventoryItem) => void
@@ -190,11 +192,13 @@ export function ProductCards({ products, onEdit, onDelete, onProduce }: {
       <p>{product.description || 'No description has been added yet.'}</p>
       <strong className="product-admin-card__price">{money(product.selling_price)}</strong>
     </div>
-    <div className="product-admin-card__actions">
+    {canWrite && <div className="product-admin-card__actions">
+      <ActionMenu accessibleLabel={`Actions for ${product.name}`}>
       {onProduce ? <Button variant="ghost" size="small" icon={Factory} disabled={!product.is_active} onClick={() => onProduce(product)}>Produce</Button> : null}
       <Button variant="ghost" size="small" icon={Pencil} onClick={() => onEdit(product)}>Edit</Button>
       <Button variant="ghost" size="small" icon={Trash2} onClick={() => onDelete(product)}>Delete</Button>
-    </div>
+      </ActionMenu>
+    </div>}
   </article>)}</div>
 }
 

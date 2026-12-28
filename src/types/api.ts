@@ -10,6 +10,7 @@ export interface Page<T> {
   pages: number
   next_cursor?: string | null
   pagination_mode?: string
+  total_is_estimate?: boolean
   count_is_estimate?: boolean
 }
 
@@ -770,6 +771,10 @@ export interface AttendancePunchPair {
 }
 
 export interface DailyWork extends JsonRecord {
+  total_target_amount?: Numeric
+  ot_target_status?: string
+  display_ot_pay?: Numeric
+  ot_pay_available?: boolean
   production_total?: Numeric
   production_cover?: Numeric
   production_source_ids?: string[]

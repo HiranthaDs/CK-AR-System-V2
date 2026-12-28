@@ -40,7 +40,7 @@ Use the linked pages in this order:
 6. [Staff & payroll](/ck/employees) — maintain employees/work/overtime, review open earnings, create payroll, then record actual payments.
 7. [Accounting](/ck/accounting) — reconcile automatic journals, ledger, reports, and PDF Studio.
 
-Replace `/ck/` with `/ar/` for AR Plastics. CK and AR accounting/workforce records are isolated even though permitted inventory availability may be shared.
+Replace `/ck/` with `/ar/` for AR Creation. CK and AR accounting/workforce records are isolated even though permitted inventory availability may be shared.
 
 ## 3. Manual quick accounting
 

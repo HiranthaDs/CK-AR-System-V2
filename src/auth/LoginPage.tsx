@@ -61,7 +61,7 @@ export function LoginPage() {
           <BrandLogo className="auth-brand__logo" />
           <span className="eyebrow">CK SYS V3</span>
           <h1>Choose your company portal.</h1>
-          <p>CK Plastics and AR Plastics keep separate company data and accounting records. Sign-in succeeds only for a portal assigned by a super administrator.</p>
+          <p>CK Plastics and AR Creation keep separate company data and accounting records. Sign-in succeeds only for a portal assigned by a super administrator.</p>
           <ul className="auth-benefits">
             <li><ShieldCheck /> Company and capability access enforced end to end</li>
             <li><LockKeyhole /> One identity can be assigned to CK, AR, or both</li>
@@ -74,7 +74,7 @@ export function LoginPage() {
             <div className="auth-card__heading"><h2>Select a company</h2><p>You will be sent to that company&apos;s own login URL.</p></div>
             <div className="form-stack">
               <Link className="button button--primary button--medium" to="/ck/login"><Building2 size={18} /> CK Plastics login</Link>
-              <Link className="button button--secondary button--medium" to="/ar/login"><Building2 size={18} /> AR Plastics login</Link>
+              <Link className="button button--secondary button--medium" to="/ar/login"><Building2 size={18} /> AR Creation login</Link>
             </div>
           </div>
         </section>

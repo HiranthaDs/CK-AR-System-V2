@@ -1,0 +1,46 @@
+Company,Fixture,Component,Basis,Posted,Candidate,Delta,Result
+CK,008,attendance_late,claim,87.50,87.50,0.00,match
+CK,008,attendance_no_pay,claim,0,0,0,match
+CK,008,attendance_ot_target,claim,0,0,0,match
+CK,008,attendance_overtime,claim,0,0,0,match
+CK,008,contributions,total,0.00,0,0.00,match
+CK,008,daily_allowance,claim,0,0.00,0.00,match
+CK,008,deductions,total,5087.50,5087.50,0.00,match
+CK,008,gross,total,60000.00,60000.00,0.00,match
+CK,008,monthly_salary,salary line,60000.00,60000.00,0.00,match
+CK,008,net,total,54912.50,54912.50,0.00,match
+CK,008,salary_advance,claim,5000.00,5000.00,0.00,match
+AR,008,attendance_late,claim,87.50,87.50,0.00,match
+AR,008,attendance_no_pay,claim,0,0,0,match
+AR,008,attendance_ot_target,claim,0,0,0,match
+AR,008,attendance_overtime,claim,0,0,0,match
+AR,008,contributions,total,0.00,0,0.00,match
+AR,008,daily_allowance,claim,0,0.00,0.00,match
+AR,008,deductions,total,5087.50,5087.50,0.00,match
+AR,008,gross,total,60000.00,60000.00,0.00,match
+AR,008,monthly_salary,salary line,60000.00,60000.00,0.00,match
+AR,008,net,total,54912.50,54912.50,0.00,match
+AR,008,salary_advance,claim,5000.00,5000.00,0.00,match
+CK,018,attendance_late,claim,0,0.00,0.00,match
+CK,018,attendance_no_pay,claim,1200.00,1200.00,0.00,match
+CK,018,attendance_ot_target,claim,475.00,475.00,0.00,match
+CK,018,attendance_overtime,claim,6650.00,6650.00,0.00,match
+CK,018,contributions,total,0.00,0,0.00,match
+CK,018,daily_allowance,claim,350.00,350.00,0.00,match
+CK,018,deductions,total,1200.00,1200.00,0.00,match
+CK,018,gross,total,67475.00,67475.00,0.00,match
+CK,018,monthly_salary,salary line,60000.00,60000.00,0.00,match
+CK,018,net,total,66275.00,66275.00,0.00,match
+CK,023,attendance_late,claim,0,0.00,0.00,match
+CK,023,attendance_no_pay,claim,0,0,0,match
+CK,023,attendance_ot_target,claim,0,0,0,match
+CK,023,attendance_overtime,claim,0,0,0,match
+CK,023,contributions,total,0.00,0,0.00,match
+CK,023,daily_allowance,claim,0,0.00,0.00,match
+CK,023,daily_target_incentive,claim,400.00,400.00,0.00,match
+CK,023,deductions,total,0.00,0.00,0.00,match
+CK,023,gross,total,62325.00,62325.00,0.00,match
+CK,023,monthly_salary,salary line,60000.00,60000.00,0.00,match
+CK,023,net,total,62325.00,62325.00,0.00,match
+CK,023,overtime,claim,1575.00,1575.00,0.00,match
+CK,023,overtime_target_allowance,claim,350.00,350.00,0.00,match

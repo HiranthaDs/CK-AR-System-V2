@@ -4,6 +4,9 @@ import { dateForFiscalYear, fiscalYearOptions, monthForFiscalYear } from '../lib
 describe('fiscal-year date logic', () => {
   it('offers 2026, 2027, and 2028 while the current year is 2026', () => {
     const years = fiscalYearOptions(2026, 2026)
+    expect(years.at(-1)).toBe(2026)
+    expect(fiscalYearOptions(2020, 2035)).not.toContain(2020)
+    expect(fiscalYearOptions(2035, 2035)).toContain(2040)
     expect(years).toEqual(expect.arrayContaining([2026, 2027, 2028]))
   })
 

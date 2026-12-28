@@ -165,7 +165,7 @@ export function InventoryPage() {
         title={detailView === 'finished' ? 'Finished products details' : 'Shared warehouse stock details'}
         description={detailView === 'finished'
           ? `Finished-product quantities, valuation, and selling prices for ${me.active_company_name}.`
-          : `Physical warehouse amounts across CK Plastics and AR Plastics, with ${me.active_company_name} ownership and valuation.`}
+          : `Physical warehouse amounts across CK Plastics and AR Creation, with ${me.active_company_name} ownership and valuation.`}
         size="wide"
         onClose={() => setDetailView(null)}
         footer={<Button onClick={() => setDetailView(null)}>Close</Button>}

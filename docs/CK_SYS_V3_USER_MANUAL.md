@@ -1,7 +1,7 @@
 # CK SYS V3 — Complete User Manual
 
 **System:** CK SYS V3  
-**Companies:** CK Plastics and AR Plastics  
+**Companies:** CK Plastics and AR Creation  
 **Manual edition:** 1.0  
 **Reviewed against source:** 24 October 2026  
 **Audience:** owners, administrators, production staff, inventory reviewers, sales staff, payroll staff, accountants, auditors, and read-only users
@@ -44,7 +44,7 @@ CK SYS V3 is a multi-company manufacturing, stock, sales, payroll, and accountin
 
 The system provides:
 
-- separate CK Plastics and AR Plastics portals;
+- separate CK Plastics and AR Creation portals;
 - permission-controlled workspaces and actions;
 - raw-material purchasing;
 - bulk-material to chip conversion;
@@ -153,7 +153,7 @@ The menu hides unassigned workspaces. This is a usability feature, not the only 
 ### 4.1 Select a company portal
 
 1. Open the base application URL.
-2. Select **CK Plastics login** or **AR Plastics login**.
+2. Select **CK Plastics login** or **AR Creation login**.
 3. Confirm that the company name in the login page matches the records you intend to use.
 
 ![Company portal selection](screenshots/user-manual/01-company-portal-selection.png)

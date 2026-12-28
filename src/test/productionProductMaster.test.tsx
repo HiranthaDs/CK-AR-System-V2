@@ -37,7 +37,7 @@ describe('production Product Master selection', () => {
 
     render(
       <QueryClientProvider client={queryClient}>
-        <ToastProvider><ProductionPage /></ToastProvider>
+        <ToastProvider><ProductionPage company="ck" year={2026} permissions={['production.write','inventory.write']} /></ToastProvider>
       </QueryClientProvider>,
     )
 
@@ -62,4 +62,15 @@ describe('production Product Master selection', () => {
       active_only: true,
     }), expect.any(AbortSignal)))
   })
+})
+
+it('keeps a read-only catalogue free of creation and mutation actions',async()=>{
+  vi.spyOn(api,'get').mockResolvedValue({recent_daily:[]})
+  vi.spyOn(api,'list').mockResolvedValue({items:[{name:'Sample product',id:'sample',is_active:true}],total:1,page:1,pages:1,page_size:30})
+  render(<QueryClientProvider client={new QueryClient()}><ToastProvider>
+    <ProductionPage company="ar" year={2027} permissions={['production.read']}/>
+  </ToastProvider></QueryClientProvider>)
+  await userEvent.setup().click(screen.getByRole('tab',{name:'Products'}))
+  expect(await screen.findByText('Sample product')).toBeInTheDocument()
+  expect(screen.queryByRole('button',{name:/Actions for|Add product|New product|Record production/})).toBeNull()
 })

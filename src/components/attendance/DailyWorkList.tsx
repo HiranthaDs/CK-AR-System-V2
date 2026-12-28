@@ -27,10 +27,12 @@ function attendance(row: DailyWork) {
 }
 
 function dailyFullAmount(row: DailyWork) {
-  const otHours = numberValue(row.night_ot_hours)
-  const pay = row.ot_pay_amount ?? payForHours(otHours, numberValue(row.ot_pay_rate))
-  const target = row.ot_target_amount ?? payForHours(otHours, numberValue(row.ot_target_rate ?? row.hourly_target))
-  return numberValue(row.target_amount) + numberValue(row.production_total) + numberValue(pay) + numberValue(target) + numberValue(row.extra_allowance)
+  // Older API responses lack the projection. Use only the saved hourly snapshot for open work.
+  const legacyTarget = isClaimed(row) || row.status !== 'posted' ? 0
+    : payForHours(numberValue(row.night_ot_hours), numberValue(row.ot_target_rate ?? row.hourly_target))
+  const total = row.total_target_amount ?? (numberValue(row.target_amount) + numberValue(row.ot_target_amount ?? legacyTarget))
+  return numberValue(total) + numberValue(row.production_total)
+    + numberValue(row.display_ot_pay ?? row.ot_pay_amount) + numberValue(row.extra_allowance)
 }
 
 function hours(value: DailyWork['total_hours']) {
@@ -124,8 +126,8 @@ export function DailyWorkList({
                         <small className="table-subtext work-attendance-inline">{attendance(row)}</small>
                       </td>
                       <td className="numeric">
-                        <strong>{money(row.target_amount)}</strong>
-                        <small className="table-subtext">{quantity(row.target_percent)}%</small>
+                        <strong>{row.target_amount == null ? '—' : money(canViewOtPay ? row.total_target_amount ?? row.target_amount : row.target_amount)}</strong>
+                        {row.target_percent != null && <small className="table-subtext">{quantity(row.target_percent)}%{canViewOtPay && row.ot_target_status && numberValue(row.night_ot_hours)>0 ? ' · OT '+row.ot_target_status : ''}</small>}
                       </td>
                       <td className="work-status">
                         <Badge tone={isClaimed(row) ? 'warning' : row.status === 'reversed' ? 'neutral' : 'success'}>
@@ -160,11 +162,11 @@ export function DailyWorkList({
                     {selected.allowance_items?.map((item,index)=><div key={index}><dt>{item.description}</dt><dd>{money(item.amount)}</dd></div>)}
                     <dt>Daily activity</dt><dd>{selected.activity || '—'}</dd>
                     {canViewOtPay && !selected.is_absent && <>
-                      <dt>Daily Full Amount</dt><dd>{money(dailyFullAmount(selected))}</dd>
+                      <dt>Daily Full Amount · {selected.ot_target_status}</dt><dd>{money(dailyFullAmount(selected))}</dd>
                     </>}
                     <dt>Notes</dt><dd>{selected.notes || '—'}</dd>
                   </dl>
-                  <dl>
+                  {selected.target_amount != null && <dl>
                     <dt>Target hours</dt><dd>{hours(selected.target_hours)}</dd>
                     <dt>Hourly target</dt><dd>{money(selected.hourly_target)}</dd>
                     <dt>Daily target</dt><dd>{money(selected.daily_target)}</dd>
@@ -173,9 +175,11 @@ export function DailyWorkList({
                       <dt>Production earnings</dt><dd>{money(selected.production_total)}</dd>
                       <dt>Covered by production</dt><dd>{money(selected.production_cover)}</dd>
                     </>}
-                    <dt>Target amount</dt><dd>{money(selected.target_amount)}</dd>
+                    <dt>Regular target</dt><dd>{money(selected.target_amount)}</dd>
+                    {canViewOtPay && <><dt>OT target · {selected.ot_target_status}</dt><dd>{money(selected.ot_target_amount)}</dd>
+                      <dt>Target amount</dt><dd>{money(selected.total_target_amount ?? selected.target_amount)}</dd></>}
                     <dt>Payroll</dt><dd>{selected.claimed_payroll_reference || (isClaimed(selected) ? 'Claimed' : 'Not claimed')}</dd>
-                  </dl>
+                  </dl>}
                   <small>Hourly target is monthly incentive ÷ 200. Daily target is target hours × hourly target, up to 8 hours.</small>
                 </div>
                 {canWrite && (

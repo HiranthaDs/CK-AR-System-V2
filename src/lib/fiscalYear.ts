@@ -12,9 +12,9 @@ export function currentFiscalYear() {
 export function fiscalYearOptions(selectedYear: number, currentYear = currentFiscalYear()) {
   const anchor = supportedYear(currentYear) ? currentYear : currentFiscalYear()
   const years = new Set<number>()
-  for (let year = Math.min(MAX_FISCAL_YEAR, anchor + 5); year >= Math.max(MIN_FISCAL_YEAR, anchor - 5); year -= 1)
+  for (let year = Math.min(MAX_FISCAL_YEAR, anchor + 5); year >= 2026; year -= 1)
     years.add(year)
-  if (supportedYear(selectedYear)) years.add(selectedYear)
+  if (selectedYear >= 2026 && supportedYear(selectedYear)) years.add(selectedYear)
   return [...years].sort((left, right) => right - left)
 }
 

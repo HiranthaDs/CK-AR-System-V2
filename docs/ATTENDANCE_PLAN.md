@@ -52,7 +52,7 @@ The proposed assignment gives each company 500 distinct IDs. Confirm the order a
 | Company | Inclusive terminal IDs | Boundary examples |
 | --- | --- | --- |
 | CK Plastics | `00000001–00000500` | `00000001` and `00000500` belong to CK |
-| AR Plastics | `00000501–00001000` | `00000501`, `00000999` and `00001000` belong to AR |
+| AR Creation | `00000501–00001000` | `00000501`, `00000999` and `00001000` belong to AR |
 
 1. A group administrator registers the shared terminal and both ranges. Reject overlapping ranges. Show occupied IDs from the physical roster before suggesting an available ID. Reconcile existing users and test accounts individually.
 2. In **Staff & payroll → Attendance → Setup**, a company admin sets the registered terminal and enables automatic profile sync for new employees. For an existing employee, use **Employees → Actions → Sync to machine**. The collector reads the current terminal roster, reserves the first free ID in the correct company range, creates an ordinary user, and verifies the ID and name on the terminal. The terminal ID is separate from the ERP employee number.

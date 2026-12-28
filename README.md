@@ -1,6 +1,6 @@
 # CK SYS V3
 
-CK SYS V3 is a single-project React and Node.js ERP for CK Plastics and AR Plastics. The Vite frontend and all 112 Node API routes deploy together on Vercel under one domain. Supabase provides Authentication, PostgreSQL, Row Level Security, Storage, and the transactional ERP functions.
+CK SYS V3 is a single-project React and Node.js ERP for CK Plastics and AR Creation. The Vite frontend and all 112 Node API routes deploy together on Vercel under one domain. Supabase provides Authentication, PostgreSQL, Row Level Security, Storage, and the transactional ERP functions.
 
 Production: [https://ck-sys-v3.vercel.app](https://ck-sys-v3.vercel.app)
 

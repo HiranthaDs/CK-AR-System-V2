@@ -152,17 +152,30 @@ export function seedPayrollForEmployee(employee: Employee, wageBase?: number): E
   return { earnings, deductions, employerContributions }
 }
 
+// API line amounts are already rounded to cents. Sum minor units before formatting.
+export function sumPayrollMoney(amounts: readonly unknown[]) {
+  return amounts.reduce<number>((sum, amount) => sum + Math.round(numberValue(amount) * 100), 0) / 100
+}
+
+export function payrollWageBase(salaryLines: readonly {type: string; amount?: unknown}[],
+  work: readonly {source_type: string; amount?: unknown}[]) {
+  return sumPayrollMoney([
+    ...salaryLines.filter(line => line.type === 'monthly_salary').map(line => line.amount),
+    ...work.filter(row => ['daily_work','daily_wage'].includes(row.source_type)).map(row => row.amount),
+  ])
+}
+
 export function calculatePayrollPreview(
   earnings: Array<{ amount?: unknown }>,
   deductions: Array<{ amount?: unknown }>,
   employerContributions: Array<{ amount?: unknown }>,
   claimedAmounts: unknown[],
 ): PayrollPreview {
-  const manualEarnings = roundMoney(earnings.reduce((sum, row) => sum + numberValue(row.amount), 0))
-  const claimedEarnings = roundMoney(claimedAmounts.reduce<number>((sum, amount) => sum + numberValue(amount), 0))
-  const deductionTotal = roundMoney(deductions.reduce((sum, row) => sum + numberValue(row.amount), 0))
-  const contributionTotal = roundMoney(employerContributions.reduce((sum, row) => sum + numberValue(row.amount), 0))
-  const gross = roundMoney(manualEarnings + claimedEarnings)
+  const manualEarnings = sumPayrollMoney(earnings.map(row=>row.amount))
+  const claimedEarnings = sumPayrollMoney(claimedAmounts)
+  const deductionTotal = sumPayrollMoney(deductions.map(row=>row.amount))
+  const contributionTotal = sumPayrollMoney(employerContributions.map(row=>row.amount))
+  const gross = sumPayrollMoney([manualEarnings, claimedEarnings])
   return {
     manualEarnings,
     claimedEarnings,

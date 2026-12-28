@@ -454,11 +454,11 @@ export function AttendanceApprovals({ company, year, supervisor, canWrite, onEdi
           <td>{shortDate(row.work_date)}</td><td><Badge tone="warning">{row.target_pending ? 'Target review' : row.ot_pending ? 'OT decision required' : attendanceLabel(row)}</Badge></td>
           <td>{formatDuration(row.ot_minutes)}
             {!!row.manual_ot_minutes && <small className="table-subtext">Manual OT {row.manual_ot_minutes > 0 ? '+' : ''}{formatDuration(row.manual_ot_minutes)}</small>}
-          </td><td>
+          </td><td><div className="attendance-actions">
             {supervisor && canWrite && kind === 'ot_pending' &&
-              <Button size="small" variant="secondary" onClick={() => onEdit(row)}>Adjust OT</Button>}
+              <Button size="small" variant="secondary" icon={Timer} onClick={() => onEdit(row)}>Adjust OT</Button>}
             {supervisor && (kind === 'target_pending' && canWrite ? <Button size="small" icon={Check} variant="success" onClick={() => onEdit(row)}>Confirm daily target</Button>
-            : <Button size="small" icon={ClipboardCheck} className="review-action" onClick={() => setReviewing(row)}>Review</Button>)}</td></tr>)}</tbody></table></TableWrap>}
+            : <Button size="small" icon={ClipboardCheck} className="review-action" onClick={() => setReviewing(row)}>Review</Button>)}</div></td></tr>)}</tbody></table></TableWrap>}
     {rows.data && <Pagination page={page} pages={rows.data.pages} total={rows.data.total} onChange={next => {setPage(next);setSelected([])}} />}
     {reviewing && <AttendanceReview key={reviewing.id} row={reviewing} onClose={() => setReviewing(null)} />}
   </>

@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { api, getActiveCompanyId } from '../lib/api'
 import { money, monthLabel, numberValue, localIsoDate } from '../lib/format'
 import { fetchStaffRows, salaryMonthRange } from '../lib/staffRows'
-import { seedPayrollForEmployee } from '../pages/employeesPayroll'
+import { payrollWageBase, sumPayrollMoney, seedPayrollForEmployee } from '../pages/employeesPayroll'
 import type { Employee, Payroll, DailyWork, OvertimeRecord, OpenEarning, VerifiedPayrollTotals } from '../types/api'
 import { Dialog } from './Dialog'
 import { Button, ErrorState, LoadingState, TableWrap } from './UI'
@@ -18,11 +18,10 @@ function draftFor(employee: Employee, month: string, date: string, work: OpenEar
   if (employee.pay_effective_from && employee.pay_effective_from > month + '-01')
     throw Error('Review salary revision individually')
   if (employee.joined_date && employee.joined_date > month + '-01') throw Error('Review partial month')
-  if (employee.pay_model === 'piecework' || conversion.length || piecework.length) throw Error('Review piecework individually')
   if (targets.some(t => t.target_pending)) throw Error('Target review pending')
-  const base = (employee.pay_model === 'daily' ? 0 : numberValue(employee.monthly_rate))
-    + work.reduce((sum, row) => sum + (wages.includes(row.source_id) ? numberValue(row.amount) : 0), 0)
-  if (base <= 0) throw Error('No basic salary or daily wages')
+  const salary = ['daily', 'piecework'].includes(employee.pay_model ?? '') ? 0 : employee.monthly_rate
+  const base = payrollWageBase([{type:'monthly_salary', amount:salary}], work)
+  if (base <= 0 && !conversion.length && !piecework.length) throw Error('No basic salary or work earnings')
   const seed = seedPayrollForEmployee(employee, base)
   return {
     employee_id: employee.id, salary_month: month, payroll_date: date, status: 'payable',
@@ -90,7 +89,7 @@ export function PayrollRun({ company, month, onClose, onPosted, onIndividual }: 
 
   const ready = rows.filter(row => row.draft && row.totals && !row.posted)
   const chosen = ready.filter(row => selected.includes(row.employee.id))
-  const net = chosen.reduce((sum, row) => sum + numberValue(row.totals?.net), 0)
+  const net = sumPayrollMoney(chosen.map(row=>row.totals?.net))
   async function post() {
     if (busy || !chosen.length || !window.confirm(`Post ${chosen.length} payable salaries for ${monthLabel(month)} totaling ${money(net)}? Each employee posts separately.`)) return
     setBusy(true)

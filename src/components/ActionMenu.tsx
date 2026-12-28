@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { Button } from './UI'
 
-export function ActionMenu({ children, label = 'Actions' }: { children: ReactNode; label?: string | undefined }) {
+export function ActionMenu({ children, accessibleLabel, label = 'Actions' }: { children: ReactNode; accessibleLabel?: string; label?: string | undefined }) {
   const [open, setOpen] = useState(false)
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -43,6 +43,14 @@ export function ActionMenu({ children, label = 'Actions' }: { children: ReactNod
       if (!triggerRef.current?.contains(target) && !menuRef.current?.contains(target)) setOpen(false)
     }
     const onKeyDown = (event: KeyboardEvent) => {
+      if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) && menuRef.current?.contains(event.target as Node)) {
+        const actions = Array.from(menuRef.current.querySelectorAll<HTMLButtonElement>('button:enabled'))
+        const index = actions.indexOf(document.activeElement as HTMLButtonElement)
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? actions.length - 1
+          : (index + (event.key === 'ArrowUp' ? -1 : 1) + actions.length) % actions.length
+        event.preventDefault()
+        actions[next]?.focus()
+      }
       if (event.key === 'Escape') {
         setOpen(false)
         triggerRef.current?.focus()
@@ -75,6 +83,7 @@ export function ActionMenu({ children, label = 'Actions' }: { children: ReactNod
         size="small"
         variant="secondary"
         className="action-menu__trigger"
+        aria-label={accessibleLabel}
         aria-expanded={open}
         aria-controls={menuId}
         onClick={() => setOpen((value) => !value)}
@@ -87,8 +96,8 @@ export function ActionMenu({ children, label = 'Actions' }: { children: ReactNod
           id={menuId}
           className="action-menu__popover"
           role="group"
-          aria-label={label}
-          style={{ top: position?.top ?? 0, left: position?.left ?? 0, visibility: position ? 'visible' : 'hidden' }}
+          aria-label={accessibleLabel ?? label}
+          style={{ maxHeight:'calc(100dvh - 16px)', overflowY:'auto', maxWidth:'calc(100vw - 16px)', top: position?.top ?? 0, left: position?.left ?? 0, visibility: position ? 'visible' : 'hidden' }}
           onClick={closeAfterAction}
         >
           {children}

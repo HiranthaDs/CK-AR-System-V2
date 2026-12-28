@@ -1,7 +1,9 @@
+import { exportDailyLog } from '../lib/dailyLogPdf'
+import { fetchStaffRows } from '../lib/staffRows'
 import type { UseMutationResult, UseQueryResult } from '@tanstack/react-query'
 import { useQuery } from '@tanstack/react-query'
 import {
-  CalendarCheck,
+  CalendarCheck, ClipboardCheck, Pencil,
   ChevronLeft,
   ChevronRight,
   Clock3,
@@ -17,7 +19,6 @@ import { useEffect, useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod/v3'
-import { api } from '../lib/api'
 import { supabase } from '../lib/supabase'
 import { downloadEmployeeProfilePdf } from '../lib/employeeProfilePdf'
 import { dateForFiscalYear, monthForFiscalYear } from '../lib/fiscalYear'
@@ -46,7 +47,7 @@ import type {
 import { ActionMenu } from './ActionMenu'
 import { AttendanceReview } from './AttendanceWorkspace'
 import { punchPairLabels } from './attendance/AttendanceOperations'
-import { attendanceLabel, deductibleHours, payForHours } from '../lib/attendance'
+import { attendanceLabel, deductibleHours } from '../lib/attendance'
 import { Dialog } from './Dialog'
 import { RemoteSelect } from './RemoteSelect'
 import {
@@ -176,6 +177,9 @@ export function EmployeeDailyLogDialog({
   employee,
   year,
   company,
+  companyName,
+  canViewAdvances = false,
+  attendanceUnavailable = false,
   attendanceEnabled,
   canViewOtPay,
   supervisor,
@@ -185,6 +189,9 @@ export function EmployeeDailyLogDialog({
   employee: Employee | null
   year: number
   company: string
+  companyName?: string
+  canViewAdvances?: boolean
+  attendanceUnavailable?: boolean
   attendanceEnabled: boolean
   canViewOtPay: boolean
   supervisor: boolean
@@ -197,22 +204,23 @@ export function EmployeeDailyLogDialog({
   const [selectedDate, setSelectedDate] = useState('')
   const range = rangeForMonth(month)
   const [reviewing, setReviewing] = useState<AttendanceDay | null>(null)
+  const [exportError,setExportError] = useState('')
   const attendanceQuery = useQuery({
     queryKey: ['attendance-days', company, employee?.id, month, 'log'],
-    queryFn: ({ signal }) => api.list<AttendanceDay>('/attendance/days', {
+    queryFn: ({ signal }) => fetchStaffRows<AttendanceDay>('/attendance/days', {
       ...range, employee_id: employee!.id, page_size: 100,
-    }, signal),
+    }, signal, true),
     enabled: !!employee && attendanceEnabled,
   })
   const scanQuery = useQuery({
     queryKey: ['attendance-history', company, employee?.id, month, 'log'],
-    queryFn: ({signal}) => api.list<AttendanceHistoryEntry>('/attendance/history',{...range,employee_id:employee!.id,page_size:100},signal),
+    queryFn: ({signal}) => fetchStaffRows<AttendanceHistoryEntry>('/attendance/history',{...range,employee_id:employee!.id,page_size:100},signal,true),
     enabled: !!employee && attendanceEnabled,
   })
   const workQuery = useQuery({
     queryKey: ['employee-daily-log', 'work', company, employee?.id, month],
     queryFn: ({ signal }) =>
-      api.list<DailyWork>(
+      fetchStaffRows<DailyWork>(
         '/daily-work',
         {
           employee_id: employee!.id,
@@ -221,14 +229,14 @@ export function EmployeeDailyLogDialog({
           page_size: 100,
           descending: false,
         },
-        signal,
+        signal, true,
       ),
     enabled: Boolean(employee),
   })
   const overtimeQuery = useQuery({
-    queryKey: ['employee-daily-log', 'ot', employee?.id, month],
+    queryKey: ['employee-daily-log', 'ot', company, employee?.id, month],
     queryFn: ({ signal }) =>
-      api.list<OvertimeRecord>(
+      fetchStaffRows<OvertimeRecord>(
         '/overtime',
         {
           employee_id: employee!.id,
@@ -237,42 +245,35 @@ export function EmployeeDailyLogDialog({
           page_size: 100,
           descending: false,
         },
-        signal,
+        signal, true,
       ),
     enabled: Boolean(employee),
   })
   const advancesQuery = useQuery({
     queryKey: ['salary-advances', company, employee?.id, month, 'log'],
-    queryFn: async ({ signal }) => {
-      const advances: SalaryAdvance[] = []
-      for (let page = 1; ; page += 1) {
-        const result = await api.list<SalaryAdvance>('/salary-advances', {
-          ...range, employee_id: employee!.id, page, page_size: 100,
-        }, signal)
-        advances.push(...result.items.filter((item) => item.status !== 'reversed'))
-        if (page >= result.pages) return advances
-      }
-    },
-    enabled: !!employee,
+    queryFn: async ({ signal }) => (await fetchStaffRows<SalaryAdvance>('/salary-advances', {
+      ...range, employee_id: employee!.id,
+    }, signal, true)).filter(item=>item.status !== 'reversed'),
+    enabled: !!employee && canViewAdvances,
   })
   const rows = useMemo(() => {
     const workByDate = new Map(
-      (workQuery.data?.items ?? []).filter((item) => item.status !== 'reversed').map((item) => [item.work_date, item]),
+      (workQuery.data ?? []).filter((item) => item.status !== 'reversed').map((item) => [item.work_date, item]),
     )
     const otByDate = new Map(
-      (overtimeQuery.data?.items ?? [])
+      (overtimeQuery.data ?? [])
         .filter((item) => item.status !== 'reversed')
         .map((item) => [item.work_date, item]),
     )
-    const attendanceByDate = new Map((attendanceQuery.data?.items ?? []).map((item) => [item.work_date, item]))
+    const attendanceByDate = new Map((attendanceQuery.data ?? []).map((item) => [item.work_date, item]))
     const days = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate()
     return Array.from({ length: days }, (_, index) => {
       const date = `${month}-${String(index + 1).padStart(2, '0')}`
       const work = workByDate.get(date)
       const overtime = otByDate.get(date)
       const attendance = attendanceByDate.get(date) ?? null
-      const absent = Boolean(work?.is_absent)
-      const present = Boolean(work) && !absent
+      const absent = Boolean(work?.is_absent || attendance?.choice === 'absent' || attendance?.choice === 'no_pay')
+      const present = Boolean(work || attendance?.choice === 'present') && !absent
       const late = Boolean(work && !absent && (attendance ? attendance.late_minutes : work.is_late))
       const otHours = overtime ? numberValue(overtime.hours) : numberValue(work?.night_ot_hours)
       const otRate = overtime ? overtime.rate : work?.ot_pay_rate
@@ -281,11 +282,15 @@ export function EmployeeDailyLogDialog({
       // An independently posted rate can differ from the attendance snapshot.
       const otPolicy = !overtime || (work?.ot_pay_rate != null && numberValue(otRate) === numberValue(work.ot_pay_rate))
         ? special : undefined
-      const fingerprint = scanQuery.data?.items.find(item=>item.work_date===date && !!item.fingerprint_status)
+      const fingerprint = scanQuery.data?.find(item=>item.work_date===date && !!item.fingerprint_status)
       const advances = (advancesQuery.data ?? []).filter((item) => item.advance_date === date)
-      return { date, work, absent, present, late, otHours, otRate, otAmount, otPolicy, attendance, advances, fingerprint }
+      const status = attendance ? attendanceLabel(attendance) : fingerprint?.fingerprint_status ? punchPairLabels[fingerprint.fingerprint_status] : absent ? 'Absent' : late ? 'Late' : present ? 'Present' : 'No record'
+      const times = absent || !(work || fingerprint) ? '—' : `${clockLabel(work?.in_time ?? fingerprint?.in_time)} / ${clockLabel(work?.out_time ?? fingerprint?.out_time)}`
+      const notes = [attendance?.reason, work?.notes, overtime?.notes].filter(Boolean).join(' · ')
+      const approvedPay = numberValue(overtime ? overtime.amount : attendance?.overtime_amount)
+      return { date, status, times, notes, approvedPay, work, absent, present, late, otHours, otRate, otAmount, otPolicy, attendance, advances, fingerprint }
     })
-  }, [month, workQuery.data?.items, overtimeQuery.data?.items, attendanceQuery.data?.items, advancesQuery.data, scanQuery.data?.items])
+  }, [month, workQuery.data, overtimeQuery.data, attendanceQuery.data, advancesQuery.data, scanQuery.data])
   const coveredOn = new Map<string, string>()
   for (const row of rows) {
     const leaveDate = row.work?.leave_date ?? row.attendance?.leave_date
@@ -296,14 +301,25 @@ export function EmployeeDailyLogDialog({
   const coveringQuery = useQuery({
     queryKey: ['employee-daily-log', 'covering', company, employee?.id, month],
     enabled: !!employee && workQuery.isSuccess && needsLookup,
-    queryFn: ({ signal }) => api.list<DailyWork>('/daily-work', {
+    queryFn: ({ signal }) => fetchStaffRows<DailyWork>('/daily-work', {
       employee_id: employee!.id, ...range, by_leave_date: true, status: 'posted', page_size: 100,
-    }, signal),
+    }, signal, true),
   })
   if (needsLookup) {
-    for (const work of coveringQuery.data?.items ?? []) {
+    for (const work of coveringQuery.data ?? []) {
       if (work.leave_date && work.status === 'posted') coveredOn.set(work.leave_date, work.work_date)
     }
+  }
+  const ready = !!employee && !attendanceUnavailable && !!month && [workQuery, overtimeQuery,
+    ...(attendanceEnabled ? [attendanceQuery,scanQuery] : []),
+    ...(canViewAdvances ? [advancesQuery] : []), ...(needsLookup ? [coveringQuery] : [])]
+    .every(query=>query.isSuccess && !query.isFetching)
+  function report(print:boolean) {
+    if (!ready || !employee) return
+    setExportError('')
+    void exportDailyLog({company:companyName || company, employee, month, rows, coveredOn,
+      pay:canViewOtPay, advances:canViewAdvances},print)
+      .catch(error=>setExportError(error instanceof Error ? error.message : 'Monthly export failed'))
   }
   const visibleRows = rows.filter(
     (row) => (!selectedDate || !selectedDate.startsWith(month) || row.date === selectedDate) && (
@@ -365,6 +381,10 @@ export function EmployeeDailyLogDialog({
           </Button>
         </div>
         <Button variant={calendar ? 'primary' : 'secondary'} size="small" onClick={()=>{setCalendar(value=>!value);setSelectedDate('')}}>{calendar ? 'Hide calendar' : 'Show calendar'}</Button>
+        <Button icon={Download} size="small" disabled={!ready} onClick={()=>report(false)}>Monthly PDF</Button>
+        <Button icon={Printer} variant="secondary" size="small" disabled={!ready} onClick={()=>report(true)}>Print month</Button>
+        {attendanceUnavailable && <span role="status">Waiting for attendance settings before export.</span>}
+        {exportError && <span role="alert">{exportError}</span>}
         <strong>{monthLabel(month)}</strong>
       </div>
       <div className="employee-log-filters" role="group" aria-label="Daily log filters">
@@ -397,7 +417,7 @@ export function EmployeeDailyLogDialog({
           <strong>{presentDays}</strong>
         </Card>
         <Card>
-          <span>Absent / no record</span>
+          <span>Absent days</span>
           <strong>{absentDays}</strong>
         </Card>
         <Card>
@@ -410,9 +430,10 @@ export function EmployeeDailyLogDialog({
         </Card>
       </div>
       <div className="employee-log-summary">
-        <Card><span>Late deductions</span><strong>{money(rows.reduce((sum, row) => sum + (row.attendance?.outcome === 'present' ? numberValue(row.attendance.deduction) : 0), 0))}</strong></Card>
+        {canViewOtPay && <><Card><span>Late deductions</span><strong>{money(rows.reduce((sum, row) => sum + (row.attendance?.outcome === 'present' ? numberValue(row.attendance.deduction) : 0), 0))}</strong></Card>
         <Card><span>No Pay deductions</span><strong>{money(rows.reduce((sum, row) => sum + (row.attendance?.outcome === 'no_pay' ? numberValue(row.attendance.deduction) : 0), 0))}</strong></Card>
-        <Card><span>Salary advances</span><strong>{money((advancesQuery.data ?? []).reduce((sum, item) => sum + numberValue(item.amount), 0))}</strong></Card>
+        </>}
+        {canViewAdvances && <Card><span>Salary advances</span><strong>{money((advancesQuery.data ?? []).reduce((sum, item) => sum + numberValue(item.amount), 0))}</strong></Card>}
       </div>
       {calendar && <div className="staff-calendar">
         {['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(day=><span className="staff-calendar__weekday" key={day}>{day}</span>)}
@@ -449,13 +470,14 @@ export function EmployeeDailyLogDialog({
                 <th>In / Out Time</th>
                 <th>Working Hours</th>
                 {canViewOtPay && <th>OT rate</th>}
-                <th>Salary advances</th>
+                {canViewAdvances && <th>Salary advances</th>}
+                {canViewOtPay && <th>Target / OT pay</th>}
                 <th>Daily Work / Activity</th>
-                <th>Notes</th>
+                <th>Notes</th><th>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {visibleRows.map(({ date, work, absent, present, late, otHours, otRate, otAmount, otPolicy, attendance, advances, fingerprint }) => (
+              {visibleRows.map(({ date, status, times, notes, approvedPay, work, absent, present, late, otHours, otRate, otAmount, otPolicy, attendance, advances }) => (
                 <tr key={date}>
                   <td data-label="Date">
                     <strong>
@@ -468,12 +490,12 @@ export function EmployeeDailyLogDialog({
                   </td>
                   <td data-label="Attendance">
                     <Badge tone={absent || late ? 'danger' : present ? 'success' : 'neutral'}>
-                      {attendance ? attendanceLabel(attendance) : fingerprint?.fingerprint_status ? punchPairLabels[fingerprint.fingerprint_status] : absent ? 'Absent' : late ? 'Late' : present ? 'Present' : 'No record'}
+                      {status}
                     </Badge>
                     {attendance?.late_minutes ? <small className="table-subtext">{formatDuration(attendance.late_minutes)} late · {formatDuration(deductibleHours(attendance) * 60)} deductible</small> : null}
                     {attendance?.leave_remaining != null && attendance.choice === 'absent' && <small className="table-subtext">{attendance.leave_remaining} days leave left</small>}
                     {attendance && attendance.notice != null && <small className="table-subtext">{attendance.notice ? 'Reported' : 'Unreported'}</small>}
-                    {attendance && Number(attendance.deduction) > 0 && <small className="table-subtext attendance-deduction-value">{money(attendance.deduction)} deduction</small>}
+                    {canViewOtPay && attendance && Number(attendance.deduction) > 0 && <small className="table-subtext attendance-deduction-value">{money(attendance.deduction)} deduction</small>}
                   </td>
                   <td data-label="Covering date">
                     {work?.leave_date || attendance?.leave_date ? (
@@ -486,12 +508,11 @@ export function EmployeeDailyLogDialog({
                         : 'Confirmed · date unavailable'
                     ) : attendance?.covered === false ? 'No covering' : '—'}
                   </td>
-                  <td data-label="In / Out">{absent ? '—' : `${clockLabel(work?.in_time ?? fingerprint?.in_time)} / ${clockLabel(work?.out_time ?? fingerprint?.out_time)}`}</td>
+                  <td data-label="In / Out">{times}<small className="table-subtext">{work?.day_type}</small></td>
                   <td data-label="Working hours">
-                    <strong>Total {quantity(work?.total_hours, 2)}h</strong>
-                    <span className="table-subtext">
-                      Day {quantity(work?.day_hours, 2)}h · OT {quantity(otHours, 2)}h
-                    </span>
+                    {work && !absent && <><strong>Total {quantity(work.total_hours, 2)}h</strong>
+                    <small className="table-subtext">Day {quantity(work.day_hours, 2)}h · OT {quantity(otHours, 2)}h</small>
+                    {work.auto_ot_minutes != null && <small className="table-subtext">Auto {formatDuration(work.auto_ot_minutes)} · Manual {formatDuration(work.manual_ot_minutes ?? 0)}</small>}</>}
                   </td>
                   {canViewOtPay && <td data-label="OT rate">
                     {otHours > 0 && otRate != null ? <>
@@ -500,20 +521,28 @@ export function EmployeeDailyLogDialog({
                         {otPolicy.factor}× {otPolicy.basis === 'basic' ? 'Basic hourly rate' : 'Employee OT rate'}
                       </small>}
                       <small className="table-subtext">
-                        {quantity(otHours, 2)}h · {money(otAmount ?? payForHours(otHours, numberValue(otRate)))}
+                        {quantity(otHours, 2)}h · {otAmount == null ? '—' : money(otAmount)}
                       </small>
                     </> : '—'}
                   </td>}
-                  <td data-label="Salary advances">{advances.length ? advances.map((advance) =>
+                  {canViewAdvances && <td data-label="Salary advances">{advances.length ? advances.map((advance) =>
                     <div key={advance.id}><strong>{money(advance.amount)}</strong><small className="table-subtext">{advance.reference_no} · {advance.claimed_payroll_id ? 'Deducted' : 'Pending payroll'}</small></div>
-                  ) : '—'}</td>
+                  ) : '—'}</td>}
+                  {canViewOtPay && <td data-label="Target / OT pay">
+                    {work && !absent && <><strong>{money(work.total_target_amount ?? work.target_amount)}</strong>
+                    <small className="table-subtext">Regular {money(work.target_amount)} · OT {money(work.ot_target_amount)} {work.ot_target_status}</small>
+                    <small className="table-subtext">Approved or posted OT pay {money(approvedPay)}</small></>}
+                  </td>}
                   <td data-label="Activity">{work?.activity || '—'}</td>
                   <td data-label="Notes">
-                    {attendance?.reason || work?.notes || (work ? '—' : 'No Daily Work record')}
+                    {notes || (work ? '—' : 'No Daily Work record')}
+                  </td>
+                  <td data-label="Actions"><div className="attendance-actions">
                     {work && onEdit && (!attendance || supervisor) && !work.claimed_payroll_id && !attendance?.claimed_payroll_id
-                      && <Button size="small" variant="secondary" onClick={() => onEdit(work, attendance)}>Edit</Button>}
+                      && <Button size="small" icon={Pencil} variant="secondary" onClick={() => onEdit(work, attendance)}>Edit</Button>}
                     {attendance && supervisor && !attendance.claimed_payroll_id
-                      && <Button size="small" variant="secondary" onClick={() => setReviewing(attendance)}>Review</Button>}
+                      && <Button size="small" icon={ClipboardCheck} variant="secondary" onClick={() => setReviewing(attendance)}>Review</Button>}
+                  </div>
                   </td>
                 </tr>
               ))}

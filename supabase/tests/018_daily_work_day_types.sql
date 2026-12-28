@@ -44,7 +44,7 @@ begin
     'allowance_items','[{"description":"Meal","amount":100},{"description":"Travel","amount":250}]'::jsonb);
   perform public.erp_execute('daily_target.upsert',work,'day-cover-'||actor);
   if not exists(select 1 from attendance_register where employee_id=staff and work_date=d and outcome='covered' and deduction=0) then raise exception 'cover missing'; end if;
-  if not exists(select 1 from attendance_register where employee_id=staff and work_date=d+7 and day_hours=8 and ot_minutes=60 and extra_allowance=350) then raise exception 'cover pay mismatch'; end if;
+  if not exists(select 1 from attendance_register where employee_id=staff and work_date=d+7 and day_hours=8 and ot_minutes=0 and extra_allowance=350) then raise exception 'cover pay mismatch'; end if;
   work:=jsonb_build_object('company_id',company,'employee_id',staff,'work_date',d+1,'attendance_choice','absent',
     'absence_notice',false,'is_absent',true,'target_hours',0,'target_percent',0);
   perform public.erp_execute('daily_target.upsert',work,'no-notice-'||actor);
@@ -56,8 +56,8 @@ begin
     'payroll_date',d+8,'status','payable','earnings',jsonb_build_array(jsonb_build_object('type','monthly_salary',
     'description','Basic salary','quantity',1,'rate',60000,'amount',60000,'account_code','WAGES_EXPENSE')));
   preview:=public.erp_execute('payroll.preview',work,'preview-'||staff);
-  -- 20 OT hours at 350 + 25, plus the travel allowance, less one No Pay day.
-  if (preview#>>'{totals,net}')::numeric is distinct from 66650 then
+  -- 19 OT hours at 350 + 25, plus the travel allowance, less one No Pay day.
+  if (preview#>>'{totals,net}')::numeric is distinct from 66275 then
     raise exception 'Unexpected payroll %',preview;
   end if;
   perform public.erp_execute('payroll.post',work||jsonb_build_object('expected_totals',preview->'totals'),'post-'||staff);

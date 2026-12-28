@@ -4,10 +4,22 @@ export async function fetchStaffRows<T>(
   path: string,
   filters: Parameters<typeof api.list<T>>[1],
   signal: AbortSignal,
+  verifyComplete = false,
 ) {
   const rows: T[] = []
   for (let page = 1; ; page += 1) {
     const result = await api.list<T>(path, { ...filters, page, page_size: 100 }, signal)
+    if (verifyComplete) {
+      if (result.page !== page || !Number.isInteger(result.pages) || !Number.isInteger(result.total))
+        throw Error('Could not verify all pages. Refresh the report.')
+      if (result.total_is_estimate || result.count_is_estimate) {
+        rows.push(...result.items)
+        if (result.items.length < result.page_size) return rows
+        continue
+      }
+      if (page >= result.pages && rows.length + result.items.length !== result.total)
+        throw Error('Records changed during export. Refresh the report.')
+    }
     rows.push(...result.items)
     if (page >= Math.max(1, result.pages || 1)) return rows
   }

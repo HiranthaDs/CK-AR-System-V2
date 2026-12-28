@@ -114,7 +114,7 @@ describe('production conversions', () => {
 
     render(
       <QueryClientProvider client={queryClient}>
-        <ToastProvider><ProductionPage /></ToastProvider>
+        <ToastProvider><ProductionPage company="ck" year={2026} permissions={['production.write','inventory.write']} /></ToastProvider>
       </QueryClientProvider>,
     )
 

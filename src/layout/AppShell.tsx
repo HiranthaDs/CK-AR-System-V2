@@ -86,7 +86,14 @@ export function AppShell() {
   const fetching = useIsFetching()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-  const [year, setYear] = useState(currentFiscalYear)
+  const yearKey = `fiscal-year:${auth.session?.user.id}:${portal?.companyId}`
+  const [years, setYears] = useState<Record<string, number>>({})
+  const storedYear = Number(localStorage.getItem(yearKey))
+  const year = years[yearKey] ?? (fiscalYearOptions(storedYear).includes(storedYear) ? storedYear : Math.max(2026, currentFiscalYear()))
+  function setYear(value: number) {
+    setYears(previous => ({ ...previous, [yearKey]: value }))
+    localStorage.setItem(yearKey, String(value))
+  }
   const basePath = portal ? `/${portal.routeCode}` : ''
 
   const meQuery = useQuery({
