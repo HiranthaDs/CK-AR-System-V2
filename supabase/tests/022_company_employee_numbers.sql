@@ -20,15 +20,18 @@ begin
     'pay_model','monthly','monthly_rate',60000,'ot_rate',350,'status','active','employment_type','Permanent','shift','Day',
     'monthly_incentive',5000);
   for c in select id,code from public.companies where code in ('CK','AR') loop
-    select coalesce(max(substring(employee_no from '[0-9]+$')::bigint),0) into start_no
-    from public.employees where company_id=c.id and employee_no ~ ('^'||c.code||'-EMP-[0-9]+$');
+    select coalesce(max(substring(employee_no from '[0-9]+$')::numeric),
+      case when c.code='AR' then 500 else 0 end) into start_no
+    from public.employees where company_id=c.id and employee_no ~ ('^'||c.code||'-EMP-[0-9]+$')
+      and substring(employee_no from '[0-9]+$')::numeric between
+        (case when c.code='AR' then 501 else 1 end) and (case when c.code='AR' then 1000 else 500 end);
     insert into public.company_memberships(company_id,user_id,is_active,is_primary) values(c.id,actor,true,c.code='CK') on conflict do nothing;
     insert into public.company_user_roles(company_id,user_id,role_id) select c.id,actor,id from public.roles where code='admin' on conflict do nothing;
     perform set_config('app.current_company_id',c.id::text,true);
     first_id:=(public.erp_execute('employee.upsert',worker||jsonb_build_object('company_id',c.id),'first-'||c.code||actor)->>'id')::uuid;
     next_id:=(public.erp_execute('employee.upsert',worker||jsonb_build_object('company_id',c.id),'second-'||c.code||actor)->>'id')::uuid;
-    if not exists(select from public.employees where id=first_id and employee_no=c.code||'-EMP-'||lpad((start_no+1)::text,3,'0'))
-      or not exists(select from public.employees where id=next_id and employee_no=c.code||'-EMP-'||lpad((start_no+2)::text,3,'0'))
+    if not exists(select from public.employees where id=first_id and employee_no=c.code||'-EMP-'||lpad((start_no+1)::text,greatest(3,length((start_no+1)::text)),'0'))
+      or not exists(select from public.employees where id=next_id and employee_no=c.code||'-EMP-'||lpad((start_no+2)::text,greatest(3,length((start_no+2)::text)),'0'))
       then raise exception 'Number mismatch for %',c.code; end if;
     raise notice '% verified',c.code;
   end loop;
