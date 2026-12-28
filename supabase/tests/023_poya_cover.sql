@@ -73,6 +73,17 @@ begin
     and total_target_amount=750 and display_ot_pay=1575)
     or not exists(select from public.attendance_register where daily_work_id=saved and ot_target_amount=0 and overtime_amount=0)
     then raise exception 'Separate OT did not replace attendance in projection'; end if;
+  -- Simulate imported history predating the one-post-per-day RPC guard.
+  begin
+    insert into public.overtime_entries(reference_no,employee_id,work_date,hours,rate,created_by,company_id,target_rate,target_percent)
+      values ('QA-'||left(actor::text,8),staff,d+1,1,225,actor,company,50,1);
+    select * into strict sample from public.daily_target_work_view where id=saved;
+    if sample.display_ot_pay is distinct from 1800 or sample.total_target_amount is distinct from 800 then
+      raise exception 'Incorrect historical OT aggregation %',to_jsonb(sample);
+    end if;
+    raise sqlstate 'ZX001';
+  exception when sqlstate 'ZX001' then null;
+  end;
   perform set_config('app.test_work',saved::text,true);
   work:=jsonb_build_object('company_id',company,'employee_id',staff,'salary_month','2026-12',
     'payroll_date',d+8,'status','payable','earnings',jsonb_build_array(jsonb_build_object('type','monthly_salary',
@@ -100,7 +111,9 @@ do $$
 declare item record;
 begin
   select * into strict item from public.daily_target_work_view where id=current_setting('app.test_work')::uuid;
-  if item.display_ot_pay is not null or item.ot_target_amount is not null or item.total_target_amount is not null
+  if item.ot_pay_rate is not null or item.ot_pay_amount is not null or item.hourly_target is not null
+    or item.target_amount is not null or item.ot_target_rate is not null or item.extra_allowance is not null
+    or item.display_ot_pay is not null or item.ot_target_amount is not null or item.total_target_amount is not null
     then raise exception 'Pay projection visible to data entry'; end if;
   if exists(select from public.daily_target_work_view where company_id<>current_setting('app.current_company_id')::uuid)
     then raise exception 'Another company visible to data entry'; end if;

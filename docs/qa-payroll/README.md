@@ -1,3 +1,5 @@
+**Follow-up:** [Release verification and outstanding gates](reverification.md) supersedes the initial SQL and test counts below.
+
 # CK & AR stabilization and release assessment
 
 **Hold release.** Local evidence from 28 December 2026 on `feature/payroll-production-stabilization`, based on `c1a0f97`. The initial working tree included changes in 13 files, including payroll screens, documentation and test 004. Those changes remain in place. No production connection, deployment, push, merge or salary engine switch occurred.

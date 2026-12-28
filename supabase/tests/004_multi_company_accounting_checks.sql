@@ -42,12 +42,12 @@ declare
 begin
   if not exists (
     select 1 from public.companies
-    where id = v_ck and code = 'CK' and name = 'CK Plastics' and is_active
+    where id = v_ck and code = 'CK' and name = 'CK Plastic' and is_active
   ) or not exists (
     select 1 from public.companies
-    where id = v_ar and code = 'AR' and name = 'AR Creation' and is_active
+    where id = v_ar and code = 'AR' and name = 'AR Plastics' and is_active
   ) then
-    raise exception 'CK Plastics and AR Creation must both be active';
+    raise exception 'CK Plastic and AR Plastics must both be active';
   end if;
 
   if not exists (

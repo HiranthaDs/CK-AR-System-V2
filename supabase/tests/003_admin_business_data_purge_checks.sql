@@ -25,7 +25,7 @@ do $safeupdate_compatible_purge$
 begin
   if pg_catalog.strpos(
     pg_catalog.lower(pg_catalog.pg_get_functiondef(
-      'private.perform_operation_v2(text,jsonb,uuid)'::pg_catalog.regprocedure
+      'private.perform_operation_before_target_incentives(text,jsonb,uuid)'::pg_catalog.regprocedure
     )),
     'where b.item_id is not null'
   ) = 0 then
@@ -199,10 +199,13 @@ rollback to savepoint account_lifecycle_checks;
 release savepoint account_lifecycle_checks;
 
 select pg_catalog.set_config('app.erp_rpc_guard', 'enabled', true);
+insert into public.conversion_types (id,name,default_chip_name,created_by) values (gen_random_uuid(),'Purge sentinel','Sentinel chip',current_setting('app.test_actor')::uuid);
+update purge_preserved_counts set row_count=row_count+1 where relation_name='public.conversion_types';
 insert into public.piecework_rates (
-  id, work_type, rate_per_kg, effective_from, status, notes, created_by, updated_by
+  id, conversion_type_id, work_type, rate_per_kg, effective_from, status, notes, created_by, updated_by
 ) values (
   pg_catalog.gen_random_uuid(),
+  (select id from public.conversion_types where name = 'Purge sentinel'),
   'Danger-zone purge rate sentinel',
   1,
   current_date,
@@ -341,7 +344,7 @@ begin
   if not exists (
     select 1 from public.employees
     where company_id = pg_catalog.current_setting('app.other_company_id')::uuid
-      and employee_no = 'EMP-PURGE-OTHER-TEST'
+      and name = 'Other company preservation sentinel'
   ) then
     raise exception 'The purge removed data belonging to the other company';
   end if;

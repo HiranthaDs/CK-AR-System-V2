@@ -74,3 +74,54 @@ it('keeps a read-only catalogue free of creation and mutation actions',async()=>
   expect(await screen.findByText('Sample product')).toBeInTheDocument()
   expect(screen.queryByRole('button',{name:/Actions for|Add product|New product|Record production/})).toBeNull()
 })
+
+const menuCases = [
+  ['Bulk RM', 'inventory.write', ['Invoice', 'Edit', 'Reverse']],
+  ['Bulk RM rates', 'inventory.write', ['Edit', 'Deactivate']],
+  ['Conversions', 'inventory.write', ['Edit', 'Reverse']],
+  ['Rate master', 'inventory.write', ['Edit', 'Deactivate']],
+  ['Production runs', 'production.write', ['Edit', 'Reverse']],
+] as const
+
+describe.each(menuCases)('%s contextual actions', (tab, permission, actions) => {
+  async function openList(permissions: string[]) {
+    const user = userEvent.setup()
+    vi.spyOn(api, 'get').mockResolvedValue({ recent_daily: [], purchase_items: [], invoice_no: 'QA-1' })
+    const row = {
+      id: 'sample', reference_no: 'QA-1', status: 'posted', effective_from: '2026-12-01',
+      work_date: '2026-12-01', purchase_date: '2026-12-01', production_date: '2026-12-01',
+      conversion_date: '2026-12-01', workers: [], lines: [], items: [],
+    }
+    vi.spyOn(api, 'list').mockResolvedValue({ items: [row], total: 1, page: 1, pages: 1, page_size: 30 })
+    render(<QueryClientProvider client={new QueryClient()}><ToastProvider>
+      <ProductionPage company="ck" year={2026} permissions={permissions}/>
+    </ToastProvider></QueryClientProvider>)
+    await user.click(screen.getByRole('tab', { name: tab }))
+    await waitFor(() => expect(document.querySelectorAll('tbody tr')).toHaveLength(1))
+    return user
+  }
+
+  for (const action of actions) {
+    it('opens the dialog for ' + action, async () => {
+      const user = await openList([permission])
+      expect(screen.queryByRole('button', { name: action })).toBeNull()
+      await user.click(screen.getByRole('button', { name: 'Actions' }))
+      await user.click(screen.getByRole('button', { name: action }))
+      const name = action === 'Invoice' ? /Invoice QA-1/ : action === 'Edit' ? /Correct|Edit/ : /Reverse|Deactivate/
+      expect(await screen.findByRole('dialog', { name })).toBeInTheDocument()
+    })
+  }
+
+  it('restricts mutations for readers', async () => {
+    const user = await openList(['production.read', 'inventory.read'])
+    if (tab === 'Bulk RM') {
+      await user.click(screen.getByRole('button', { name: 'Actions' }))
+      expect(screen.getByRole('button', { name: 'Invoice' })).toBeEnabled()
+    } else {
+      expect(screen.queryByRole('button', { name: 'Actions' })).toBeNull()
+    }
+    for (const name of ['Edit', 'Reverse', 'Deactivate']) {
+      expect(screen.queryByRole('button', { name })).toBeNull()
+    }
+  })
+})
