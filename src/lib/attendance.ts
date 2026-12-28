@@ -13,11 +13,7 @@ export function formatFingerprintUid(uid: number | null) {
   return String(uid).padStart(8, '0')
 }
 
-export function fingerprintUidRange(companyCode: string) {
-  if (companyCode === 'CK') return { min: 1, max: 500 }
-  if (companyCode === 'AR') return { min: 501, max: 1000 }
-  return null
-}
+export { employeeNumberRange as fingerprintUidRange } from './employeeNumberRange'
 
 export function parseFingerprintUid(value: string, range: { min: number; max: number }) {
   const input = value.trim()

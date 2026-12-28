@@ -1,3 +1,4 @@
+import { employeeNumberRange } from './employeeNumberRange'
 import { api } from './api'
 
 export async function fetchStaffRows<T>(
@@ -40,11 +41,15 @@ export function salaryMonthRange(month: string) {
 // employees and ignore legacy IDs, gaps and other companies' numbers.
 export function nextEmployeeNumber(companyCode: string, directory: readonly {employee_no?: string | null | undefined}[]) {
   const prefix = companyCode.toUpperCase() + '-EMP-'
-  let highest = 0
+  const range = employeeNumberRange(companyCode.toUpperCase())
+  let highest = (range?.min ?? 1) - 1
   for (const {employee_no} of directory) {
     if (!employee_no?.startsWith(prefix)) continue
     const suffix = employee_no.slice(prefix.length)
-    if (/^[0-9]+$/.test(suffix)) highest = Math.max(highest, Number(suffix))
+    if (!/^[0-9]+$/.test(suffix)) continue
+    const number = Number(suffix)
+    if (!range || number <= range.max) highest = Math.max(highest, number)
   }
+  if (range && highest >= range.max) return null
   return prefix + String(highest + 1).padStart(3, '0')
 }

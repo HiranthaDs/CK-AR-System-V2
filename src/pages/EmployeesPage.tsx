@@ -2469,7 +2469,7 @@ function EmployeeDialog({
   reactivating: boolean
   fingerprintConfigured: boolean
   directory: Employee[] | undefined
-  nextNumber: string
+  nextNumber: string | null
   mutation: ReturnType<typeof useMutation<MutationReceipt, Error, { id?: string | undefined; values: EmployeeValues }>>
   onClose: () => void
 }) {
@@ -2580,6 +2580,7 @@ function EmployeeDialog({
     [imagePreview],
   )
   const submit = form.handleSubmit(async (values) => {
+    if (nextNumber === null) return
     if (casual && !record && !/^\d{12}$|^\d{9}[VX]$/i.test(values.nic.trim().replace(/[\s-]/g, ''))) {
       form.setError('nic', { message: 'Enter a valid old or new NIC number.' })
       return
@@ -2621,10 +2622,11 @@ function EmployeeDialog({
       closeDisabled={mutation.isPending || saving}
       footer={<>
         <Button variant="secondary" onClick={onClose} disabled={saving}>Cancel</Button>
-        <Button loading={mutation.isPending || saving} onClick={() => void submit()}>Register worker</Button>
+        <Button disabled={nextNumber === null} loading={mutation.isPending || saving} onClick={() => void submit()}>Register worker</Button>
       </>}>
       <form className="form-stack" onSubmit={event => void submit(event)}>
         <div className="form-grid form-grid--two">
+          {nextNumber === null && <p role="alert">Employee number limit reached for this company.</p>}
           <Field label="NIC number" required error={form.formState.errors.nic?.message}>
             <Input placeholder="Old or new NIC" {...form.register('nic')} />
           </Field>
@@ -2674,7 +2676,7 @@ function EmployeeDialog({
           <Button variant="secondary" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
-          <Button loading={mutation.isPending || saving} onClick={() => void submit()}>
+          <Button disabled={nextNumber === null} loading={mutation.isPending || saving} onClick={() => void submit()}>
             {reactivating ? 'Reactivate employee' : 'Save employee'}
           </Button>
         </>
@@ -2749,12 +2751,12 @@ function EmployeeDialog({
                 ? 'Generated automatically when this employee was added.'
                 : 'Next number for this company. Confirmed when saved.'
             }
-            error={form.formState.errors.employee_no?.message}
+            error={nextNumber === null ? 'Employee number limit reached for this company.' : form.formState.errors.employee_no?.message}
           >
             <Input
               readOnly
-              value={record ? record.employee_no ?? '' : nextNumber}
-              placeholder="Assigned on save"
+              value={record ? record.employee_no ?? '' : nextNumber ?? ''}
+              placeholder={nextNumber === null ? 'Unavailable' : 'Assigned on save'}
             />
           </Field>
           <Field label="Full name" required error={form.formState.errors.name?.message}>
