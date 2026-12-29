@@ -237,7 +237,9 @@ describe('permission-scoped workspace access', () => {
     })))
   })
 
-  it('links an explicitly selected Poya covering day and uses the shift end for OT', async () => {
+  it.each([
+    ['2026-12-23', true], ['2026-12-27', true], ['2026-12-27', false],
+  ] as const)('allows OT or covering on %s with eligible leave %s', async (workDate, hasLeave) => {
     const user = userEvent.setup()
     const staff = {
       id: '00000000-0000-4000-8000-000000000002', employee_no: 'CK004', name: 'Test Worker',
@@ -251,7 +253,7 @@ describe('permission-scoped workspace access', () => {
         role_codes: ['payroll'], permission_codes: ['employees.read', 'employees.write', 'attendance.supervise', 'payroll.read'],
       }))
     const lists: Record<string, unknown[]> = {
-      '/attendance/days': [{id:'leave',employee_id:staff.id,choice:'absent',notice:true,work_date:'2026-12-22'}],
+      '/attendance/days': hasLeave ? [{id:'leave',employee_id:staff.id,choice:'absent',notice:true,work_date:'2026-12-22'}] : [],
       '/employees': [staff], '/attendance/settings': [{ mode: 'payroll', effective_date: '2020-01-01' }],
       '/shift-settings': [{ day_start: '08:00', day_end: '17:00', night_start: '17:00', night_end: '08:00' }],
     }
@@ -272,14 +274,23 @@ describe('permission-scoped workspace access', () => {
     await user.click(await screen.findByRole('button',{name:'Record Daily Work'}))
     const form = within(await screen.findByRole('dialog'))
     const date = form.getByLabelText<HTMLInputElement>(/Work date/)
-    const year = '2026'
-    fireEvent.change(date,{target:{value:year+'-12-23'}})
+    fireEvent.change(date,{target:{value:workDate}})
     await user.click(form.getByRole('combobox',{name:'Employee'}))
     await user.click(await screen.findByRole('option',{name:/Test Worker/}))
     const day = form.getByLabelText(/Day type/)
     await waitFor(()=>expect(day).toHaveValue('ot'))
     expect(form.getByLabelText(/^Attendance/).compareDocumentPosition(day) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(form.getByRole('option',{name:'Covering Day'})).toBeEnabled()
+    expect(form.getByRole('option',{name:'Normal Day'})).toBeDisabled()
     await user.selectOptions(day,'covering')
+    if (!hasLeave) {
+      expect(await form.findByText(/No earlier reported/)).toBeInTheDocument()
+      expect(form.getByRole('button',{name:'Save Daily Work'})).toBeDisabled()
+      await user.selectOptions(day,'ot')
+      expect(day).toHaveValue('ot')
+      await waitFor(()=>expect(form.getByRole('button',{name:'Save Daily Work'})).toBeEnabled())
+      return
+    }
     await form.findByRole('option',{name:/22 Dec 2026/})
     const leave = form.getByLabelText(/Leave date/)
     expect(leave).toHaveValue('')
@@ -291,7 +302,7 @@ describe('permission-scoped workspace access', () => {
     expect(await form.findByText(/Daily full amount.*2,325/)).toBeInTheDocument()
     await user.click(form.getByRole('button',{name:'Save Daily Work'}))
     await waitFor(()=>expect(post).toHaveBeenCalledWith('/daily-work',expect.objectContaining({
-      day_type:'covering',leave_date:'2026-12-22',target_hours:8,work_date:'2026-12-23',
+      day_type:'covering',leave_date:'2026-12-22',target_hours:8,work_date:workDate,
     })))
   })
 

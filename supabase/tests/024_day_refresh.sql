@@ -9,6 +9,8 @@ declare
   request jsonb;
   other_staff uuid;
   row_data public.attendance_register;
+  seconds integer;
+  other_settings jsonb;
 
 begin
   select id into strict company from public.companies where code='CK';
@@ -49,7 +51,17 @@ begin
     raise exception 'Employee-specific holiday leaked';
   exception when invalid_parameter_value then if sqlerrm not like 'Full OT%' then raise; end if; end;
   request:=jsonb_build_object('company_id',company,'effective_date',d,'mode','payroll');
-  perform public.erp_execute('attendance.configure',request||'{"refresh_seconds":30}','refresh-'||actor);
+  select jsonb_agg(to_jsonb(s) order by company_id) into other_settings
+    from company_attendance_settings s where company_id<>company;
+  foreach seconds in array array[0,10,15,60,30] loop
+    perform public.erp_execute('attendance.configure',request||jsonb_build_object('refresh_seconds',seconds),
+      'refresh-'||actor||'-'||seconds);
+    if not exists(select from company_attendance_settings where company_id=company and refresh_seconds=seconds)
+      then raise exception 'Failed to persist % seconds',seconds; end if;
+    if other_settings is distinct from (select jsonb_agg(to_jsonb(s) order by company_id)
+        from company_attendance_settings s where company_id<>company)
+      then raise exception 'Refresh changed another company'; end if;
+  end loop;
   begin
     perform public.erp_execute('attendance.configure',request||'{"refresh_seconds":1}','reject-'||actor);
     raise exception 'Invalid refresh interval saved';

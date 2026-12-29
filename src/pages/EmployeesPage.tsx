@@ -3188,8 +3188,9 @@ function DailyWorkDialog({
   const holiday = (!night && namedTemplate === holidayTemplate && special?.mode === 'full' && !!holidayTemplate) || weekday===0 || !!shift.ot_holidays?.includes(workDate)
   const coverHours = coverType==='saturday' ? shift.saturday_cover_hours ?? 5 : shift.weekday_cover_hours ?? 8
   const fullOt = holiday || special?.mode === 'full'
+  const canChooseCovering = holiday && !night && !!employeeId
   const dayType = modern && choice === 'present'
-    ? !fullOt ? 'normal' : selectedDay === 'covering' && holiday && !night ? 'covering' : 'ot'
+    ? !fullOt ? 'normal' : selectedDay === 'covering' && canChooseCovering ? 'covering' : 'ot'
     : undefined
   useEffect(() => {
     if (rosterAssignment.isSuccess && !fullOt) setSelectedDay(undefined)
@@ -3201,8 +3202,8 @@ function DailyWorkDialog({
     queryKey: ['attendance-days', company, employeeId, workDate, 'covering'],
     queryFn: ({ signal }) => fetchStaffRows<AttendanceDay>('/attendance/days', {
       employee_id: employeeId, to_date: workDate,
-    }, signal),
-    enabled: open && holiday && !night && !!employeeId && !!workDate,
+    }, signal, true),
+    enabled: open && covering && !!workDate,
   })
   const eligibleLeaves = (leaveQuery.data ?? []).filter(day => {
     const dow = new Date(day.work_date).getUTCDay()
@@ -3398,6 +3399,8 @@ function DailyWorkDialog({
   }
   function resetWorkDetails() {
     if (!record && !prefill) resetScanSelection()
+    setSelectedDay(undefined)
+    setCoverType('weekday')
     setManualHours('')
     setLeaveDate('')
     setExtras([])
@@ -3417,6 +3420,10 @@ function DailyWorkDialog({
     if (covering) {
       if (!holiday) return 'Select a holiday for covering.'
       if (night) return 'Select the day shift for covering.'
+      if (leaveQuery.isError) return 'Retry the leave lookup or select OT Day.'
+      if (!leaveQuery.isSuccess || leaveQuery.isFetching) return 'Checking eligible leave dates…'
+      if (!eligibleLeaves.length) return 'No earlier reported, uncovered and unclaimed absence. Select OT Day or check the absence record.'
+      if (!leaves.length) return coverType === 'weekday' ? 'Select Saturday Covering to see eligible leave.' : 'Select Weekday Covering to see eligible leave.'
       if (worked.day < coverHours) return 'Covering requires ' + coverHours + ' regular hours.'
       if (!leaves.some(day => day.work_date === leaveDate)) return 'Select an eligible leave date.'
     }
@@ -3525,7 +3532,6 @@ function DailyWorkDialog({
                   const next = event.target.value
                   if (next === workDate || !confirmReset()) return
                   form.setValue('work_date', next, { shouldValidate: true, shouldDirty: true })
-                  setSelectedDay(undefined)
                   resetWorkDetails()
                 }} />
             </Field>
@@ -3548,7 +3554,7 @@ function DailyWorkDialog({
               }}>
                 <option value="normal" disabled={holiday || special?.mode==='full'}>{special?.mode==='half' ? 'Half OT Day' : 'Normal Day'}</option>
                 <option value="ot" disabled={!fullOt}>OT Day</option>
-                <option value="covering" disabled={!holiday || night || !leaveQuery.isSuccess || !eligibleLeaves.length}>Covering Day</option>
+                <option value="covering" disabled={!canChooseCovering}>Covering Day</option>
               </select>
             </Field>}
             {covering && <>

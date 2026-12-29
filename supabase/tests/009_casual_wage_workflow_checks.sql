@@ -4,6 +4,7 @@ do $$
 declare
   actor uuid := gen_random_uuid();
   expected_balance integer;
+  settlement uuid;
   worker uuid := gen_random_uuid();
   company uuid;
   work_day date := current_date;
@@ -118,6 +119,16 @@ begin
   if exists(select 1 from public.employee_open_earnings where source_id=(wage->>'id')::uuid) then
     raise exception 'Claimed wage remained open';
   end if;
+  for settlement in select id from payroll_payments where payroll_id=(posted->>'id')::uuid and status='posted' loop
+    perform public.erp_execute('payroll_payment.reverse',jsonb_build_object('company_id',company,'id',settlement,
+      'reason','Separate reconciliation test'),'reconcile-'||settlement);
+    if not exists(select from payroll_payments where id=settlement and status='reversed' and reversal_journal_entry_id is not null)
+      then raise exception 'Missing payment reversal journal'; end if;
+  end loop;
+  perform public.erp_execute('payroll.reverse',jsonb_build_object('company_id',company,'id',posted->>'id',
+    'reason','Reconciled test'),'reconciled-'||worker);
+  if not exists(select from payrolls where id=(posted->>'id')::uuid and status='reversed' and paid_amount=0)
+    then raise exception 'Reconciled payroll reversal failed'; end if;
   perform public.erp_execute('employee.delete',jsonb_build_object('company_id',company,'id',worker),'archive-test-'||worker);
   if not exists(select from private.staff_archive where company_id=company and employee_id=worker and archived_by=actor and profile->>'status'='active')
     or not exists(select from public.employees where id=worker and status='inactive')

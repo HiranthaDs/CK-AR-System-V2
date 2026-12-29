@@ -49,6 +49,22 @@ begin
     perform public.erp_execute('daily_target.upsert',work||jsonb_build_object('employee_id',other_staff,'work_date',d+7),'wrong-leave-'||actor);
     raise exception 'Linked another employee leave';
   exception when others then if sqlerrm not like 'Select an unclaimed%' then raise; end if; end;
+  -- On the same assigned Sunday one employee covers leave, another works full OT.
+  -- Roll back this scenario before exercising the weekday Poya payroll below.
+  begin
+    perform public.erp_execute('attendance.holiday',jsonb_build_object('company_id',company,'work_date',d+5,
+      'scheduled_shift','day','active',true,'template_key','full-1','name','Sunday','employee_ids','[]'::jsonb),'sunday-'||actor);
+    perform public.erp_execute('daily_target.upsert',work||jsonb_build_object('work_date',d+5),'cover-sun-'||actor);
+    perform public.erp_execute('daily_target.upsert',(work-'leave_date'-'covering_type')||jsonb_build_object(
+      'work_date',d+5,'employee_id',other_staff,'day_type','ot','target_hours',0,'target_percent',0),'ot-sun-'||actor);
+    if not exists(select from attendance_register where employee_id=staff and work_date=d+5
+        and day_type='covering' and leave_date=d and ot_minutes=420)
+      or not exists(select from attendance_register where employee_id=other_staff and work_date=d+5
+        and day_type='ot' and day_hours=0 and ot_minutes>420)
+      then raise exception 'Sunday day choices were not preserved'; end if;
+    raise sqlstate 'ZX001';
+  exception when sqlstate 'ZX001' then null;
+  end;
   saved:=(public.erp_execute('daily_target.upsert',work,'poya-'||actor)->>'id')::uuid;
   select * into strict sample from public.daily_target_work_view where id=saved;
   if sample.auto_ot_minutes is distinct from 420 or sample.ot_pay_amount is distinct from 1575
