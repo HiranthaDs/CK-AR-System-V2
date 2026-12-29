@@ -675,6 +675,30 @@ describe('permission-scoped workspace access', () => {
     }))
   })
 
+  it('closes both shifts for everyone even when starting from Night and selected employees', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api,'list').mockResolvedValue({items:[],page:1,page_size:100,total:0,pages:1})
+    const post = vi.spyOn(api,'post').mockResolvedValue({ok:true})
+    const client = new QueryClient({defaultOptions:{queries:{retry:false}}})
+    render(<QueryClientProvider client={client}><ToastProvider>
+      <AttendanceWorkspace company="ck" companyCode="CK" year={2026} canWrite supervisor admin groupAdmin
+        settings={undefined} onEdit={vi.fn()} onCreate={vi.fn()} />
+    </ToastProvider></QueryClientProvider>)
+    await user.click(screen.getByRole('button',{name:'Holidays'}))
+    await user.selectOptions(screen.getByLabelText('Holiday month'),'12')
+    await user.click(await screen.findByRole('button',{name:'24 Dec 2026'}))
+    await user.selectOptions(screen.getByLabelText('Shift'),'night')
+    await user.selectOptions(await screen.findByLabelText('Apply to'),'selected')
+    await user.selectOptions(screen.getByLabelText('Holiday type'),'Factory Closed - Full Day')
+    expect(screen.getByLabelText('Shift')).toBeDisabled()
+    expect(screen.getByLabelText('Shift')).toHaveValue('all')
+    expect(screen.queryByLabelText('Apply to')).toBeNull()
+    await user.click(screen.getByRole('button',{name:'Save holiday'}))
+    await waitFor(()=>expect(post).toHaveBeenCalledWith('/attendance/holidays',{
+      work_date:'2026-12-24',scheduled_shift:'all',template_key:'factory-closed',employee_ids:[],remove:false,active:true,
+    }))
+  })
+
   it('schedules the Poya preset with independent pay and target multipliers', async () => {
     const user = userEvent.setup()
     vi.spyOn(api, 'list').mockResolvedValue({ items: [], page: 1, page_size: 25, total: 0, pages: 1 })

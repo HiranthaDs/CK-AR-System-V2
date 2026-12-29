@@ -312,9 +312,10 @@ export function ProductionPage({company,year,permissions}: {company:string; year
   const openRate = (record?: PieceworkRate) => { setEditingRate(record ?? null); setRateOpen(true) }
   const openRun = (record?: ProductionRun, product?: InventoryItem) => { setEditingRun(record ?? null); setProductionProduct(product ?? null); setRunOpen(true) }
 
+  const machineView = tab === 'products' && master === 'machines'
   return (
-    <div className="page-stack">
-      <PageHeader eyebrow="Manufacturing operations" title="Production & conversion" description="Control the finished-product master, material procurement, conversion labor, piecework rates, and production." actions={production && <div className="row-actions"><Button variant="secondary" icon={Boxes} onClick={() => { setEditingProduct(null); setProductOpen(true) }}>Add New Product</Button><Button icon={Plus} onClick={() => openRun()}>Record production</Button></div>} />
+    <div className={machineView ? 'page-stack machine-workspace' : 'page-stack'}>
+      {machineView ? <PageHeader title="Machine operations" description="Monitor equipment, plan maintenance and review repairs." /> : <PageHeader eyebrow="Manufacturing operations" title="Production & conversion" description="Control the finished-product master, material procurement, conversion labor, piecework rates, and production." actions={production && <div className="row-actions"><Button variant="secondary" icon={Boxes} onClick={() => { setEditingProduct(null); setProductOpen(true) }}>Add New Product</Button><Button icon={Plus} onClick={() => openRun()}>Record production</Button></div>} />}
       <Tabs value={tab} onChange={(value) => { setTab(value); setPage(1); setSearch(''); setCategory(''); setActive('') }} ariaLabel="Production sections" items={[
         { value: 'dashboard', label: 'Dashboard', icon: Gauge },
         { value: 'products', label: 'Master', icon: Boxes },
@@ -343,7 +344,7 @@ export function ProductionPage({company,year,permissions}: {company:string; year
         />
       )}
       {tab === 'products' && master === 'settings' && <MasterSettings key={company} company={company} write={production} />}
-      {tab === 'products' && master === 'machines' && <Machines key={company} company={company} write={production} admin={permissions.includes('system.admin')} />}
+      {machineView && <Machines key={company} company={company} write={production} admin={permissions.includes('system.admin')} />}
       {tab === 'products' && master === 'products' && (
         <div className="toolbar">
           {['', ...new Set(catalogue.data?.map(p => p.product_category || 'Unclassified'))].slice(0,5).map((c) => (

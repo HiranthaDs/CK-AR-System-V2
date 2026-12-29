@@ -24,13 +24,13 @@ export const ticketSteps: Record<string, string[]> = {
   Resolved: ['Closed'],
 }
 export const colors: Record<string, string> = {
-  Operational: '#22C55E',
-  Breakdown: '#EF4444',
-  Maintenance: '#F59E0B',
-  Testing: '#3B82F6',
-  Idle: '#94A3B8',
+  Operational: '#15966a',
+  Breakdown: '#e5484d',
+  Maintenance: '#d68a0c',
+  Testing: '#3979db',
+  Idle: '#8794a8',
   Decommissioned: '#808080',
-  Unknown: '#94A3B8',
+  Unknown: '#8794a8',
 }
 export type Machine = {
   id: string
@@ -210,12 +210,14 @@ export function summarize(machine: Machine, activity: Activity[], services: Serv
   }
 }
 export type Row = ReturnType<typeof summarize>
+export const machineRef = (id: string) =>
+  id.includes('-') && id.length === 36 ? 'MC-' + id.slice(0, 8).toUpperCase() : id
 export function matches(row: Row, filters: Record<string, string>) {
   return Object.entries(filters).every(([key, value]) => {
     if (!value) return true
     switch (key) {
       case 'search':
-        return [row.name, row.id, row.kind, row.location, row.category]
+        return [row.name, row.id, machineRef(row.id), row.kind, row.location, row.category]
           .join(' ')
           .toLowerCase()
           .includes(value.trim().toLowerCase())

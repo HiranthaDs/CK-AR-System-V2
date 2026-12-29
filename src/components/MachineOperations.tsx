@@ -1,8 +1,28 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { BarChart3, CalendarDays, Columns3, LayoutDashboard, List, Ticket } from 'lucide-react'
+import {
+  Plus,
+  SlidersHorizontal,
+  CircleCheck,
+  AlertTriangle,
+  Wrench,
+  Gauge,
+  Factory,
+  Clock3,
+  ListChecks,
+  CalendarClock,
+  BarChart3,
+  CalendarDays,
+  Columns3,
+  LayoutDashboard,
+  List,
+  Ticket,
+} from 'lucide-react'
 import { useMaster } from '../lib/productionMaster'
+import { MachineCalendar } from './MachineCalendar'
+import { ActionMenu } from './ActionMenu'
 import { money } from '../lib/format'
 import {
+  machineRef,
   states,
   colors,
   day,
@@ -20,6 +40,7 @@ import {
 } from '../lib/machineOperations'
 import {
   Button,
+  StatCard,
   Card,
   EmptyState,
   ErrorState,
@@ -44,6 +65,11 @@ const views = [
   'Analytics and Reports',
 ]
 const icons = [LayoutDashboard, Columns3, List, Ticket, CalendarDays, BarChart3]
+function statusDuration(ms: number) {
+  return ms < 86400000
+    ? duration(ms)
+    : Math.floor(ms / 86400000) + 'd ' + Math.floor((ms / 3600000) % 24) + 'h'
+}
 function Distribution({ rows }: { rows: Row[] }) {
   const { count } = metrics(rows)
   return (
@@ -120,9 +146,12 @@ function Reports({ rows, now }: { rows: Row[]; now: number }) {
           </p>
           {causes.size
             ? [...causes].map(([key, value]) => (
-                <p key={key}>
-                  {key} · {duration(value)}
-                </p>
+                <div className="mo-cause" key={key}>
+                  <span>
+                    {key} · {duration(value)}
+                  </span>
+                  <progress aria-label={key} value={value} max={Math.max(1, ...causes.values())} />
+                </div>
               ))
             : 'No intervals recorded.'}
         </Card>
@@ -196,6 +225,8 @@ type Props = {
   write: boolean
   admin: boolean
   profile: (m: Machine) => void
+  sample?: Activity[] | undefined
+  preview?: ReactNode
   children: ReactNode
   add: () => void
 }
@@ -207,11 +238,14 @@ export function MachineOperations({
   admin,
   profile,
   children,
+  sample,
+  preview,
   add,
 }: Props) {
-  const activity = useMaster<Activity>(company, '/machine-activity')
+  const activity = useMaster<Activity>(company, '/machine-activity', !sample)
   const [view, setView] = useState(views[0]!)
   const [filters, setFilters] = useState<Record<string, string>>({})
+  const [expanded, setExpanded] = useState(false)
   const [sort, setSort] = useState('Name')
   const [table, setTable] = useState(false)
   const [page, setPage] = useState(1)
@@ -224,7 +258,7 @@ export function MachineOperations({
     const timer = setInterval(() => setNow(Date.now()), 60000)
     return () => clearInterval(timer)
   }, [])
-  const activityByMachine = groupRecords(activity.data ?? [])
+  const activityByMachine = groupRecords(sample ?? activity.data ?? [])
   const servicesByMachine = groupRecords(services)
   const all = machines.map((m) =>
     summarize(m, activityByMachine.get(m.id) ?? [], servicesByMachine.get(m.id) ?? [], now),
@@ -240,6 +274,8 @@ export function MachineOperations({
           : (b.log[0]?.recorded_at || '').localeCompare(a.log[0]?.recorded_at || ''),
     )
   const { count, readiness, current, pending: tasks, overdue } = metrics(rows)
+  const overview = view === views[0]
+  const activeFilters = Object.values(filters).filter(Boolean)
   const calendar = view === views[4]
   const registry = view === views[2]
   const board = view === views[1]
@@ -273,18 +309,16 @@ export function MachineOperations({
             <Button size="small" onClick={() => setCommand({ row: r, mode: 'Change status' })}>
               Change status
             </Button>
-            <Button size="small" variant="ghost" onClick={() => setCommand({ row: r, mode: 'New ticket' })}>
-              New ticket
-            </Button>
-            {admin && (
-              <Button
-                size="small"
-                variant="ghost"
-                onClick={() => setCommand({ row: r, mode: 'Decommission' })}
-              >
-                Decommission
+            <ActionMenu label="More" accessibleLabel={'More actions for ' + r.name}>
+              <Button variant="ghost" onClick={() => setCommand({ row: r, mode: 'New ticket' })}>
+                New ticket
               </Button>
-            )}
+              {admin && (
+                <Button variant="danger" onClick={() => setCommand({ row: r, mode: 'Decommission' })}>
+                  Decommission
+                </Button>
+              )}
+            </ActionMenu>
           </>
         )}
       </div>
@@ -297,16 +331,20 @@ export function MachineOperations({
     const critical = r.state === 'Breakdown' && info?.priority === 'Critical'
     return (
       <article className="mo-machine" key={r.id} style={{ borderTopColor: colors[r.state] }}>
-        <small>{r.id}</small>
-        <strong>{r.name}</strong>
-        <span>
-          {r.category} · {r.location}
-        </span>
+        <small>
+          {machineRef(r.id)} · {r.location}
+        </small>
+        <button className="mo-link" onClick={() => profile(r)}>
+          {r.name}
+        </button>
+        <span>{r.category}</span>
         {r.state === 'Unknown' && <span>Registry · {r.status}</span>}
-        <b className={critical ? 'mo-critical' : ''}>
-          {r.state} {r.active && '· ' + duration(now - Date.parse(r.active.recorded_at))}
+        <b className={'mo-status' + (critical ? ' mo-critical' : '')}>
+          <i style={{ background: colors[r.state] }} />
+          {r.state} {r.active && '· ' + statusDuration(now - Date.parse(r.active.recorded_at))}
         </b>
         {info?.reason && <span>{info.reason}</span>}
+        {r.overdue > 0 && <strong className="mo-overdue">{r.overdue} overdue</strong>}
         {info?.expected && <span>Expected · {stamp(info.expected)}</span>}
         {info?.requirements && <span>Check · {info.requirements}</span>}
         <span>
@@ -333,156 +371,262 @@ export function MachineOperations({
       </article>
     )
   }
-  const kpis: [string, string | number, string, string][] = [
-    ['Registered', rows.length, '', ''],
-    ...states.slice(0, 5).map((s): [string, number, string, string] => [s, count(s), 'state', s]),
-    ['Readiness', readiness, 'state', 'Operational'],
-    ['Current downtime', duration(current), 'scope', 'Down'],
-    ['Pending tasks', tasks, 'scope', 'Pending'],
-    ['Overdue', overdue, 'scope', 'Overdue'],
-  ]
-  const jobs = rows
-    .flatMap((row) =>
-      row.tickets
-        .filter(
-          (t) =>
-            (!filters.priority || t.details.priority === filters.priority) &&
-            (!filters.technician || t.details.technician === filters.technician) &&
-            (!filters.scope ||
-              filters.scope === 'Down' ||
-              (pending(t) && (filters.scope === 'Pending' || (t.details.due && t.details.due < day(now))))),
-        )
-        .map((a) => ({ row, a })),
+  const kpis = [
+    ['Registered', rows.length, Factory, 'blue', '', ''],
+    ['Operational', count('Operational'), CircleCheck, 'green', 'state', 'Operational'],
+    ['Breakdown', count('Breakdown'), AlertTriangle, 'red', 'state', 'Breakdown'],
+    ['Maintenance', count('Maintenance'), Wrench, 'amber', 'state', 'Maintenance'],
+    ['Readiness', readiness, Gauge, 'blue', 'state', 'Operational'],
+  ] as const
+  const drill = (key: string, value: string) => {
+    if (key) filter(key, value)
+    changeView(views[1]!)
+  }
+  const attention = rows
+    .filter((r) => r.isDown || r.overdue)
+    .sort(
+      (a, b) =>
+        Number(b.state === 'Breakdown') - Number(a.state === 'Breakdown') ||
+        b.overdue - a.overdue ||
+        b.down.current - a.down.current,
     )
+  const tickets = rows.flatMap((row) =>
+    row.tickets
+      .filter(
+        (t) =>
+          (!filters.priority || t.details.priority === filters.priority) &&
+          (!filters.technician || t.details.technician === filters.technician) &&
+          (!filters.scope ||
+            filters.scope === 'Down' ||
+            (pending(t) && (filters.scope === 'Pending' || (t.details.due && t.details.due < day(now))))),
+      )
+      .map((a) => ({ row, a })),
+  )
+  const jobs = tickets
     .filter(({ a }) => !calendar || (a.details.due && a.details.due >= from && (!to || a.details.due <= to)))
     .sort((x, y) =>
       calendar
         ? (x.a.details.due || '').localeCompare(y.a.details.due || '')
         : y.a.recorded_at.localeCompare(x.a.recorded_at),
     )
-  const legacy = rows.filter(
+  const scheduledServices = rows.filter(
     (r) =>
       !filters.priority &&
       !filters.technician &&
       r.serviceDue &&
-      r.serviceDue >= from &&
-      (!to || r.serviceDue <= to),
+      (filters.scope !== 'Overdue' || r.serviceDue < day(now)),
   )
+  const legacy = scheduledServices.filter((r) => r.serviceDue! >= from && (!to || r.serviceDue! <= to))
   const total = board ? rows.length : jobs.length
   const start = (page - 1) * 20
   const pager = total > 20 && (
     <Pagination page={page} pages={Math.ceil(total / 20)} total={total} onChange={setPage} />
   )
+  const filterButton = (
+    <Button
+      icon={SlidersHorizontal}
+      variant="secondary"
+      size="small"
+      aria-expanded={expanded}
+      onClick={() => setExpanded(!expanded)}
+    >
+      {expanded ? 'Hide filters' : 'Filters'}
+      {activeFilters.length ? ' (' + activeFilters.length + ')' : ''}
+    </Button>
+  )
   return (
     <div className="mo">
-      <SectionTitle
-        title="Machine operations"
-        description="Manual reports · Asia/Colombo"
-        actions={write && <Button onClick={add}>Add New Machine</Button>}
-      />
       <Tabs
         ariaLabel="Machine operations"
         value={view}
         onChange={changeView}
         items={views.map((value, i) => ({ value, label: value, icon: icons[i] }))}
       />
+      <SectionTitle
+        title={overview ? 'Machine summary' : registry ? 'Equipment records' : view}
+        description={sample ? 'Sample data · 5 machines · Read only' : 'Manual reports · Asia/Colombo'}
+        actions={
+          <div className="row-actions">
+            {overview && filterButton}
+            {preview}
+            {write && (
+              <Button icon={Plus} onClick={add}>
+                New machine
+              </Button>
+            )}
+          </div>
+        }
+      />
       {saved && <p role="status">Machine activity saved.</p>}
       {registry ? (
         children
-      ) : activity.isLoading ? (
+      ) : !sample && activity.isLoading ? (
         <LoadingState />
-      ) : activity.error ? (
+      ) : !sample && activity.error ? (
         <ErrorState error={activity.error} onRetry={() => void activity.refetch()} />
       ) : (
         <>
-          <div className="mo-filters">
-            <SearchBox
-              value={filters.search || ''}
-              placeholder="Machine name or ID"
-              onChange={(v) => filter('search', v)}
-            />
-            {select(
-              'category',
-              all.map((r) => r.category),
-              'categories',
-            )}
-            {select(
-              'location',
-              all.map((r) => r.location),
-              'locations',
-            )}
-            {select('state', states, 'statuses')}
-            {select('priority', ['Low', 'Normal', 'High', 'Critical'], 'priorities')}
-            {select(
-              'technician',
-              all.flatMap((r) => [
-                r.active?.details.technician || '',
-                ...(ticketView ? r.tickets : r.tasks).map((t) => t.details.technician || ''),
-              ]),
-              'technicians',
-            )}
-            {select('scope', ['Down', 'Pending', 'Overdue'], 'work')}
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setFilters({})
-                setPage(1)
-                setFrom('')
-                setTo('')
-              }}
-            >
-              Clear filters
-            </Button>
-          </div>
-          {!rows.length ? (
-            <EmptyState message="No machines match this selection." />
-          ) : view === views[0] ? (
-            <>
-              <div className="mo-kpis">
-                {kpis.map(([label, n, key, value]) => (
-                  <button
-                    key={label}
-                    style={{
-                      borderLeftColor: colors[value] || colors[label === 'Overdue' ? 'Breakdown' : 'Testing'],
-                    }}
+          {overview && (
+            <div className="mo-kpis">
+              {kpis.map(([label, n, icon, tone, key, value]) => (
+                <StatCard
+                  key={label}
+                  label={label}
+                  icon={icon}
+                  tone={tone}
+                  value={n}
+                  ariaLabel={label + ' ' + n}
+                  onClick={() => drill(key, value)}
+                />
+              ))}
+            </div>
+          )}
+          {(!overview || expanded || activeFilters.length > 0) && (
+            <div className="mo-controls">
+              <div className="toolbar">
+                {(!overview || expanded) && (
+                  <>
+                    <SearchBox
+                      value={filters.search || ''}
+                      placeholder="Machine name or ID"
+                      onChange={(v) => filter('search', v)}
+                    />
+                    {select('state', states, 'statuses')}
+                  </>
+                )}
+                {!overview && filterButton}
+                {board && (
+                  <>
+                    <Button variant="secondary" onClick={() => setTable(!table)}>
+                      {table ? 'Board view' : 'Table view'}
+                    </Button>
+                    <Select
+                      aria-label="Sort machines"
+                      value={sort}
+                      onChange={(e) => {
+                        setSort(e.target.value)
+                        setPage(1)
+                      }}
+                    >
+                      <option>Name</option>
+                      <option>Downtime</option>
+                      <option>Recently updated</option>
+                    </Select>
+                  </>
+                )}
+                {(activeFilters.length > 0 || from || to) && (
+                  <Button
+                    variant="ghost"
+                    size="small"
                     onClick={() => {
-                      if (key) filter(key, value)
-                      changeView(views[1]!)
+                      setFilters({})
+                      setPage(1)
+                      setFrom('')
+                      setTo('')
                     }}
                   >
-                    {label}
-                    <strong>{n}</strong>
-                  </button>
-                ))}
+                    Clear filters
+                  </Button>
+                )}
+                {activeFilters.length > 0 && <small>{activeFilters.join(' · ')}</small>}
               </div>
+              {expanded && (
+                <div className="mo-filters">
+                  {select(
+                    'category',
+                    all.map((r) => r.category),
+                    'categories',
+                  )}
+                  {select(
+                    'location',
+                    all.map((r) => r.location),
+                    'locations',
+                  )}
+
+                  {select('priority', ['Low', 'Normal', 'High', 'Critical'], 'priorities')}
+                  {select(
+                    'technician',
+                    all.flatMap((r) => [
+                      r.active?.details.technician || '',
+                      ...(ticketView ? r.tickets : r.tasks).map((t) => t.details.technician || ''),
+                    ]),
+                    'technicians',
+                  )}
+                  {select('scope', ['Down', 'Pending', 'Overdue'], 'work')}
+                </div>
+              )}
+            </div>
+          )}
+          {!rows.length ? (
+            <EmptyState
+              message={
+                all.length
+                  ? 'Clear the filters to see all machines.'
+                  : 'Register a machine to start tracking maintenance.'
+              }
+              title={all.length ? 'No matching machines' : 'No machines yet'}
+            />
+          ) : view === views[0] ? (
+            <>
+              <Card className="mo-summary">
+                <SectionTitle
+                  title="Status distribution"
+                  description="Readiness is the share of selected machines marked Operational."
+                />
+                <div className="mo-bar" aria-hidden="true">
+                  {states.map((state) => (
+                    <i
+                      key={state}
+                      style={{ background: colors[state], width: (100 * count(state)) / rows.length + '%' }}
+                    />
+                  ))}
+                </div>
+                <div className="mo-legend">
+                  {states
+                    .filter((state, i) => i < 5 || count(state) > 0)
+                    .map((state) => (
+                      <button
+                        key={state}
+                        aria-label={count(state) + ' machines · ' + state}
+                        className="mo-status"
+                        onClick={() => drill('state', state)}
+                      >
+                        <i style={{ background: colors[state] }} />
+                        {state} <strong>{count(state)}</strong>
+                      </button>
+                    ))}
+                </div>
+                <div className="mo-work">
+                  <button onClick={() => drill('scope', 'Down')}>
+                    <Clock3 size={17} />
+                    Current downtime <strong>{duration(current)}</strong>
+                  </button>
+                  <button onClick={() => drill('scope', 'Pending')}>
+                    <ListChecks size={17} />
+                    Pending tasks <strong>{tasks}</strong>
+                  </button>
+                  <button onClick={() => drill('scope', 'Overdue')}>
+                    <CalendarClock size={17} />
+                    Overdue <strong>{overdue}</strong>
+                  </button>
+                </div>
+              </Card>
               <SectionTitle
-                title="Status distribution"
-                description="Readiness is the share of selected machines marked Operational. Downtime sums current outage durations."
+                title={'Needs attention (' + attention.length + ')'}
+                actions={
+                  <Button variant="secondary" size="small" onClick={() => changeView(views[1]!)}>
+                    Open board
+                  </Button>
+                }
               />
-              <Distribution rows={rows} />
-              <SectionTitle title="Needs attention" />
-              <div className="mo-grid">{rows.filter((r) => r.isDown || r.overdue).map(machineCard)}</div>
-              {!rows.some((r) => r.isDown || r.overdue) && <p>No active outages or overdue maintenance.</p>}
+              {attention.length ? (
+                <div className="mo-grid">{attention.map(machineCard)}</div>
+              ) : (
+                <Card>No active outages or overdue maintenance.</Card>
+              )}
             </>
           ) : board ? (
             <>
-              <div className="toolbar">
-                <Button variant="secondary" onClick={() => setTable(!table)}>
-                  {table ? 'Board view' : 'Table view'}
-                </Button>
-                <Select
-                  aria-label="Sort machines"
-                  value={sort}
-                  onChange={(e) => {
-                    setSort(e.target.value)
-                    setPage(1)
-                  }}
-                >
-                  <option>Name</option>
-                  <option>Downtime</option>
-                  <option>Recently updated</option>
-                </Select>
-              </div>
               {table ? (
                 <>
                   <TableWrap>
@@ -501,10 +645,15 @@ export function MachineOperations({
                           <tr key={r.id}>
                             <td>
                               {r.name}
-                              <small className="table-subtext">{r.id}</small>
+                              <small className="table-subtext">{machineRef(r.id)}</small>
                             </td>
                             <td>{r.location}</td>
-                            <td>{r.state}</td>
+                            <td>
+                              <span className="mo-status">
+                                <i style={{ background: colors[r.state] }} />
+                                {r.state}
+                              </span>
+                            </td>
                             <td>{r.next || '—'}</td>
                             <td>{actions(r)}</td>
                           </tr>
@@ -517,24 +666,30 @@ export function MachineOperations({
               ) : (
                 <div className="mo-board" tabIndex={0}>
                   {states
-                    .filter((s, i) => i < 5 || count(s))
+                    .filter((s, i) => (filters.state ? s === filters.state : i < 5 || count(s)))
                     .map((s) => (
-                      <section key={s}>
+                      <section key={s} style={{ borderTopColor: colors[s] }}>
                         <h3>
                           {s === 'Testing' ? 'Testing / Quality Check' : s === 'Idle' ? 'Idle / Standby' : s}{' '}
                           · {count(s)}
                         </h3>
-                        {rows.filter((r) => r.state === s).map(machineCard)}
+                        {count(s) ? (
+                          rows.filter((r) => r.state === s).map(machineCard)
+                        ) : (
+                          <small>No machines</small>
+                        )}
                       </section>
                     ))}
                 </div>
               )}
             </>
           ) : view === views[5] ? (
-            <Reports rows={rows} now={now} />
+            <Card className="mo-report">
+              <Reports rows={rows} now={now} />
+            </Card>
           ) : (
             <>
-              <div className="toolbar">
+              <div className="toolbar mo-date-range">
                 {calendar && (
                   <>
                     <Input
@@ -578,79 +733,103 @@ export function MachineOperations({
                   </Select>
                 )}
               </div>
-              {jobs.length ? (
-                <TableWrap>
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Schedule</th>
-                        <th>Machine / work</th>
-                        <th>Priority / technician</th>
-                        <th>Workflow</th>
-                        <th>Last update</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {jobs.slice(start, start + 20).map(({ row, a }) => (
-                        <tr key={a.id}>
-                          <td>
-                            {a.details.due || 'Unscheduled'}
-                            <span className="table-subtext">
-                              {!pending(a)
-                                ? a.ticket_status === 'Cancelled'
-                                  ? 'Cancelled'
-                                  : 'Completed'
-                                : a.details.due
-                                  ? a.details.due < day(now)
-                                    ? 'Overdue'
-                                    : 'Upcoming'
-                                  : ''}
-                              {a.details.repeat ? ' · Every ' + a.details.repeat + ' days' : ''}
-                            </span>
-                          </td>
-                          <td>
-                            <Button size="small" variant="ghost" onClick={() => profile(row)}>
-                              {row.name}
-                            </Button>
-                            <span className="table-subtext">
-                              {a.details.kind} · {a.details.title}
-                            </span>
-                          </td>
-                          <td>
-                            {a.details.priority} · {a.details.technician || 'Unassigned'}
-                          </td>
-                          <td>
-                            {a.ticket_status}{' '}
-                            {write && ticketSteps[a.ticket_status!] && row.state !== 'Decommissioned' && (
-                              <Button
-                                size="small"
-                                variant="secondary"
-                                onClick={() => setCommand({ row, ticket: a, mode: 'Update ticket' })}
-                              >
-                                Update ticket
-                              </Button>
-                            )}
-                          </td>
-                          <td>
-                            {stamp(a.recorded_at)}
-                            <span className="table-subtext">{a.details.note}</span>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </TableWrap>
-              ) : (
-                <EmptyState message="No tickets in this selection." />
+              {calendar && (
+                <MachineCalendar
+                  dates={[
+                    ...tickets.map((t) => t.a.details.due),
+                    ...scheduledServices.map((r) => r.serviceDue),
+                  ]}
+                  today={day(now)}
+                  from={from}
+                  to={to}
+                  select={(d) => {
+                    setPage(1)
+                    setFrom(d)
+                    setTo(d)
+                  }}
+                />
               )}
-              {pager}
-              {calendar &&
-                legacy.map((r) => (
-                  <p key={r.id}>
-                    {r.serviceDue} · {r.name} · Registry service ·{' '}
-                    {r.serviceDue! < day(now) ? 'Overdue' : 'Upcoming'}
-                  </p>
-                ))}
+              <Card className="mo-jobs">
+                {jobs.length ? (
+                  <TableWrap>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Schedule</th>
+                          <th>Machine / work</th>
+                          <th>Priority / technician</th>
+                          <th>Workflow</th>
+                          <th>Last update</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {jobs.slice(start, start + 20).map(({ row, a }) => (
+                          <tr key={a.id}>
+                            <td>
+                              {a.details.due || 'Unscheduled'}
+                              <span className="table-subtext">
+                                {!pending(a)
+                                  ? a.ticket_status === 'Cancelled'
+                                    ? 'Cancelled'
+                                    : 'Completed'
+                                  : a.details.due
+                                    ? a.details.due < day(now)
+                                      ? 'Overdue'
+                                      : 'Upcoming'
+                                    : ''}
+                                {a.details.repeat ? ' · Every ' + a.details.repeat + ' days' : ''}
+                              </span>
+                            </td>
+                            <td>
+                              <Button size="small" variant="ghost" onClick={() => profile(row)}>
+                                {row.name}
+                              </Button>
+                              <span className="table-subtext">
+                                {a.details.kind} · {a.details.title}
+                              </span>
+                            </td>
+                            <td>
+                              {a.details.priority} · {a.details.technician || 'Unassigned'}
+                            </td>
+                            <td>
+                              {a.ticket_status}{' '}
+                              {write && ticketSteps[a.ticket_status!] && row.state !== 'Decommissioned' && (
+                                <Button
+                                  size="small"
+                                  variant="secondary"
+                                  onClick={() => setCommand({ row, ticket: a, mode: 'Update ticket' })}
+                                >
+                                  Update ticket
+                                </Button>
+                              )}
+                            </td>
+                            <td>
+                              {stamp(a.recorded_at)}
+                              <span className="table-subtext">{a.details.note}</span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </TableWrap>
+                ) : calendar && legacy.length ? null : (
+                  <EmptyState
+                    message={
+                      calendar
+                        ? 'Choose another date range or schedule a ticket.'
+                        : 'Create a ticket using the machine selector.'
+                    }
+                  />
+                )}
+                {pager}
+                {calendar &&
+                  legacy.map((r) => (
+                    <p key={r.id}>
+                      {r.serviceDue} · {r.name} · Registry service ·{' '}
+                      {r.serviceDue! < day(now) ? 'Overdue' : 'Upcoming'}
+                    </p>
+                  ))}
+              </Card>
             </>
           )}
         </>

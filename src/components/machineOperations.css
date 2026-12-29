@@ -1,91 +1,218 @@
-.mo {
+.machine-workspace.page-stack,
+.mo,
+.mo-report,
+.mo-profile {
   display: grid;
-  gap: 1rem;
   grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
 }
-.mo .tabs,
-.mo-board {
+.machine-workspace .page-header h1 {
+  font-size: clamp(1.6rem, 2.2vw, 2rem);
+  margin-bottom: 4px;
+}
+.machine-workspace > .tabs,
+.mo > .tabs {
+  flex-wrap: nowrap;
   overflow-x: auto;
+  scrollbar-width: thin;
 }
+.machine-workspace .tabs__item,
 .mo .tabs__item {
   white-space: nowrap;
   flex-shrink: 0;
 }
+.machine-workspace > .tabs[aria-label='Master'] {
+  width: fit-content;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+.machine-workspace .tabs__item--active {
+  color: var(--primary);
+}
+.mo .section-title,
+.mo .toolbar,
+.mo-profile .toolbar {
+  margin-bottom: 0;
+}
+.mo .section-title p {
+  line-height: 1.5;
+}
+.mo-controls,
+.mo-summary,
+.mo-registry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
 .mo-grid,
 .mo-filters,
 .mo-kpis,
-.mo-distribution {
+.mo-distribution,
+.mo-profile-summary {
   display: grid;
   gap: 12px;
-  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr));
+}
+.mo-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(285px, 100%), 1fr));
 }
 .mo-filters {
-  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(154px, 100%), 1fr));
+}
+.mo-profile-summary {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .mo-kpis {
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
-.mo-kpis button,
-.mo-machine {
-  background: var(--surface);
-  color: inherit;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 14px;
-  text-align: left;
-  font: inherit;
+.mo-kpis .stat-card,
+.mo-profile-summary .stat-card {
+  min-height: 92px;
+  padding: 15px;
+  align-items: center;
+  gap: 10px;
+}
+.mo-kpis .stat-card__content > strong {
+  font-size: 1.35rem;
+}
+.mo-profile-summary .stat-card__content > strong {
+  font-size: 1rem;
   overflow-wrap: anywhere;
 }
-.mo-kpis button {
-  border-left-width: 4px;
+.mo-status,
+.mo-identity,
+.mo-legend,
+.mo-work,
+.mo-work button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mo-status {
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+.mo-status i {
+  height: 9px;
+  width: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.mo-legend,
+.mo-work {
+  flex-wrap: wrap;
+}
+.mo-link,
+.mo-legend button,
+.mo-work button {
+  color: var(--ink);
   cursor: pointer;
+  background: transparent;
+  border: 0;
 }
-.mo-kpis button:hover,
-.mo-board section {
+.mo-link {
+  font-size: 0.92rem;
+  color: var(--primary);
+  font-weight: 700;
+  padding: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.mo-link:hover {
+  text-decoration: underline;
+}
+.mo-work {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.mo-legend button,
+.mo-work button {
+  padding: 7px;
+  border-radius: 8px;
+  font-size: 0.8rem;
+}
+.mo-legend button:hover,
+.mo-work button:hover {
+  background: var(--primary-soft);
+}
+.mo-work button {
+  flex: 1 1 auto;
+  justify-content: center;
   background: var(--surface-soft);
+  min-height: 40px;
 }
-.mo-kpis strong {
-  display: block;
-  font-size: 1.45rem;
-  margin-top: 6px;
+.mo-work svg,
+.mo-machine small,
+.machine-history-item small,
+.mo-profile small,
+.mo-profile details,
+.mo-controls small {
+  color: var(--muted);
 }
+.mo-bar,
 .mo-distribution div div {
-  height: 7px;
   background: var(--surface-soft);
+  height: 9px;
+  display: flex;
+  overflow: hidden;
   border-radius: 6px;
-  margin-top: 6px;
 }
+.mo-bar,
 .mo-distribution i {
-  display: block;
-  border-radius: inherit;
-  height: 100%;
   animation: mo-grow 0.35s ease-out;
   transform-origin: left;
+}
+.mo-distribution div div {
+  margin-top: 6px;
+}
+.mo-distribution,
+.mo-cause {
+  font-size: 0.84rem;
+}
+.mo-cause progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin-block: 5px 10px;
 }
 .mo-board {
   display: flex;
   gap: 12px;
   padding-bottom: 12px;
-  align-items: flex-start;
+  align-items: stretch;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
 }
 .mo-board section {
-  flex: 1 0 245px;
+  flex: 1 0 246px;
   padding: 10px;
   border-radius: var(--radius);
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-top: 3px solid;
+  scroll-snap-align: start;
 }
 .mo-board h3 {
-  font-size: 0.95rem;
+  font-size: 0.9rem;
   margin: 0.35rem 0 0.9rem;
 }
 .mo-machine {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: 7px;
-  border-top-width: 4px;
-  margin-bottom: 10px;
+  border: 1px solid var(--line);
+  border-top-width: 3px;
+  background: var(--surface);
+  padding: 14px;
+  border-radius: var(--radius);
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+  box-shadow: var(--shadow-sm);
 }
-.mo-machine strong {
-  font-size: 1rem;
+.mo-board .mo-machine + .mo-machine {
+  margin-top: 10px;
 }
 .mo-machine small {
   font-size: 0.75rem;
@@ -93,21 +220,65 @@
 .mo-machine progress {
   width: 100%;
   height: 6px;
-  accent-color: #22c55e;
+  accent-color: #15966a;
 }
 .mo-machine .row-actions {
   flex-wrap: wrap;
   justify-content: flex-start;
+  margin-top: 4px;
 }
-.mo-critical::before {
-  content: '';
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  background: #ef4444;
-  border-radius: 50%;
-  margin-right: 6px;
+.mo-critical i {
   animation: mo-pulse 1.6s ease-in-out infinite alternate;
+}
+.mo-identity img {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 9px;
+}
+.mo-profile .mo-identity {
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.mo-profile .mo-identity img {
+  width: 88px;
+  height: 88px;
+}
+.mo-profile p,
+.mo-profile h3 {
+  margin: 0;
+}
+.mo-profile details {
+  font-size: 0.78rem;
+  margin-top: 6px;
+}
+.mo-profile summary {
+  cursor: pointer;
+}
+.mo-profile .tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+.mo-profile .tabs__item {
+  flex-shrink: 0;
+}
+.mo-profile .toolbar {
+  align-items: end;
+}
+.machine-history-item {
+  padding: 10px 14px;
+  border-left: 3px solid var(--primary);
+  background: var(--surface-soft);
+  overflow-wrap: anywhere;
+  font-size: 0.82rem;
+}
+.machine-history-item p {
+  margin: 5px 0;
+}
+.mo table progress {
+  vertical-align: middle;
+  max-width: 100px;
+  accent-color: #15966a;
 }
 @keyframes mo-grow {
   from {
@@ -120,47 +291,181 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mo-critical::before,
-  .mo-distribution i {
+  .mo-critical i,
+  .mo-distribution i,
+  .mo-bar {
     animation: none;
   }
 }
-@media (max-width: 950px) {
+@media (max-width: 1000px) {
+  .mo-kpis .stat-card__icon {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
   .mo-kpis,
-  .mo-filters {
+  .mo-filters,
+  .mo-profile-summary,
+  .mo-registry .toolbar {
+    display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
   }
-  .mo-filters > * {
-    min-width: 0;
-    width: 100%;
+  .mo-kpis .stat-card:last-child,
+  .mo-registry .search-box {
+    grid-column: 1/-1;
   }
-  .mo-kpis button {
+  .mo-kpis .stat-card,
+  .mo-profile-summary .stat-card {
     padding: 10px;
+    min-height: 68px;
   }
-  .mo-kpis strong {
+  .mo-profile-summary .stat-card__icon {
+    display: none;
+  }
+  .mo-kpis .stat-card__content > strong {
     font-size: 1.1rem;
   }
+  .mo .toolbar > *,
+  .mo-filters > *,
+  .mo-registry .toolbar .select,
+  .mo-profile .toolbar > * {
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+  }
+  .mo-controls .toolbar > .button {
+    width: auto;
+  }
+  .mo .section-title {
+    flex-direction: column;
+    gap: 8px;
+  }
+  .mo .section-title .row-actions {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  .mo-work button {
+    justify-content: space-between;
+    flex-basis: 100%;
+  }
+  .mo .section-title > div:last-child:not(:first-child) {
+    width: auto;
+  }
+  .mo-board section {
+    flex-basis: min(280px, 90%);
+  }
+  .mo-legend {
+    gap: 3px;
+  }
+  .mo-legend button {
+    padding: 6px 4px;
+  }
+  .machine-workspace.page-stack,
+  .mo {
+    gap: 12px;
+  }
+  .mo-identity {
+    flex-wrap: wrap;
+  }
 }
-.machine-history-item {
-  padding: 12px 0;
-  border-top: 1px solid var(--line);
-  overflow-wrap: anywhere;
+.mo-calendar {
+  display: grid;
+  gap: 14px;
 }
-.machine-history-item p {
-  margin: 5px 0;
+.mo-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+  font-size: 0.8rem;
+  text-align: center;
 }
-.machine-history-item small,
-.mo-machine small {
-  color: var(--muted);
+.mo-days button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  min-height: 42px;
+  cursor: pointer;
 }
-.mo .section-title {
-  margin-bottom: 0;
+.mo-days button[aria-current],
+.mo-days button:hover {
+  border-color: var(--primary);
 }
-.mo .section-title p {
-  line-height: 1.5;
+.mo-days button[aria-pressed='true'] {
+  background: var(--primary);
+  color: white;
 }
-.mo table progress {
-  vertical-align: middle;
-  max-width: 100px;
-  accent-color: #22c55e;
+.mo-days b {
+  border-radius: 100px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  min-width: 20px;
+  padding: 2px;
+}
+@media (max-width: 760px) {
+  .mo-controls .toolbar,
+  .mo-profile .toolbar,
+  .mo-date-range.toolbar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .mo-controls .search-box,
+  .mo-date-range .select {
+    grid-column: 1/-1;
+  }
+  .mo-days button {
+    padding: 2px;
+    flex-direction: column;
+    gap: 0;
+  }
+  .mo .row-actions {
+    flex-wrap: wrap;
+  }
+  .mo-profile .row-actions {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: start;
+  }
+}
+.mo-overdue {
+  color: var(--danger, #b42318);
+}
+@media (min-width: 761px) {
+  .mo .toolbar > .input,
+  .mo .toolbar > .select,
+  .mo-profile .toolbar > .field {
+    width: auto;
+    flex: 0 1 168px;
+    min-width: 130px;
+  }
+  .mo .toolbar > .search-box {
+    flex: 1 1 200px;
+    min-width: 170px;
+  }
+  .mo-registry .toolbar > .select {
+    flex: 1 1 136px;
+  }
+  .mo-date-range .select {
+    margin-left: auto;
+  }
+  .mo .mo-date-range > .select {
+    flex-basis: 220px;
+  }
+  .mo-board section {
+    flex-basis: 217px;
+    min-width: 0;
+  }
+  .mo-board .mo-machine {
+    padding: 11px;
+  }
+  .mo-board .mo-machine .button {
+    padding-inline: 7px;
+  }
 }

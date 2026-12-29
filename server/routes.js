@@ -885,8 +885,10 @@ const attendanceActions = [
   ['punches/:id/resolve','resolve','attendance.supervise',z.object({
     employee_id: z.uuid(), reason: z.string().trim().min(1).max(500),
   }).strict()],
-  ['holidays', 'holiday', 'system.admin', z.discriminatedUnion('remove', [
-    z.object({work_date:z.iso.date(), scheduled_shift:z.enum(['day','night']), remove:z.literal(true)}).strict(),
+  ['holidays', 'holiday', 'system.admin', z.union([
+    z.object({work_date:z.iso.date(), scheduled_shift:z.literal('all'), remove:z.literal(false),
+      template_key:z.literal('factory-closed'), employee_ids:z.array(z.uuid()).length(0), active:z.literal(true)}).strict(),
+    z.object({work_date:z.iso.date(), scheduled_shift:z.enum(['day','night','all']), remove:z.literal(true)}).strict(),
     z.object({work_date:z.iso.date(), scheduled_shift:z.enum(['day','night']), remove:z.literal(false),
       template_key:z.union([z.uuid(),z.enum(['full-1','full-2'])]), name:z.string().trim().min(1).max(80).optional(), employee_ids:z.array(z.uuid()).max(100), active:z.boolean()}).strict(),
   ])],

@@ -9,6 +9,8 @@ declare
   request jsonb;
   holiday jsonb;
   other_staff uuid;
+  closure jsonb;
+  shift_name text;
   saved uuid;
   row_data public.attendance_register;
 
@@ -43,16 +45,53 @@ begin
   perform public.erp_execute('attendance.holiday',holiday||'{"employee_ids":[]}','all-'||actor);
   if not exists(select from public.effective_attendance_roster where employee_id=other_staff and work_date=d)
     then raise exception 'Company holiday missing'; end if;
+  closure:=jsonb_build_object('company_id',company,'work_date',d,'scheduled_shift','all',
+    'template_key','factory-closed','employee_ids','[]'::jsonb,'active',true,'remove',false);
+  insert into public.employee_shift_roster(company_id,employee_id,work_date,scheduled_shift,updated_by)
+    values(company,other_staff,d,'night',actor);
+  perform public.erp_execute('attendance.holiday',closure,'close-'||actor);
+  if (select count(*) from public.effective_attendance_roster where employee_id in (staff,other_staff)
+    and work_date=d and scheduled_shift='off' and template_key is null)<>2
+    or exists(select from public.effective_attendance_roster where employee_id in (staff,other_staff)
+      and work_date=d and scheduled_shift<>'off') then raise exception 'Closure did not override both shifts'; end if;
+  foreach shift_name in array array['day','night'] loop
+    begin
+      perform public.erp_execute('attendance.roster',request||jsonb_build_object('scheduled_shift',shift_name),'blocked-'||shift_name||actor);
+      raise exception 'Allowed roster on closed date';
+    exception when sqlstate '22023' then
+      if sqlerrm not like 'Factory closed%' then raise; end if;
+    end;
+    begin
+      perform public.erp_execute('daily_target.upsert',request||jsonb_build_object('scheduled_shift',shift_name,
+        'attendance_choice','present','in_time',case when shift_name='day' then '09:00' else '20:00' end,
+        'out_time',case when shift_name='day' then '17:00' else '05:00' end,
+        'day_type','normal','target_hours',8,'target_percent',100),'work-'||shift_name||actor);
+      raise exception 'Allowed work on closed date';
+    exception when sqlstate '22023' then
+      if sqlerrm not like 'Factory closed%' then raise; end if;
+    end;
+  end loop;
   insert into public.attendance_devices(id) values(device);
   insert into public.attendance_punches(device_id,event_id,device_user_id,company_id,employee_id,punch_at,io_mode,retained)
     select device,gen_random_uuid()::text,1,company,staff,(d+t) at time zone 'Asia/Colombo',1,true
       from unnest(array[time '09:00',time '17:00']) t;
+  if exists(select from public.attendance_punch_pairs where employee_id=staff and work_date=d)
+    then raise exception 'Closed day scans became attendance'; end if;
+  perform public.erp_execute('attendance.holiday',closure||'{"remove":true}','open-'||actor);
+  if not exists(select from public.effective_attendance_roster where employee_id=other_staff and work_date=d and scheduled_shift='night')
+    then raise exception 'Night roster not restored'; end if;
   if not exists(select 1 from public.attendance_punch_pairs where employee_id=staff and work_date=d and ot_minutes=480 and late_minutes=0)
     then raise exception 'Full OT scan mismatch'; end if;
   if (public.erp_daily_work_ot_rate(company,staff,d,'day')->>'rate')::numeric is distinct from 700
     then raise exception 'Wrong rate in preview'; end if;
   saved:=(public.erp_execute('daily_target.upsert',request||'{"attendance_choice":"present","in_time":"09:00","out_time":"17:00",
     "day_type":"normal","target_hours":8,"target_percent":100}','full-'||actor)->>'id')::uuid;
+  begin
+    perform public.erp_execute('attendance.holiday',closure,'conflict-'||actor);
+    raise exception 'Closed a date with posted work';
+  exception when sqlstate '22023' then
+    if sqlerrm not like 'Resolve existing work%' then raise; end if;
+  end;
   select * into strict row_data from public.attendance_register where daily_work_id=saved;
   if row_data.day_type is distinct from 'ot' or row_data.ot_minutes<>480 or row_data.late_minutes<>0 or row_data.ot_calculated_amount<>5600 or row_data.day_hours<>0
     then raise exception 'Expected 8 hours at 700, got %',to_jsonb(row_data); end if;

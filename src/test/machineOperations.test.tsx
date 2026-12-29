@@ -1,3 +1,5 @@
+import { Machines } from '../components/MachineMaster'
+import { MachineCalendar } from '../components/MachineCalendar'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -116,4 +118,56 @@ describe('machine operations', () => {
     await user.click(screen.getByText('Table view'))
     expect(within(screen.getByRole('table')).getByText('Mill B')).toBeVisible()
   })
+})
+
+it('isolates the five read-only samples from the active company and restores registry data on exit', async () => {
+  const user = userEvent.setup()
+  const post = vi.spyOn(api, 'post')
+  const list = vi.spyOn(api, 'list').mockImplementation((path) =>
+    Promise.resolve({
+      items: path === '/machines' ? [machine] : [],
+      page: 1,
+      pages: 1,
+      total: path === '/machines' ? 1 : 0,
+      page_size: 100,
+    }),
+  )
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Machines company="CK" admin write />
+    </QueryClientProvider>,
+  )
+  await screen.findByRole('button', { name: 'Registered 1' })
+  await user.click(screen.getByText('Preview 5 machines'))
+  expect(screen.getByRole('button', { name: 'Registered 5' })).toBeVisible()
+  expect(screen.queryByText('New machine')).toBeNull()
+  await user.click(screen.getByRole('tab', { name: 'Machine Registry' }))
+  expect(screen.queryByText('Press A')).toBeNull()
+  expect(screen.getAllByRole('row')).toHaveLength(6)
+  await user.click(screen.getByText('Hydraulic Press'))
+  expect(screen.getByRole('dialog')).toHaveTextContent('MC-003')
+  expect(list.mock.calls.some(([path]) => path.includes('machine-postings'))).toBe(false)
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByText('Exit sample'))
+  expect(await screen.findByRole('button', { name: 'Registered 1' })).toBeVisible()
+  expect(post).not.toHaveBeenCalled()
+})
+
+it('counts scheduled work on the correct day across month boundaries', async () => {
+  const select = vi.fn()
+  const user = userEvent.setup()
+  render(
+    <MachineCalendar
+      today="2026-12-30"
+      dates={['2027-01-01', '2027-01-01', undefined]}
+      from=""
+      to=""
+      select={select}
+    />,
+  )
+  await user.click(screen.getByLabelText('Next month'))
+  await user.click(screen.getByLabelText('2027-01-01 · 2 scheduled'))
+  expect(select).toHaveBeenCalledWith('2027-01-01')
+  await user.click(screen.getByText('Today'))
+  expect(select).toHaveBeenLastCalledWith('2026-12-30')
 })
