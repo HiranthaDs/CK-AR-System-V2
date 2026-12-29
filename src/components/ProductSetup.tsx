@@ -3,7 +3,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import type { UseMutationResult } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
-import { Boxes, Factory, ImagePlus, PackageOpen, Pencil, Trash2 } from 'lucide-react'
+import { Boxes, Eye, Factory, ImagePlus, PackageOpen, Pencil, Trash2 } from 'lucide-react'
 import { z } from 'zod/v3'
 import { supabase } from '../lib/supabase'
 import { money, numberValue } from '../lib/format'
@@ -321,7 +321,7 @@ export function ProductCards({
             {
               <div className="product-admin-card__actions">
                 <ActionMenu accessibleLabel={`Actions for ${product.name}`}>
-                  <Button variant="ghost" size="small" onClick={() => setDetail(product)}>
+                  <Button variant="ghost" size="small" icon={Eye} onClick={() => setDetail(product)}>
                     View Details
                   </Button>
                   {canWrite && (

@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
+import { Pencil, Plus } from 'lucide-react'
 import { api } from '../lib/api'
 import { useMaster } from '../lib/productionMaster'
 import { Button, Card, Field, Input, Select } from './UI'
@@ -119,7 +119,7 @@ export function MasterSettings({company,write}:{company:string;write:boolean}){
         <div><small>{new Date(o.created_at).toLocaleDateString()} · {o.created_by??'System'}</small></div>
       </div>
       <span>{o.active?'Active':'Inactive'}</span>
-      {write&&<Button type="button" size="small" variant="secondary" onClick={()=>setEditor(o)}>Edit</Button>}
+      {write&&<Button type="button" size="small" variant="ghost" icon={Pencil} onClick={()=>setEditor(o)}>Edit</Button>}
     </div>)}
   </Card>
 }

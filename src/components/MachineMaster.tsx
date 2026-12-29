@@ -575,6 +575,9 @@ function MachineContent({
                       </p>
                       {write && (
                         <Button
+                          size="small"
+                          variant="ghost"
+                          icon={Pencil}
                           onClick={() =>
                             show(event.kind === 'Maintenance' ? 'Maintenance' : 'Breakdown', machine, event)
                           }

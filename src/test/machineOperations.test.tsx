@@ -171,3 +171,36 @@ it('counts scheduled work on the correct day across month boundaries', async () 
   await user.click(screen.getByText('Today'))
   expect(select).toHaveBeenLastCalledWith('2026-12-30')
 })
+
+it('groups machine actions on cards and in the table and hides decommission for non-admins', async () => {
+  const user = userEvent.setup()
+  const profile = vi.fn()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MachineOperations
+        company="CK"
+        machines={[machine]}
+        services={[]}
+        sample={[breakdown]}
+        write
+        admin={false}
+        profile={profile}
+        add={vi.fn()}
+      >
+        <div>Registry</div>
+      </MachineOperations>
+    </QueryClientProvider>,
+  )
+  await user.click(screen.getByText('Machine Board'))
+  for (const table of [false, true]) {
+    if (table) await user.click(screen.getByText('Table view'))
+    expect(screen.queryByText('Change status')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Actions for Press A' }))
+    const menu = within(screen.getByRole('group', { name: 'Actions for Press A' }))
+    expect(menu.getByText('Change status')).toBeVisible()
+    expect(menu.getByText('New ticket')).toBeVisible()
+    expect(menu.queryByText('Decommission')).toBeNull()
+    await user.click(menu.getByText('Profile'))
+    expect(profile).toHaveBeenCalledWith(expect.objectContaining({ id: machine.id }))
+  }
+})

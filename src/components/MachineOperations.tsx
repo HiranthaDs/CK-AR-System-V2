@@ -1,6 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
   Plus,
+  Eye,
+  Pencil,
+  PowerOff,
+  ArrowRightLeft,
   SlidersHorizontal,
   CircleCheck,
   AlertTriangle,
@@ -299,28 +303,39 @@ export function MachineOperations({
     )
   }
   function actions(r: Row) {
+    const viewProfile = (
+      <Button size="small" variant="ghost" icon={Eye} onClick={() => profile(r)}>
+        Profile
+      </Button>
+    )
+    if (!write || r.state === 'Decommissioned') return viewProfile
     return (
       <div className="row-actions">
-        <Button size="small" variant="secondary" onClick={() => profile(r)}>
-          Profile
-        </Button>
-        {write && r.state !== 'Decommissioned' && (
-          <>
-            <Button size="small" onClick={() => setCommand({ row: r, mode: 'Change status' })}>
-              Change status
+        <ActionMenu accessibleLabel={'Actions for ' + r.name}>
+          {viewProfile}
+          <Button
+            size="small"
+            variant="ghost"
+            icon={ArrowRightLeft}
+            onClick={() => setCommand({ row: r, mode: 'Change status' })}
+          >
+            Change status
+          </Button>
+          <Button size="small" variant="ghost" icon={Ticket} onClick={() => setCommand({ row: r, mode: 'New ticket' })}>
+            New ticket
+          </Button>
+          {admin && (
+            <Button
+              size="small"
+              variant="ghost"
+              className="mo-decommission"
+              icon={PowerOff}
+              onClick={() => setCommand({ row: r, mode: 'Decommission' })}
+            >
+              Decommission
             </Button>
-            <ActionMenu label="More" accessibleLabel={'More actions for ' + r.name}>
-              <Button variant="ghost" onClick={() => setCommand({ row: r, mode: 'New ticket' })}>
-                New ticket
-              </Button>
-              {admin && (
-                <Button variant="danger" onClick={() => setCommand({ row: r, mode: 'Decommission' })}>
-                  Decommission
-                </Button>
-              )}
-            </ActionMenu>
-          </>
-        )}
+          )}
+        </ActionMenu>
       </div>
     )
   }
@@ -781,7 +796,7 @@ export function MachineOperations({
                               </span>
                             </td>
                             <td>
-                              <Button size="small" variant="ghost" onClick={() => profile(row)}>
+                              <Button size="small" variant="ghost" icon={Eye} onClick={() => profile(row)}>
                                 {row.name}
                               </Button>
                               <span className="table-subtext">
@@ -796,7 +811,8 @@ export function MachineOperations({
                               {write && ticketSteps[a.ticket_status!] && row.state !== 'Decommissioned' && (
                                 <Button
                                   size="small"
-                                  variant="secondary"
+                                  variant="ghost"
+                                  icon={Pencil}
                                   onClick={() => setCommand({ row, ticket: a, mode: 'Update ticket' })}
                                 >
                                   Update ticket

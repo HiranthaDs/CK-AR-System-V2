@@ -222,6 +222,13 @@
   height: 6px;
   accent-color: #15966a;
 }
+.button.mo-decommission {
+  color: var(--danger);
+}
+.button.mo-decommission:hover:not(:disabled) {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
 .mo-machine .row-actions {
   flex-wrap: wrap;
   justify-content: flex-start;
