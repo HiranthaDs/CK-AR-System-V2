@@ -101,6 +101,24 @@ begin
       'reason','Check immutable payroll'),'locked-'||actor);
     raise exception 'Claimed covering was reversed';
   exception when unique_violation then if sqlerrm not like 'This day is claimed by payroll%' then raise; end if; end;
+  declare
+    original uuid:=(select claimed_payroll_id from public.daily_target_work_view where id=saved);
+    replacement jsonb;
+  begin
+    perform public.erp_execute('payroll.reverse',jsonb_build_object('company_id',company,'id',original,'reason','QA replacement'),'unpost-'||actor);
+    if not exists(select from payrolls where id=original and status='reversed' and reversal_journal_entry_id is not null)
+      or exists(select from payroll_attendance_claims where payroll_id=original and released_at is null)
+      or exists(select from payroll_overtime_claims where payroll_id=original and is_active)
+      or exists(select from payroll_daily_target_claims where payroll_id=original and is_active)
+      then raise exception 'Reversal did not release earnings or preserve payroll history'; end if;
+    preview:=public.erp_execute('payroll.preview',work,'replacement-preview-'||actor);
+    if (preview#>>'{totals,net}')::numeric is distinct from 62325 then raise exception 'Replacement net changed'; end if;
+    work:=work||jsonb_build_object('expected_totals',preview->'totals');
+    replacement:=public.erp_execute('payroll.post',work,'replacement-'||actor);
+    if public.erp_execute('payroll.post',work,'replacement-'||actor)->>'id' is distinct from replacement->>'id'
+      or (select claimed_payroll_id from daily_target_work_view where id=saved) is distinct from (replacement->>'id')::uuid
+      then raise exception 'Replacement claim or retry failed'; end if;
+  end;
   update public.profiles set is_super_admin=false where user_id=actor;
   delete from public.company_user_roles where user_id=actor and company_id=company;
   insert into public.company_user_roles(company_id,user_id,role_id)

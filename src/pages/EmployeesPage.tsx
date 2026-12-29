@@ -1,3 +1,4 @@
+import { useAttendanceRefresh } from '../lib/attendanceRefresh'
 import { PayrollRun } from '../components/PayrollRun'
 import { fetchStaffRows, nextEmployeeNumber, salaryMonthRange } from '../lib/staffRows'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -598,7 +599,7 @@ export function EmployeesPage() {
     onError: (error) => toast.error('Fingerprint sync could not be started', error instanceof Error ? error.message : 'Try again.'),
   })
   const dailyWorkQuery = useQuery({
-    queryKey: ['daily-work', year, page],
+    queryKey: ['daily-work', me.active_company_id, year, page],
     queryFn: ({ signal }) => api.list<DailyWork>('/daily-work', { ...period, page, page_size: pageSize }, signal),
     enabled: tab === 'daily-work',
   })
@@ -1424,7 +1425,7 @@ export function EmployeesPage() {
       <ConfirmDialog
         open={Boolean(reversePayroll)}
         title="Reverse this payroll?"
-        message={`${reversePayroll?.reference_no ?? 'This payroll'} and only its own payments, claims, and accounting effects will be offset. Other payroll and employee records remain unchanged.`}
+        message={`${reversePayroll?.reference_no ?? 'This payroll'} will remain in history. Reconcile any posted payments separately first. Reversal releases the claims and offsets the payroll journal.`}
         destructive
         confirmLabel="Post reversal"
         busy={reversePayrollMutation.isPending}
@@ -3138,7 +3139,7 @@ function DailyWorkDialog({
     },
     enabled: lookupScans,
     staleTime: 0,
-    refetchInterval: lookupScans ? 15000 : false,
+    refetchInterval: useAttendanceRefresh(company, lookupScans),
   })
   const pair = lookupScans ? scans.data : undefined
   const scannedIn = pair?.in_at ? localPunchTime(pair.in_at) : null
@@ -3184,11 +3185,15 @@ function DailyWorkDialog({
   const shiftPolicy = savedPolicy ?? namedPolicy ?? rule.shift_policies?.[night ? 'night' : 'day']
   const special = shiftPolicy?.special_ot
   const weekday = new Date(workDate).getUTCDay()
-  const holiday = (!night && holidayTemplate?.policy.special_ot?.mode === 'full') || weekday===0 || !!shift.ot_holidays?.includes(workDate)
+  const holiday = (!night && namedTemplate === holidayTemplate && special?.mode === 'full' && !!holidayTemplate) || weekday===0 || !!shift.ot_holidays?.includes(workDate)
   const coverHours = coverType==='saturday' ? shift.saturday_cover_hours ?? 5 : shift.weekday_cover_hours ?? 8
+  const fullOt = holiday || special?.mode === 'full'
   const dayType = modern && choice === 'present'
-    ? special?.mode==='full' && selectedDay!=='covering' ? 'ot' : selectedDay ?? (holiday ? 'ot' : 'normal')
+    ? !fullOt ? 'normal' : selectedDay === 'covering' && holiday && !night ? 'covering' : 'ot'
     : undefined
+  useEffect(() => {
+    if (rosterAssignment.isSuccess && !fullOt) setSelectedDay(undefined)
+  }, [rosterAssignment.isSuccess, fullOt, employeeId, workDate])
   const covering = dayType === 'covering'
   const otOnly = dayType === 'ot'
   const allowExtra = !!employeeId && !!dayType && !otOnly
@@ -3197,14 +3202,15 @@ function DailyWorkDialog({
     queryFn: ({ signal }) => fetchStaffRows<AttendanceDay>('/attendance/days', {
       employee_id: employeeId, to_date: workDate,
     }, signal),
-    enabled: open && covering && !!employeeId && !!workDate,
+    enabled: open && holiday && !night && !!employeeId && !!workDate,
   })
-  const leaves = (leaveQuery.data ?? []).filter(day => {
+  const eligibleLeaves = (leaveQuery.data ?? []).filter(day => {
     const dow = new Date(day.work_date).getUTCDay()
     return day.employee_id === employeeId && day.choice === 'absent' && day.notice && day.work_date < workDate
       && !day.claimed_payroll_id && (!day.covered || day.work_date === record?.leave_date)
-      && day.template_policy?.special_ot?.mode !== 'full' && !shift.ot_holidays?.includes(day.work_date) && dow !== 0 && (dow === 6) === (coverType === 'saturday')
+      && day.template_policy?.special_ot?.mode !== 'full' && !shift.ot_holidays?.includes(day.work_date) && dow !== 0
   })
+  const leaves = eligibleLeaves.filter(day => (new Date(day.work_date).getUTCDay() === 6) === (coverType === 'saturday'))
   const [coverInput, setCoverInput] = useState<string | null>(null)
   const savedProduction = record?.work_date === workDate ? numberValue(record.production_total) : 0
   useEffect(() => {
@@ -3541,8 +3547,8 @@ function DailyWorkDialog({
                 setManualHours('')
               }}>
                 <option value="normal" disabled={holiday || special?.mode==='full'}>{special?.mode==='half' ? 'Half OT Day' : 'Normal Day'}</option>
-                <option value="ot">OT Day</option>
-                <option value="covering" disabled={!holiday}>Covering Day</option>
+                <option value="ot" disabled={!fullOt}>OT Day</option>
+                <option value="covering" disabled={!holiday || night || !leaveQuery.isSuccess || !eligibleLeaves.length}>Covering Day</option>
               </select>
             </Field>}
             {covering && <>
@@ -4237,7 +4243,7 @@ function PayrollDialog({
   const priorRates = useQuery({
     queryKey: ['employee-compensation', payrollCompany, employeeId, monthRange.to_date],
     queryFn: ({ signal }) => fetchStaffRows<EmployeeCompensationHistory>(
-      '/employees/' + employeeId + '/compensation-history', { to_date: monthRange.to_date }, signal),
+      '/employees/' + employeeId + '/compensation-history', { to_date: monthRange.to_date }, signal, true),
     enabled: open && usePriorRates && !!employeeId,
     select: rows => [...rows].sort((a, b) => b.effective_from.localeCompare(a.effective_from)
       || (b.changed_at ?? '').localeCompare(a.changed_at ?? ''))[0] ?? null,
@@ -4280,7 +4286,7 @@ function PayrollDialog({
           ...monthRange,
           descending: false,
         },
-        signal,
+        signal, true,
       ).then(items => ({ items })),
     enabled: open && Boolean(employeeId) && Boolean(monthRange.from_date),
   })
@@ -4295,7 +4301,7 @@ function PayrollDialog({
           ...monthRange,
           descending: false,
         },
-        signal,
+        signal, true,
       ).then(items => ({ items })),
     enabled: open && Boolean(employeeId) && Boolean(monthRange.from_date),
   })
@@ -4310,7 +4316,7 @@ function PayrollDialog({
           ...monthRange,
           descending: false,
         },
-        signal,
+        signal, true,
       ).then(items => ({ items })),
     enabled: open && Boolean(employeeId) && Boolean(monthRange.from_date),
   })
@@ -4319,16 +4325,16 @@ function PayrollDialog({
     queryKey: ['salary-advances', 'payroll-dialog', payrollCompany, employeeId, salaryMonth],
     queryFn: ({ signal }) => fetchStaffRows<SalaryAdvance>('/salary-advances', {
       employee_id: employeeId, ...monthRange, descending: false,
-    }, signal),
+    }, signal, true),
     enabled: open && Boolean(employeeId) && Boolean(monthRange.from_date),
   })
 
   const showAttendancePayroll = attendanceSettings.data?.mode === 'preview' || attendanceSettings.data?.mode === 'payroll'
   const attendancePayroll = useQuery({
     queryKey: ['attendance-days', payrollCompany, employeeId, salaryMonth, 'payroll'],
-    queryFn: ({ signal }) => api.list<AttendanceDay>('/attendance/days', {
+    queryFn: ({ signal }) => fetchStaffRows<AttendanceDay>('/attendance/days', {
       employee_id: employeeId, ...monthRange, page_size: 100,
-    }, signal),
+    }, signal, true).then(items => ({ items })),
     enabled: open && showAttendancePayroll && !!employeeId && !!monthRange.from_date,
   })
   const attendanceRows = (attendancePayroll.data?.items ?? []).filter((row) =>
@@ -4379,7 +4385,7 @@ function PayrollDialog({
   })
 
   useEffect(() => {
-    if (!open || !dailyTargetQuery.isSuccess || initialized.current.has('target')) return
+    if (!open || !dailyTargetQuery.isSuccess || dailyTargetQuery.isFetching || initialized.current.has('target')) return
     initialized.current.add('target')
     if (!dailyTargetRows.length) {
       if (!record) form.setValue('daily_target_ids', [], { shouldDirty: false })
@@ -4404,10 +4410,10 @@ function PayrollDialog({
         { shouldDirty: false, shouldValidate: true },
       )
     }
-  }, [open, dailyTargetQuery.dataUpdatedAt, employeeId, salaryMonth, record?.id])
+  }, [open, dailyTargetQuery.isFetching, dailyTargetQuery.dataUpdatedAt, employeeId, salaryMonth, record?.id])
 
   useEffect(() => {
-    if (!open || !overtimeQuery.isSuccess || initialized.current.has('ot')) return
+    if (!open || !overtimeQuery.isSuccess || overtimeQuery.isFetching || initialized.current.has('ot')) return
     initialized.current.add('ot')
     if (!overtimeRows.length) {
       if (!record) form.setValue('overtime_ids', [], { shouldDirty: false })
@@ -4432,7 +4438,7 @@ function PayrollDialog({
         { shouldDirty: false, shouldValidate: true },
       )
     }
-  }, [open, overtimeQuery.dataUpdatedAt, employeeId, salaryMonth, record?.id])
+  }, [open, overtimeQuery.isFetching, overtimeQuery.dataUpdatedAt, employeeId, salaryMonth, record?.id])
 
   const selectedClaims = form.watch('claim_ids') ?? []
   const selectedOvertimeIds = form.watch('overtime_ids') ?? []
@@ -4563,6 +4569,9 @@ function PayrollDialog({
     return () => subscription.unsubscribe()
   }, [form])
 
+  const sourcesReady = [openQuery, dailyTargetQuery, overtimeQuery, salaryAdvancesQuery, attendanceSettings,
+    ...(showAttendancePayroll ? [attendancePayroll] : []), ...(usePriorRates ? [priorRates] : [])]
+    .every(q => q.isSuccess && !q.isFetching && !q.isPaused)
   const submit = form.handleSubmit(async (values) => {
     if (usePriorRates && !priorRates.data) {
       toast.error('Salary history required', 'No verified rates are available for this month.')
@@ -4572,12 +4581,8 @@ function PayrollDialog({
       toast.error('Deductions exceed earnings', 'Review work and deductions before posting.')
       return
     }
-    if (savePayTermsMutation.isPending || !openQuery.isSuccess || !dailyTargetQuery.isSuccess || !overtimeQuery.isSuccess) {
+    if (savePayTermsMutation.isPending || !sourcesReady) {
       toast.error('Payroll inputs incomplete', 'Wait for pay terms, work, overtime and target records to load before verifying.')
-      return
-    }
-    if (!attendanceSettings.isSuccess) {
-      toast.error('Attendance settings unavailable', 'Reload the company settings before verifying payroll.')
       return
     }
     if (values.deductions.some((line) => ['salary_advance', ...attendancePayrollTypes, ...(postingAttendance ? ['no_pay'] : [])].includes(line.type.trim().toLowerCase()))) {
@@ -5310,7 +5315,7 @@ function PayrollDialog({
             </Button>
             {currentStep > 0 && <Button type="button" variant="secondary" onClick={() => { setVerified(null); setEditorSection(sectionItems[currentStep - 1]!.value) }}>Back</Button>}
             {editorSection === 'review' ? (
-              <Button type="button" loading={mutation.isPending || verifying} disabled={!employeeId || netPreview < 0 || savePayTermsMutation.isPending || attendanceSettings.isPending || attendanceSettings.isError} onClick={() => void submit()}>
+              <Button type="button" loading={mutation.isPending || verifying} disabled={!employeeId || netPreview < 0 || savePayTermsMutation.isPending || !sourcesReady} onClick={() => void submit()}>
                 {verified ? (record ? 'Save correction' : 'Post payroll') : 'Verify payroll'}
               </Button>
             ) : (

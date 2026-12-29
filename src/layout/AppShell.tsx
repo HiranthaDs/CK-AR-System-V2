@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   BadgeDollarSign,
@@ -143,7 +143,7 @@ export function AppShell() {
     </div>
   )
   const me = meQuery.data
-  const identity = me.display_name || me.email || 'CK SYS user'
+  const identity = me.display_name || me.email || me.active_company_code + ' SYS user'
   const initials = identity.split(/\s|@/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join('')
   const outletContext: AppOutletContext = { me, basePath, year, setYear }
   const visibleNavItems = navItems.filter((item) => canUseNavigation(me, item.permissions))
@@ -155,8 +155,8 @@ export function AppShell() {
     <div className={`app-shell${sidebarCollapsed ? ' app-shell--sidebar-collapsed' : ''}`}>
       <aside id="primary-navigation" className={`sidebar ${drawerOpen ? 'sidebar--open' : ''}`} aria-label="Primary navigation">
         <div className="sidebar__brand">
-          <BrandLogo className="sidebar__logo" />
-          <div><strong>{me.active_company_name}</strong><span>{me.active_company_code} / CK SYS V3</span></div>
+          <BrandLogo code={me.active_company_code} className="sidebar__logo" />
+          <div><strong>{me.active_company_name}</strong><span>{me.active_company_code} SYS V3</span></div>
           <button className="icon-button sidebar__close" onClick={() => setDrawerOpen(false)} aria-label="Close navigation"><X /></button>
         </div>
         <nav className="sidebar__nav">
@@ -208,7 +208,7 @@ export function AppShell() {
           ><Menu /></button>
           <div className="topbar__identity">
             <div>
-              <strong>{visibleNavItems.find((item) => location.pathname.startsWith(`${basePath}${item.to}`))?.label ?? 'CK SYS'}</strong>
+              <strong>{visibleNavItems.find((item) => location.pathname.startsWith(`${basePath}${item.to}`))?.label ?? me.active_company_code + ' SYS'}</strong>
               <span>{me.active_company_name}</span>
               {me.is_super_admin && <FingerprintConnectionStatus company={me.active_company_id} compact online={online} />}
             </div>
@@ -237,7 +237,7 @@ export function AppShell() {
         </header>
 
         <main className="page-content" id="main-content">
-          <Outlet key={me.active_company_id} context={outletContext} />
+          <Suspense fallback={<LoadingState label="Loading workspace..." />}><Outlet key={me.active_company_id} context={outletContext} /></Suspense>
         </main>
 
         <nav className="bottom-nav" aria-label="Mobile navigation">

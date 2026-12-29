@@ -8,11 +8,18 @@ export async function fetchStaffRows<T>(
   verifyComplete = false,
 ) {
   const rows: T[] = []
+  const ids = new Set<string>()
   for (let page = 1; ; page += 1) {
     const result = await api.list<T>(path, { ...filters, page, page_size: 100 }, signal)
     if (verifyComplete) {
       if (result.page !== page || !Number.isInteger(result.pages) || !Number.isInteger(result.total))
         throw Error('Could not verify all pages. Refresh the report.')
+      for (const item of result.items) {
+        const id = (item as { id?: string }).id
+        if (!id) continue
+        if (ids.has(id)) throw Error('Duplicate records across pages. Refresh the report.')
+        ids.add(id)
+      }
       if (result.total_is_estimate || result.count_is_estimate) {
         rows.push(...result.items)
         if (result.items.length < result.page_size) return rows

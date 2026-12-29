@@ -42,7 +42,7 @@ export async function createSalesInvoicePdfBlob(input: SalesInvoicePdfInput): Pr
     title: `Invoice ${sale.invoice_no}`,
     subject: `Sales invoice for ${sale.customer_name}`,
     author: company.name,
-    creator: 'CK SYS',
+    creator: company.code + ' SYS',
   })
   drawInvoiceHeader(document, { company, title: 'SALES INVOICE', number: sale.invoice_no })
 

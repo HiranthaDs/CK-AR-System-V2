@@ -1,3 +1,4 @@
+import { useAttendanceRefresh } from '../../lib/attendanceRefresh'
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Download, RefreshCw, Ellipsis, Users, UserCheck, UserX, Clock3, Timer, ClipboardCheck } from 'lucide-react'
@@ -157,7 +158,7 @@ export function AttendanceRecords({ company, year, ...props }: Props) {
     queryKey: ['employees', company, 'attendance-directory'],
     queryFn: ({ signal }) => readAttendanceRows<Employee>('/employees', { fields: 'attendance' }, signal),
     staleTime: 60000,
-    refetchInterval: props.enabled ? 60000 : false,
+    refetchInterval: useAttendanceRefresh(company, props.enabled),
   })
   function choosePeriod(label: Period) {
     if (label === 'Custom') {
@@ -221,7 +222,7 @@ export function AttendanceRecords({ company, year, ...props }: Props) {
         </small>
       )}
       {valid ? (
-        <RecordList key={from + to} company={company} from={from} to={to} today={today} staff={staff.data ?? []} {...props} />
+        <RecordList key={from + to} company={company} from={from} to={to} today={today} directoryReady={staff.isSuccess && !staff.isFetching} staff={staff.data ?? []} {...props} />
       ) : (
         <p role="alert">Choose a valid date range within {year}.</p>
       )}
@@ -234,9 +235,11 @@ interface ListProps extends Omit<Props, 'year'> {
   to: string
   today: string
   staff: Employee[]
+  directoryReady: boolean
 }
 
 function RecordList({
+  directoryReady,
   company,
   from,
   to,
@@ -268,7 +271,7 @@ function RecordList({
   const detectFrom = effectiveDate && effectiveDate > from ? effectiveDate : from
   const detecting = enabled && detectFrom <= to && detectFrom <= today
   const live = from === to && (from === today || (detecting && from === shiftCalendarDate(today, -1440)))
-  const poll = live ? 15000 : false
+  const poll = useAttendanceRefresh(company, live)
   const schedule = useQuery({
     queryKey: ['attendance-rules', company, 'absence', to],
     enabled: detecting,
@@ -293,7 +296,7 @@ function RecordList({
   })
   const roster = useQuery({
     queryKey: ['attendance-roster', company, 'records', from, to],
-    queryFn: ({ signal }) => readAttendanceRows<EmployeeShiftRoster>('/attendance/roster', range, signal),
+    queryFn: ({ signal }) => readAttendanceRows<EmployeeShiftRoster>('/attendance/roster', { ...range, effective: 'true' }, signal),
     refetchInterval: poll,
   })
   const ready = sync.isSuccess && sync.data?.ready === true && !sync.isPaused && !history.isPaused
@@ -350,7 +353,10 @@ function RecordList({
     (e) => e.status === 'active' && (!e.joined_date || e.joined_date <= from) && (!e.left_date || e.left_date >= from),
   )
   const single = from === to
+  const exportReady = directoryReady && [history, roster, ...(detecting ? [schedule, shifts, sync] : [])]
+    .every(source => source.isSuccess && !source.isFetching && !source.isPaused)
   async function download() {
+    if (!exportReady) return
     setExporting(true)
     setExportError(false)
     try {
@@ -461,15 +467,15 @@ function RecordList({
   return (
     <>
       <div className="attendance-sync">
-        <Badge tone={history.isError || history.isPaused ? 'danger' : live ? 'success' : 'neutral'}>
+        <Badge tone={history.isError || history.isPaused ? 'danger' : poll ? 'success' : 'neutral'}>
           {history.isPaused
             ? 'Offline'
             : history.isError
               ? 'Update failed'
               : history.isFetching
                 ? 'Updating…'
-                : live
-                  ? 'Live · 15s'
+                : poll
+                  ? `Live · ${poll / 1000}s`
                   : 'Manual refresh'}
         </Badge>
         {!!history.dataUpdatedAt && (
@@ -584,7 +590,7 @@ function RecordList({
               variant="secondary"
               icon={Download}
               loading={exporting}
-              disabled={!filtered.length}
+              disabled={!filtered.length || !exportReady}
               onClick={() => void download()}
             >
               {chosen.length ? 'Export selected (' + chosen.length + ')' : 'Export Excel'}

@@ -6,7 +6,7 @@ import { useForm } from 'react-hook-form'
 import { z } from 'zod/v3'
 import { api } from '../lib/api'
 import { useSavedFieldOptions } from '../lib/fieldSuggestions'
-import { chipStockNameForConversion, CONVERSION_TYPE_OPTIONS, WORK_TYPE_OPTIONS } from '../lib/conversionSetup'
+import { autoChipStockNameForConversion, CONVERSION_TYPE_OPTIONS, WORK_TYPE_OPTIONS } from '../lib/conversionSetup'
 import { localIsoDate } from '../lib/format'
 import type { ConversionType, MutationReceipt, PieceworkRate } from '../types/api'
 import { Dialog } from './Dialog'
@@ -64,7 +64,7 @@ export function ConversionTypeDialog({
     values: {
       id: record?.id,
       name: record?.name ?? '',
-      default_chip_name: record?.default_chip_name ?? chipStockNameForConversion(record?.name ?? ''),
+      default_chip_name: record?.default_chip_name ?? autoChipStockNameForConversion(record?.name ?? ''),
       status: record?.status === 'inactive' ? 'inactive' : 'active',
       notes: record?.notes ?? '',
     },
@@ -113,7 +113,7 @@ export function ConversionTypeDialog({
             }
             setManualType(false)
             form.setValue('name', value, { shouldValidate: true })
-            form.setValue('default_chip_name', chipStockNameForConversion(value), { shouldValidate: true })
+            form.setValue('default_chip_name', autoChipStockNameForConversion(value), { shouldValidate: true })
           }}>
             <option value="">Select conversion type</option>
             {CONVERSION_TYPE_OPTIONS.map((type) => <option key={type} value={type}>{type}</option>)}
@@ -122,7 +122,7 @@ export function ConversionTypeDialog({
           {manualType ? <Input aria-label="Manual conversion type" value={form.watch('name')} onChange={(event) => {
             const value = event.target.value
             form.setValue('name', value, { shouldValidate: true })
-            form.setValue('default_chip_name', chipStockNameForConversion(value), { shouldValidate: true })
+            form.setValue('default_chip_name', autoChipStockNameForConversion(value), { shouldValidate: true })
           }} placeholder="Example: Nylon Bulk to Nylon Chip" autoFocus /> : null}
         </Field>
         <Field label="Default chip stock name" error={form.formState.errors.default_chip_name?.message} hint="Automatically derived from the selected or entered conversion type.">

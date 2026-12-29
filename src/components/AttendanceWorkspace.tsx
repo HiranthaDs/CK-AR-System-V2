@@ -1,3 +1,4 @@
+import { useAttendanceRefresh, refreshOptions } from '../lib/attendanceRefresh'
 import { SlidersHorizontal, Banknote, Sun, Moon, Layers, Fingerprint, CalendarDays, Clock3, Timer, Hourglass, ClipboardCheck, Pencil, UserRoundSearch } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -30,14 +31,8 @@ export interface AttendancePrefill {
   scheduledShift?: 'day' | 'night' | undefined
 }
 
-export function useAttendanceSettings(company: string, enabled = true) {
-  return useQuery({
-    queryKey: ['attendance-settings', company],
-    queryFn: ({ signal }) => api.list<AttendanceSettings>('/attendance/settings', { page_size: 1 }, signal),
-    select: (result) => result.items[0],
-    enabled,
-  })
-}
+export { useAttendanceSettings } from '../lib/attendanceRefresh'
+
 
 export function AttendanceWorkspace({ company, companyCode, year, canWrite, supervisor, admin, groupAdmin, settings, onEdit, onCreate }: {
   company: string
@@ -77,7 +72,7 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
     queryKey: ['attendance-punches', company, page, unmappedOnly],
     queryFn: ({ signal }) => api.list<AttendancePunch>('/attendance/punches', { page, page_size: 25, unmapped: unmappedOnly || undefined }, signal),
     enabled: section === 'punches',
-    refetchInterval: 15_000,
+    refetchInterval: useAttendanceRefresh(company),
   })
   const pair = [...selected].sort((a, b) => Date.parse(a.punch_at) - Date.parse(b.punch_at))
   const [first, last] = pair
@@ -173,7 +168,7 @@ function FingerprintDeviceManagement({ company, admin, supervisor, groupAdmin }:
   const dashboard = useQuery({
     queryKey: ['fingerprint-device-management', company],
     queryFn: ({ signal }) => api.get<FingerprintDeviceManagement>('/attendance/device-management', undefined, signal),
-    refetchInterval: 15_000,
+    refetchInterval: useAttendanceRefresh(company),
   })
   const previewMutation = useMutation({
     mutationFn: () => api.post<AttendanceReconciliationPreview, { from_date: string; to_date: string }>(
@@ -518,7 +513,7 @@ export function FingerprintPunchSuggestions({ company, year, canWrite, onOpen, u
     queryFn: ({ signal }) => api.list<AttendancePunchPair>('/attendance/punch-pairs', {
       from_date: `${year}-01-01`, to_date: `${year}-12-31`, page, page_size: 25, unrecorded: unrecordedOnly || undefined,
     }, signal),
-    refetchInterval: 15_000,
+    refetchInterval: useAttendanceRefresh(company),
   })
 
   const client = useQueryClient()
@@ -650,7 +645,7 @@ function AttendanceSetup({ company, companyCode, year, admin, supervisor, groupA
   function submit(event: FormEvent<HTMLFormElement>, url: string) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
-    if (url === 'settings') save.mutate({ url, body: { mode: data.get('mode'), effective_date: data.get('effective_date'), auto_prepare: data.get('auto_prepare') === 'on' } })
+    if (url === 'settings') save.mutate({ url, body: { refresh_seconds: data.has('refresh') ? Number(data.get('seconds')) : 0, mode: data.get('mode'), effective_date: data.get('effective_date'), auto_prepare: data.get('auto_prepare') === 'on' } })
     if (url === 'assignments' && assignmentUid != null) save.mutate({ url, body: {
       device_id: selectedDevice, employee_id: employee,
       device_user_id: formatFingerprintUid(assignmentUid), remove: endAssignment,
@@ -668,6 +663,14 @@ function AttendanceSetup({ company, companyCode, year, admin, supervisor, groupA
         <option value="preview">Payroll preview</option><option value="payroll">Payroll enabled</option>
       </select></Field>
       <Field label="Effective date"><Input type="date" name="effective_date" value={effective || settings?.effective_date || localIsoDate()} onChange={(event) => setEffective(event.target.value)} required /></Field>
+      <fieldset key={settings?.refresh_seconds ?? 15}>
+        <legend>Attendance auto-refresh</legend>
+        <label><input type="checkbox" name="refresh" defaultChecked={settings?.refresh_seconds !== 0} /> Auto-refresh attendance screens</label>
+        <Field label="Interval in seconds"><select name="seconds" className="input" defaultValue={settings?.refresh_seconds || 15}>
+          {refreshOptions.map(n => <option key={n} value={n}>{n} seconds</option>)}
+        </select></Field>
+        <small>Applies to this company. Manual refresh and terminal uploads remain available.</small>
+      </fieldset>
       <label><input type="checkbox" name="auto_prepare" defaultChecked={settings?.auto_prepare === true} /> Automatically prepare completed fingerprint shifts</label>
       <Button type="submit" loading={save.isPending}>Save attendance settings</Button>
       </form>

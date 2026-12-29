@@ -903,6 +903,7 @@ const attendanceActions = [
   ['settings', 'configure', 'system.admin', z.object({
     mode: z.enum(['off', 'attendance', 'preview', 'payroll']),
     auto_prepare: z.boolean().optional(),
+    refresh_seconds: z.literal([0,10,15,30,60]).optional(),
     effective_date: z.iso.date(),
   }).strict()],
   ['days/:id/review', 'review', 'attendance.supervise', z.object({

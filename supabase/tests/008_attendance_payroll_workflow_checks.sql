@@ -5,7 +5,7 @@ declare
   actor uuid := gen_random_uuid();
   staff uuid := gen_random_uuid();
   company uuid;
-  d date := (now() at time zone 'Asia/Colombo')::date - 2;
+  d date := date '2026-12-21';
   saved jsonb;
   payload jsonb;
   preview jsonb;
@@ -90,6 +90,15 @@ begin
   if not exists(select 1 from public.payrolls where id=(posted->>'id')::uuid and net_pay=54912.50) then
     raise exception 'Posted payroll differs from verified amount';
   end if;
+  perform public.erp_execute('payroll.reverse',jsonb_build_object('company_id',company,'id',posted->>'id',
+    'reason','Attendance reversal'),'undo-'||staff);
+  if exists(select from payroll_attendance_claims where attendance_id=day_row.id and released_at is null)
+    then raise exception 'Attendance claim not released'; end if;
+  preview:=public.erp_execute('payroll.preview',payload,'again-'||staff);
+  if (preview#>>'{totals,net}')::numeric is distinct from 54912.50 then raise exception 'Attendance net changed'; end if;
+  posted:=public.erp_execute('payroll.post',payload||jsonb_build_object('expected_totals',preview->'totals'),'redo-'||staff);
+  if not exists(select from payroll_attendance_claims where attendance_id=day_row.id and released_at is null and payroll_id=(posted->>'id')::uuid)
+    then raise exception 'Replacement attendance claim missing'; end if;
   insert into public.employees(id,company_id,employee_no,name,joined_date,pay_effective_from,monthly_rate,monthly_incentive,ot_rate,employment_type,shift)
     values(rotate_staff,company,'TEST-'||left(rotate_staff::text,8),'Rotating test',d-30,d-30,60000,10000,300,'Permanent','Rotating'),
       (absent_staff,company,'TEST-'||left(absent_staff::text,8),'Absent test',d-30,d-30,60000,10000,300,'Permanent','Day');

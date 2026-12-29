@@ -38,6 +38,7 @@ type Row = { employee: Employee; message: string; draft?: ReturnType<typeof draf
 export function PayrollRun({ company, month, onClose, onPosted, onIndividual }: {
   company: string; month: string; onClose: () => void; onPosted: () => Promise<void>; onIndividual: (employee: Employee) => void
 }) {
+  const [verifiedAt, setVerifiedAt] = useState<number>()
   const [rows, setRows] = useState<Row[]>([])
   const [selected, setSelected] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
@@ -48,11 +49,11 @@ export function PayrollRun({ company, month, onClose, onPosted, onIndividual }: 
     queryFn: async ({ signal }) => {
       const range = salaryMonthRange(month)
       const [employees, posted, work, ot, targets] = await Promise.all([
-        fetchStaffRows<Employee>('/employees', { status: 'active' }, signal),
-        fetchStaffRows<Payroll>('/payroll', { salary_month: month, status: 'posted' }, signal),
-        fetchStaffRows<OpenEarning>('/open-earnings', range, signal),
-        fetchStaffRows<OvertimeRecord>('/overtime', range, signal),
-        fetchStaffRows<DailyWork>('/daily-work', range, signal),
+        fetchStaffRows<Employee>('/employees', { status: 'active' }, signal, true),
+        fetchStaffRows<Payroll>('/payroll', { salary_month: month, status: 'posted' }, signal, true),
+        fetchStaffRows<OpenEarning>('/open-earnings', range, signal, true),
+        fetchStaffRows<OvertimeRecord>('/overtime', range, signal, true),
+        fetchStaffRows<DailyWork>('/daily-work', range, signal, true),
       ])
       return { employees, posted, work, ot, targets }
     },
@@ -60,13 +61,16 @@ export function PayrollRun({ company, month, onClose, onPosted, onIndividual }: 
   })
 
   async function verify() {
-    if (!inputs.data || busy) return
+    if (!inputs.isSuccess || inputs.isFetching || busy) return
+    setVerifiedAt(undefined)
     setSelected([])
     setRows([])
     setError('')
     setBusy(true)
     try {
-      const { employees, posted, work, ot, targets } = (await inputs.refetch({ throwOnError: true })).data!
+      const snapshot = await inputs.refetch({ throwOnError: true })
+      const { employees, posted, work, ot, targets } = snapshot.data!
+      setVerifiedAt(snapshot.dataUpdatedAt)
       for (const employee of employees) {
         if (getActiveCompanyId() !== company) break
         const own = (row: { employee_id: string; status?: string; claimed_payroll_id?: string | null }) =>
@@ -90,8 +94,9 @@ export function PayrollRun({ company, month, onClose, onPosted, onIndividual }: 
   const ready = rows.filter(row => row.draft && row.totals && !row.posted)
   const chosen = ready.filter(row => selected.includes(row.employee.id))
   const net = sumPayrollMoney(chosen.map(row=>row.totals?.net))
+  const complete = verifiedAt === inputs.dataUpdatedAt && inputs.isSuccess && !inputs.isFetching && !inputs.isPaused
   async function post() {
-    if (busy || !chosen.length || !window.confirm(`Post ${chosen.length} payable salaries for ${monthLabel(month)} totaling ${money(net)}? Each employee posts separately.`)) return
+    if (busy || !complete || !chosen.length || !window.confirm(`Post ${chosen.length} payable salaries for ${monthLabel(month)} totaling ${money(net)}? Each employee posts separately.`)) return
     setBusy(true)
     try {
       for (const row of chosen) {
@@ -115,7 +120,7 @@ export function PayrollRun({ company, month, onClose, onPosted, onIndividual }: 
     <div className="page-stack">
       <div className="row-actions">
         <label>Posting date <input type="date" className="input" value={date} disabled={busy} onChange={event => { setDate(event.target.value); setRows([]); setSelected([]) }} /></label>
-        <Button disabled={busy || !date || !inputs.isSuccess} onClick={() => void verify()}>Verify all</Button>
+        <Button disabled={busy || !date || !inputs.isSuccess || inputs.isFetching} onClick={() => void verify()}>Verify all</Button>
         <Button variant="secondary" disabled={busy || !ready.length} onClick={() => setSelected(chosen.length === ready.length ? [] : ready.map(r => r.employee.id))}>
           {ready.length && chosen.length === ready.length ? 'Clear selection' : 'Select verified'}
         </Button>
@@ -134,7 +139,7 @@ export function PayrollRun({ company, month, onClose, onPosted, onIndividual }: 
           <td>{row.message} {!row.posted && <Button size="small" variant="ghost" disabled={busy} onClick={() => onIndividual(row.employee)}>Review</Button>}</td>
         </tr>)}</tbody>
       </table></TableWrap>}
-      <Button disabled={busy || !chosen.length} onClick={() => void post()}>Post selected ({chosen.length}) · {money(net)}</Button>
+      <Button disabled={busy || !complete || !chosen.length} onClick={() => void post()}>Post selected ({chosen.length}) · {money(net)}</Button>
     </div>
   </Dialog>
 }

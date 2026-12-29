@@ -478,6 +478,7 @@ export interface FingerprintSyncJob extends JsonRecord {
 export interface AttendanceSettings extends JsonRecord {
   company_id: Id
   mode: 'off' | 'attendance' | 'preview' | 'payroll'
+  refresh_seconds?: number
   auto_prepare?: boolean
   effective_date: string
 }

@@ -1,16 +1,11 @@
 import { absenceLabels, type Detection } from './absenceDetection'
-import { api } from './api'
+import { fetchStaffRows } from './staffRows'
 import { endOfMonth, format, startOfWeek, subDays } from 'date-fns'
 import type { AttendanceHistoryEntry, Employee, EmployeeShiftRoster } from '../types/api'
 import { attendanceLabel, localPunchTime, shiftCalendarDate, shiftTimeline } from './attendance'
 
 export async function readAttendanceRows<T>(endpoint: string, params: Record<string, string | number>, signal: AbortSignal) {
-  const items: T[] = []
-  for (let page = 1; ; page += 1) {
-    const response = await api.list<T>(endpoint, { ...params, page, page_size: 100 }, signal)
-    items.push(...response.items)
-    if (page >= response.pages) return items
-  }
+  return fetchStaffRows<T>(endpoint, params, signal, true)
 }
 
 export const periods = ['Today', 'Yesterday', 'This week', 'This month', 'Custom'] as const

@@ -7,7 +7,7 @@ import {
   type FinancialReportModel,
   type FinancialStatementLine,
 } from './financialReport'
-import { addBrandLogo } from './brand'
+import { addBrandLogo, companyBrand } from './brand'
 
 const NAVY = '1D2939'
 const BLUE = '175CD3'
@@ -78,8 +78,8 @@ export async function createFinancialPdfBlob(model: FinancialReportModel): Promi
   document.setProperties({
     title: `${report.title} - FY ${report.year}`,
     subject: 'Financial summary and account balances',
-    author: 'CK SYS',
-    creator: 'CK SYS Financial Report Studio',
+    author: companyBrand().code + ' SYS',
+    creator: companyBrand().code + ' SYS Financial Report Studio',
     keywords: 'financial summary, account balances',
   })
 
@@ -209,7 +209,7 @@ export async function createFinancialPdfBlob(model: FinancialReportModel): Promi
     document.setFont('helvetica', 'normal')
     document.setFontSize(6.5)
     document.setTextColor(102, 112, 133)
-    document.text('CK SYS · Financial report', margin, pageHeight - 10)
+    document.text(companyBrand().code + ' SYS · Financial report', margin, pageHeight - 10)
     document.text(`FY ${report.year} · Page ${page} of ${pages}`, pageWidth - margin, pageHeight - 10, { align: 'right' })
   }
 
@@ -278,8 +278,8 @@ export async function createFinancialExcelBlob(model: FinancialReportModel): Pro
   const ExcelJS = await import('exceljs')
   const report = createFinancialExportDocument(model)
   const workbook = new ExcelJS.Workbook()
-  workbook.creator = 'CK SYS'
-  workbook.lastModifiedBy = 'CK SYS Financial Report Studio'
+  workbook.creator = companyBrand().code + ' SYS'
+  workbook.lastModifiedBy = companyBrand().code + ' SYS Financial Report Studio'
   workbook.created = new Date()
   workbook.modified = new Date()
   workbook.subject = 'Financial summary and account balances'
@@ -443,7 +443,7 @@ export async function createFinancialExcelBlob(model: FinancialReportModel): Pro
   workbook.eachSheet((sheet) => {
     sheet.properties.defaultRowHeight = 22
     sheet.pageSetup = { ...sheet.pageSetup, fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9, printTitlesRow: sheet.name === 'Edit Audit' || sheet.name === 'Notes' ? '1:1' : '1:2' }
-    sheet.headerFooter.oddFooter = '&LCK SYS&CFinancial report&RPage &P of &N'
+    sheet.headerFooter.oddFooter = '&L' + companyBrand().code + ' SYS&CFinancial report&RPage &P of &N'
     sheet.eachRow((row) => row.eachCell((cell) => {
       cell.alignment = { vertical: 'middle', wrapText: true, ...cell.alignment }
     }))

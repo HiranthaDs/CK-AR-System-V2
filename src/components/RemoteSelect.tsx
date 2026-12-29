@@ -21,6 +21,8 @@ interface RemoteSelectProps<T> {
   selectedLabel?: string | undefined
   placeholder?: string | undefined
   searchPlaceholder?: string | undefined
+  example?: string | undefined
+  includeOption?: (item: T) => boolean
   compact?: boolean | undefined
 }
 
@@ -49,6 +51,7 @@ export function RemoteSelect<T>({
   selectedLabel,
   placeholder = 'Select a record',
   searchPlaceholder = 'Type to filter…',
+  example, includeOption,
   compact = false,
 }: RemoteSelectProps<T>) {
   const listId = useId()
@@ -77,7 +80,8 @@ export function RemoteSelect<T>({
     placeholderData: keepPreviousData,
     staleTime: 30_000,
   })
-  const options = result.data?.items ?? []
+  const items = result.data?.items ?? []
+  const options = includeOption ? items.filter(includeOption) : items
   const selectedItem = options.find((item) => optionValue(item) === value)
   const displayValue = selectedItem
     ? optionLabel(selectedItem)
@@ -200,9 +204,10 @@ export function RemoteSelect<T>({
           </div>
           <div className="remote-select__meta">
             <span>{debouncedSearch ? `Results for “${debouncedSearch}”` : `Choose ${label.toLowerCase()}`}</span>
-            <small>{result.data?.total ?? options.length} found</small>
+            <small>{includeOption ? options.length : result.data?.total ?? options.length} found</small>
           </div>
           <div className="remote-select__options" id={listId} role="listbox" aria-label={`${label} options`}>
+            {example && <button type="button" disabled role="option" aria-selected="false" className="remote-select__option">{example}</button>}
             {!required && value ? <button type="button" className="remote-select__option remote-select__option--clear" role="option" aria-selected="false" onClick={() => choose(undefined)}>Clear selection</button> : null}
             {result.isLoading && !options.length ? <div className="remote-select__state"><LoaderCircle className="spin" size={19} />Loading options…</div> : null}
             {result.isError ? <div className="remote-select__state remote-select__state--error">Options could not be loaded. Change the search to retry.</div> : null}

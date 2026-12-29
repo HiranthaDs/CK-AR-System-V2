@@ -50,7 +50,7 @@ export async function createQuotationPdfBlob(input: QuotationPdfInput): Promise<
   const margin = 14
   type AutoTableDocument = typeof document & { lastAutoTable?: { finalY: number } }
 
-  document.setProperties({ title: `Quotation ${quotation.quotation_no}`, subject: `Quotation for ${quotation.customer_name}`, author: company.name, creator: 'CK SYS' })
+  document.setProperties({ title: `Quotation ${quotation.quotation_no}`, subject: `Quotation for ${quotation.customer_name}`, author: company.name, creator: company.code + ' SYS' })
   drawInvoiceHeader(document, { company, title: 'QUOTATION', number: quotation.quotation_no })
 
   document.setTextColor(23, 32, 51)

@@ -1,6 +1,6 @@
 import type { jsPDF } from 'jspdf'
 import type { CompanyProfile } from '../types/api'
-import { addBrandLogo } from './brand'
+import { addBrandLogo, companyBrand } from './brand'
 
 export const CK_INVOICE_DETAILS = {
   name: 'CK Plastic',
@@ -10,11 +10,14 @@ export const CK_INVOICE_DETAILS = {
 } as const
 
 export function invoiceCompany(company?: Partial<CompanyProfile> | null) {
+  const code = companyBrand(company?.code).code
+  const fallback = code === 'AR' ? { name: 'AR', address: '', phone: '', email: '' } : CK_INVOICE_DETAILS
   return {
-    name: company?.name?.trim() || CK_INVOICE_DETAILS.name,
-    address: company?.address?.trim() || CK_INVOICE_DETAILS.address,
-    phone: company?.phone?.trim() || CK_INVOICE_DETAILS.phone,
-    email: company?.email?.trim() || CK_INVOICE_DETAILS.email,
+    code,
+    name: company?.name?.trim() || fallback.name,
+    address: company?.address?.trim() || fallback.address,
+    phone: company?.phone?.trim() || fallback.phone,
+    email: company?.email?.trim() || fallback.email,
     logo_url: company?.logo_url?.trim() || null,
   }
 }
@@ -31,7 +34,7 @@ export function drawInvoiceHeader(document: jsPDF, options: {
   document.rect(0, 0, width, 43, 'F')
   let companyX = margin
   try {
-    addBrandLogo(document, { x: margin, y: 8, maxWidth: 31, maxHeight: 22 })
+    addBrandLogo(document, { x: margin, y: 8, maxWidth: 31, maxHeight: 22 }, company.code)
     companyX = 50
   } catch {
     // Keep the document usable if a PDF renderer cannot decode the embedded image.

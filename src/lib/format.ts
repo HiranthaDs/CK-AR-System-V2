@@ -32,8 +32,8 @@ export function monthLabel(value: unknown) {
   return isValid(parsed) ? format(parsed, 'MMMM yyyy') : value
 }
 
-export const localIsoDate = () => format(new Date(), 'yyyy-MM-dd')
-export const localIsoMonth = () => format(new Date(), 'yyyy-MM')
+export const localIsoDate = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Colombo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+export const localIsoMonth = () => localIsoDate().slice(0, 7)
 
 export const titleCase = (value: unknown) => {
   const text = typeof value === 'string'

@@ -1,5 +1,5 @@
 import type { Employee } from '../types/api'
-import { addBrandLogo } from './brand'
+import { addBrandLogo, companyBrand } from './brand'
 import { money, shortDate, titleCase } from './format'
 
 function safeName(value: string) {
@@ -37,7 +37,7 @@ export async function downloadEmployeeProfilePdf(employee: Employee, companyName
     title: `${employee.name} employee profile`,
     subject: 'Employee master profile',
     author: companyName,
-    creator: 'CK SYS',
+    creator: companyBrand().code + ' SYS',
   })
   document.setFillColor(22, 34, 55)
   document.rect(0, 0, width, 38, 'F')

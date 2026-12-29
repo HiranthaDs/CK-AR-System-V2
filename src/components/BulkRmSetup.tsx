@@ -115,10 +115,10 @@ export function BulkRmRateDialog({ open, record, onClose }: {
   const toast = useToast()
   const materialTypes = useSavedFieldOptions('bulk_rm_type', { enabled: open, presets: BULK_RM_TYPES })
   const [manualType, setManualType] = useState(false)
-  const form = useForm<BulkRmRateValues>({ resolver: zodResolver(rateSchema), values: {
+  const form = useForm<BulkRmRateValues>({ resolver: zodResolver(rateSchema), defaultValues: {
     id: record?.id,
     material_type: record?.material_type ?? '',
-    rate_per_kg: numberValue(record?.rate_per_kg),
+    ...(record ? { rate_per_kg: numberValue(record.rate_per_kg) } : {}),
     effective_from: record?.effective_from ?? localIsoDate(),
     effective_to: record?.effective_to ?? '',
     status: record?.status ?? 'active',

@@ -1,3 +1,4 @@
+import { useAttendanceRefresh } from '../lib/attendanceRefresh'
 import { useQuery } from '@tanstack/react-query'
 import { Fingerprint } from 'lucide-react'
 import { api } from '../lib/api'
@@ -22,7 +23,7 @@ export function FingerprintConnectionStatus({ company, compact = false, online =
       reports: await api.get<FingerprintDeviceReport[]>('/attendance/monitor', undefined, signal),
       checkedAt: Date.now(),
     }),
-    refetchInterval: 15_000,
+    refetchInterval: useAttendanceRefresh(company),
     refetchOnWindowFocus: 'always',
     refetchOnReconnect: 'always',
   })

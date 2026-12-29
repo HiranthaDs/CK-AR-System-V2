@@ -41,7 +41,7 @@ export async function createCustomerOrderPdfBlob(input: CustomerOrderPdfInput): 
     title: `Shipping order ${order.order_no}`,
     subject: `Customer order and shipping details for ${order.customer_name}`,
     author: company.name,
-    creator: 'CK SYS',
+    creator: company.code + ' SYS',
   })
   drawInvoiceHeader(document, { company, title: 'SHIPPING ORDER', number: order.order_no })
 

@@ -8,6 +8,7 @@ declare
   profile jsonb;
   work jsonb;
   saved uuid;
+  preview jsonb; posted jsonb; worker uuid;
   material uuid; batch uuid;
 begin
   select id into strict company from public.companies where code='CK';
@@ -23,6 +24,8 @@ begin
   perform set_config('app.erp_rpc_guard','enabled',true);
   insert into public.company_attendance_settings(company_id,mode,effective_date)
     values(company,'payroll',d) on conflict(company_id) do update set mode='payroll',effective_date=d;
+  perform public.erp_execute('shift_settings.upsert',jsonb_build_object('company_id',company,'day_start','08:00','day_end','17:00',
+    'night_start','17:00','night_end','08:00','saturday_end','13:00','ot_holidays','[]'::jsonb),'shift-'||actor);
   profile := jsonb_build_object('company_id',company,'name','Target fixture','joined_date',d,
     'pay_model','monthly','monthly_rate',60000,'ot_rate',350,'status','active','employment_type','Permanent','shift','Day');
   staff:=(public.erp_execute('employee.upsert',profile||jsonb_build_object('monthly_incentive',50000),'staff-'||actor)->>'id')::uuid;
@@ -51,5 +54,20 @@ begin
   saved:=(public.erp_execute('daily_target.upsert',work||'{"production_cover":1250}', 'manual-'||actor)->>'id')::uuid;
   if not exists(select 1 from daily_target_work_view where id=saved and target_amount=750 and production_cover=1250)
     then raise exception 'Manual coverage mismatch'; end if;
+  select source_id into strict worker from employee_open_earnings where employee_id=staff and amount=1500;
+  work:=jsonb_build_object('company_id',company,'employee_id',staff,'salary_month',to_char(d,'YYYY-MM'),
+    'payroll_date',d,'status','payable','earnings',jsonb_build_array(jsonb_build_object('type','monthly_salary',
+      'description','Salary','quantity',1,'rate',60000,'amount',60000,'account_code','WAGES_EXPENSE')),
+    'daily_target_ids',jsonb_build_array(saved),'conversion_worker_ids',jsonb_build_array(worker));
+  for attempt in 1..2 loop
+    preview:=public.erp_execute('payroll.preview',work,'verify-'||actor||attempt);
+    if (preview#>>'{totals,net}')::numeric is distinct from 62250 then raise exception 'Unexpected production net %',preview; end if;
+    posted:=public.erp_execute('payroll.post',work||jsonb_build_object('expected_totals',preview->'totals'),'claim-'||actor||attempt);
+    if exists(select from employee_open_earnings where source_id=worker) then raise exception 'Production earnings still available'; end if;
+    if attempt=1 then
+      perform public.erp_execute('payroll.reverse',jsonb_build_object('company_id',company,'id',posted->>'id','reason','QA production reversal'),'undo-'||actor);
+      if not exists(select from employee_open_earnings where source_id=worker and amount=1500) then raise exception 'Production release failed'; end if;
+    end if;
+  end loop;
 end $$;
 rollback;

@@ -1,6 +1,7 @@
 import type { ComponentPropsWithoutRef } from 'react'
-import { BRAND_LOGO_URL } from '../lib/brand'
+import { companyBrand } from '../lib/brand'
 
-export function BrandLogo({ alt = 'CK Plastic', ...props }: ComponentPropsWithoutRef<'img'>) {
-  return <img src={BRAND_LOGO_URL} alt={alt} draggable={false} {...props} />
+export function BrandLogo({ alt, code, ...props }: ComponentPropsWithoutRef<'img'> & { code?: string }) {
+  const brand = companyBrand(code)
+  return <img {...props} src={brand.url} alt={alt ?? (brand.code === 'AR' ? 'AR' : 'CK Plastic')} draggable={false} />
 }

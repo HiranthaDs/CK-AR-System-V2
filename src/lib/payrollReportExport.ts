@@ -1,3 +1,4 @@
+import { companyBrand } from './brand'
 import type { Cell, Row, Worksheet } from 'exceljs'
 import { numberValue } from './format'
 import type { Payroll, PayrollLine } from '../types/api'
@@ -136,7 +137,7 @@ export async function createPayrollExcelBlob(
   const ExcelJS = await import('exceljs')
   const rows = buildMonthlyPayrollRows(payrolls, salaryMonth)
   const workbook = new ExcelJS.Workbook()
-  workbook.creator = 'CK SYS'
+  workbook.creator = companyBrand().code + ' SYS'
   workbook.created = new Date()
   workbook.modified = new Date()
   workbook.title = `Monthly payroll and EPF / ETF schedule - ${salaryMonth}`
@@ -247,7 +248,7 @@ export async function createPayrollExcelBlob(
   notes.addRows([
     ['Salary month', salaryMonth],
     ['Generated', new Date().toISOString()],
-    ['Source', 'CK SYS posted payroll records and their immutable payroll detail lines.'],
+    ['Source', companyBrand().code + ' SYS posted payroll records and their immutable payroll detail lines.'],
     ['Scope', 'Reversed payroll records are excluded. Paid, partially paid, and unpaid posted payrolls remain visible with their actual paid amount and balance.'],
     ['EPF / ETF values', 'Employee EPF, employer EPF, and employer ETF are copied from the posted payroll detail lines; this export does not recalculate or silently replace them.'],
     ['Before submission', 'Confirm NIC, EPF number, ETF reference, contribution eligibility, and current government submission rules with the responsible payroll officer.'],
@@ -256,7 +257,7 @@ export async function createPayrollExcelBlob(
 
   workbook.eachSheet((sheet) => {
     sheet.properties.defaultRowHeight = 21
-    sheet.headerFooter.oddFooter = '&LCK SYS · CONFIDENTIAL PAYROLL&RPage &P of &N'
+    sheet.headerFooter.oddFooter = '&L' + companyBrand().code + ' SYS · CONFIDENTIAL PAYROLL&RPage &P of &N'
     sheet.eachRow((row) => row.eachCell((cell) => {
       cell.alignment = { vertical: 'middle', wrapText: true, ...cell.alignment }
     }))

@@ -50,9 +50,9 @@ function mount(rows: AttendanceHistoryEntry[], supervisor = true) {
           : []
     return Promise.resolve({
       items,
-      page: 1,
+      page: Number(query?.page ?? 1),
       page_size: 1,
-      total: items.length,
+      total: path === '/attendance/history' ? rows.length : items.length,
       pages: path === '/attendance/history' ? rows.length : 1,
     })
   })

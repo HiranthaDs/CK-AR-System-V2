@@ -1,4 +1,5 @@
-﻿import { useMemo, useState } from 'react'
+import { companyBrand } from '../lib/brand'
+import { useMemo, useState } from 'react'
 import { Download, FileSpreadsheet, RotateCcw, X } from 'lucide-react'
 import type { AccountBalance, JsonRecord } from '../types/api'
 import {
@@ -111,7 +112,7 @@ export function AccountingPdfStudio({ summary, accountBalances, year, onExit }: 
       <Card><SectionTitle title="Account balances" description="Edit account labels and amounts. All amounts are in LKR." /><RecordEditor table={model.accountBalances} update={update} /></Card>
     </div> : <Card className="studio-full-preview">
       <article className="accounting-pdf-document">
-        <header className="accounting-pdf-header"><div><span>CK SYS · Financial report</span><h1>{report.title}</h1><p>Fiscal year {report.year} · {report.currency}</p></div><BrandLogo /></header>
+        <header className="accounting-pdf-header"><div><span>{companyBrand().code} SYS · Financial report</span><h1>{report.title}</h1><p>Fiscal year {report.year} · {report.currency}</p></div><BrandLogo /></header>
         <main className="accounting-pdf-body">
           {[{ title: 'Income statement', lines: report.incomeStatement }, { title: 'Statement of financial position', lines: report.financialPosition }].map(({ title, lines }) => <section className="accounting-pdf-section" key={title}><h2>{title}</h2><table className="accounting-pdf-table"><thead><tr><th>Description</th><th className="numeric">Amount (LKR)</th></tr></thead><tbody>{lines.map((line) => <tr key={line.label}><th scope="row">{line.label}</th><td className="numeric">{displayFinancialValue(line.value, 'money')}</td></tr>)}</tbody></table></section>)}
           {report.summaryTables.map((table) => <PreviewTable key={table.id} table={table} />)}

@@ -1,5 +1,6 @@
-import { lazy, Suspense, type ReactNode } from 'react'
+import { lazy, useEffect, Suspense, type ReactNode } from 'react'
 import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom'
+import { companyBrand } from './lib/brand'
 import { useAuth } from './auth/AuthProvider'
 import { LoadingState } from './components/UI'
 import { AppShell } from './layout/AppShell'
@@ -55,6 +56,15 @@ function PermissionPage({ permissions, children }: { permissions?: string[]; chi
 }
 
 export function App() {
+  const { pathname } = useLocation()
+  useEffect(() => {
+    const portal = getCompanyPortal(pathname.split('/')[1])
+    document.title = portal ? portal.companyCode + ' SYS V3 · ' + portal.name : 'CK & AR ERP'
+    const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]') ?? document.createElement('link')
+    icon.rel = 'icon'
+    icon.href = companyBrand(portal?.companyCode).url
+    if (!icon.parentNode) document.head.appendChild(icon)
+  }, [pathname])
   return (
     <Suspense fallback={<div className="full-page-state"><LoadingState label="Loading workspace..." /></div>}>
       <Routes>

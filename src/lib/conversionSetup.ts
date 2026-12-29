@@ -21,11 +21,11 @@ export const WORK_TYPE_OPTIONS = [
 ] as const
 
 export function chipStockNameForConversion(conversionType: string) {
-  const normalized = conversionType.trim()
+  const normalized = conversionType.trim().replace(/^(?:auto\s+)+/i, '')
   if (!normalized) return ''
   const parts = normalized.split(/\s+to\s+/i)
   if (parts.length > 1) {
-    const target = parts.at(-1)?.trim() ?? ''
+    const target = parts.at(-1)?.trim().replace(/^(?:auto\s+)+/i, '') ?? ''
     if (target.toLowerCase() !== 'chip') return target
     const source = (parts[0] ?? '').replace(/\s+bulk$/i, '').trim()
     return source ? `${source} Chip` : target
@@ -36,7 +36,7 @@ export function chipStockNameForConversion(conversionType: string) {
 
 export function autoChipStockNameForConversion(conversionType: string, defaultChipName?: string | null) {
   const chipName = defaultChipName?.trim() || chipStockNameForConversion(conversionType)
-  return chipName.replace(/^auto\s+/i, '')
+  return chipName.replace(/^(?:auto\s+)+/i, '')
 }
 
 function materialKey(value: string) {

@@ -775,6 +775,10 @@ export class SupabaseGateway {
       status = 422
       code = 'business_rule_violation'
       detail = message.slice(0, 500) || 'The operation violates a business rule'
+    } else if (pgCode === '57014') {
+      status = 504
+      code = 'database_query_cancelled'
+      detail = 'The database query timed out or was cancelled. Reload before continuing.'
     } else if (status === 429) {
       code = 'supabase_rate_limited'
       detail = 'Supabase is temporarily rate limited'
