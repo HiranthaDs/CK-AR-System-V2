@@ -79,7 +79,10 @@ describe('production conversions', () => {
       bulk_item_count: 1, chip_item_count: 1, bulk_value: 0, chip_value: 0, recent_daily: [],
     })
     vi.spyOn(api, 'list').mockImplementation((path) => {
-      const items = path === '/machines' ? [{id:bulkId,category:'Conversions',name:'Grinder',location:'A',status:'Active'}] : path === '/conversions' ? [conversion]
+      const items = path === '/production-options' ? [
+        {field:'machine_category', label:'Conversions', active:true},
+        {field:'machine_type', parent:'Conversions', label:'Grinder Machine', active:true, conversion:true},
+      ] : path === '/machines' ? [{id:bulkId,category:'Conversions',kind:'Grinder Machine',name:'Grinder',location:'A',status:'Active'}] : path === '/conversions' ? [conversion]
         : path === '/conversion-types' ? [
           { id: absTypeId, name: 'ABS Bulk to ABS Chip', default_chip_name: 'ABS Chip', status: 'active' },
           { id: hipsTypeId, name: 'HIPS Bulk to HIPS Chip', default_chip_name: 'HIPS Chip', status: 'active' },

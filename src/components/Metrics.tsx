@@ -11,6 +11,8 @@ export function isReconciled(totals: VerifiedPayrollTotals | null | undefined): 
   return Math.round(totals.gross * 100) === Math.round(totals.net * 100) + Math.round(totals.deductions * 100)
 }
 import { Fragment } from 'react'
+import { shiftTimeline } from '../lib/attendance'
+import type { DailyWork } from '../types/api'
 import { money } from '../lib/format'
 import './metrics.css'
 
@@ -18,7 +20,7 @@ type Measure = string | number | null | undefined
 type Tone = 'regular' | 'ot' | 'early' | 'target' | 'available' | 'warning' | 'deduction' | 'neutral'
 type Segment = { label: string; value: Measure; tone: Tone }
 export function measured(value: Measure) {
-  if (value == null || String(value).trim() === '' || !Number.isFinite(Number(value))) return null
+  if ((typeof value !== 'number' && typeof value !== 'string') || String(value).trim() === '' || !Number.isFinite(Number(value))) return null
   return Number(value)
 }
 const readable = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 4 })
@@ -64,7 +66,9 @@ export function MetricBar({
     amount !== null &&
     amount >= 0 &&
     parts.every((s) => s.number! >= 0) &&
-    parts.reduce((sum, s) => sum + ticks(s.number!), 0) === ticks(amount)
+    (unit === 'LKR'
+      ? parts.reduce((sum, s) => sum + ticks(s.number!), 0) === ticks(amount)
+      : ticks(parts.reduce((sum, s) => sum + s.number!, 0)) === ticks(amount))
   const drawable = reconciled && amount !== null && amount > 0
   return (
     <figure className="metric" aria-label={label}>
@@ -111,18 +115,34 @@ export function BalanceBar({
   entitlement: Measure
   unit: string
 }) {
+  const consumed = measured(used)
+  const limit = measured(entitlement)
+  const over = consumed != null && limit != null && limit >= 0 && consumed > limit && measured(remaining) === 0
   return (
+    <>
     <MetricBar
       label={label}
       unit={unit}
       total={entitlement}
       segments={[
-        { label: 'Used', value: used, tone: 'warning' },
+        { label: over ? 'Used within entitlement' : 'Used', value: over ? limit : used, tone: 'warning' },
         { label: 'Remaining', value: remaining, tone: 'available' },
       ]}
     />
+    {over && <MetricException label="Over entitlement" value={consumed - limit} unit={unit} />}
+    </>
   )
 }
+export function MetricException({label, value, unit}: {label: string; value: Measure; unit: string}) {
+  return <span className="metric-exception">{label} <b>{show(value, unit)}</b></span>
+}
+
+export function MachineStatus({status}: {status: string}) {
+  const tone = status === 'Active' ? 'available' : status === 'Under Repair' ? 'deduction'
+    : status === 'Scheduled maintenance' ? 'warning' : 'neutral'
+  return <span className="metric metric-key"><span><i aria-hidden="true" data-hue={tone}/><b>{status}</b></span></span>
+}
+
 export function ProgressMetric({
   label,
   actual,
@@ -203,10 +223,13 @@ export function PayrollComposition({
   contributions?: Measure
   cost?: Measure
 }) {
+  const earnings = measured(gross)
+  const employer = measured(contributions)
+  const employerCost = cost ?? (earnings == null || employer == null ? null : earnings + employer)
   return (
     <>
       <MetricBar
-        label="Gross earnings"
+        label="Gross earnings" 
         unit="LKR"
         total={gross}
         segments={[
@@ -216,7 +239,7 @@ export function PayrollComposition({
       />
       <p className="metric-state">
         Employer contributions {show(contributions, 'LKR')}
-        {cost != null ? ' · Employer cost ' + show(cost, 'LKR') : ''}
+         · Employer cost {show(employerCost, 'LKR')}
       </p>
     </>
   )
@@ -252,16 +275,30 @@ export function OTBreakdown({
   manual,
   final,
   label = 'OT hours',
+  work,
+  timeline,
 }: {
+  work?: DailyWork | undefined
+  timeline?: Timeline | undefined
   automatic: Measure
   manual: Measure
   final: Measure
   label?: string
 }) {
   const adjustment = measured(manual)
+  const window = timeline ?? (work?.in_time && work.out_time && work.shift_start && work.regular_end &&
+    work.in_time !== work.out_time && work.day_type !== 'ot' && work.day_type !== 'covering'
+    ? shiftTimeline(work.in_time, work.out_time, work.shift_start, work.regular_end) : undefined)
+  const split = window && clockWindows(window)
+  // Only allocate automatic OT when the full outside windows match the recorded amount.
+  const exact = split && split.before + split.after === measured(automatic) && split.before + split.after > 0
   return (
     <div className="metric-ot">
       <strong>{label}</strong>
+      {exact && <>
+        <span>Before-shift OT {show(split.before, 'min')}</span>
+        <span>After-shift OT {show(split.after, 'min')}</span>
+      </>}
       <span>Auto {show(automatic, 'min')}</span>
       <span>
         Manual {adjustment !== null && adjustment > 0 ? '+' : ''}
@@ -272,6 +309,12 @@ export function OTBreakdown({
   )
 }
 type Timeline = { arrival: number; departure: number; start: number; end: number }
+function clockWindows({arrival, departure, start, end}: Timeline) {
+  return {
+    before: Math.max(0, Math.min(start, departure) - arrival),
+    after: Math.max(0, departure - Math.max(arrival, end)),
+  }
+}
 function clock(value: number) {
   return (
     [Math.floor(value / 60) % 24, value % 60].map((v) => String(v).padStart(2, '0')).join(':') +
@@ -299,15 +342,14 @@ export function WorkTimeTimeline({
   if (![arrival, departure, start, end].every(Number.isFinite) || departure <= arrival || end <= start)
     return <p>Waiting for valid times</p>
   const elapsed = departure - arrival
-  const before = Math.max(0, Math.min(start, departure) - arrival)
-  const after = Math.max(0, departure - Math.max(arrival, end))
+  const {before, after} = clockWindows(timeline)
   const inside = elapsed - before - after
   const rest = elapsed - regular - automatic
   const partition =
     eligible &&
     manual === 0 &&
     regular >= 0 &&
-    automatic >= 0 &&
+    automatic >= 0 && automatic <= before + after &&
     rest >= 0 &&
     final === automatic &&
     regular <= inside
@@ -354,7 +396,7 @@ export function WorkTimeTimeline({
           Regular {show(regular / 60, 'h')} · Excluded {show(excluded, 'min')} · Adjustments shown separately
         </small>
       )}
-      <OTBreakdown automatic={automatic} manual={manual} final={final} label="Projected OT" />
+      <OTBreakdown automatic={automatic} manual={manual} final={final} timeline={eligible ? timeline : undefined} label="Projected OT" />
     </section>
   )
 }

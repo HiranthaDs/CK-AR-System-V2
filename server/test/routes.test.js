@@ -9,8 +9,14 @@ GET /employees/:employee_id/production-activity
 GET /employees/:employee_id/period
 POST /employee-absences
 GET /machine-postings
+GET /production-options
 GET /machines
 GET /machine-events
+GET /machine-activity
+POST /machine-transitions
+POST /machine-tickets
+POST /machine-decommission
+POST /production-options
 POST /machines
 POST /machine-events
 GET /health/live
@@ -290,13 +296,18 @@ it('limits Daily Work pay projections to roles with pay access', async () => {
 })
 
 describe('production master permissions', () => {
+  it('reserves retirement for administrators', () => {
+    const {route} = matchRoute('POST','/machine-decommission')
+    expect(() => authorize({permissions:['production.write']},route)).toThrow()
+    expect(() => authorize({permissions:['system.admin']},route)).not.toThrow()
+  })
   it('allows inventory lookup without granting service history or write access', () => {
     const inventory = { permissions: ['inventory.read'] }
     expect(() => authorize(inventory, matchRoute('GET', '/machines').route)).not.toThrow()
-    for (const path of ['/machine-events', '/machine-postings']) {
+    for (const path of ['/machine-events', '/machine-postings', '/machine-activity']) {
       expect(() => authorize(inventory, matchRoute('GET', path).route)).toThrow()
     }
-    for (const path of ['/machine-events', '/machines']) {
+    for (const path of ['/machine-events', '/machines', '/machine-transitions', '/machine-tickets']) {
       const { route } = matchRoute('POST', path)
       expect(() => authorize({ permissions: ['production.read'] }, route)).toThrow()
       expect(() => authorize({ permissions: ['production.write'] }, route)).not.toThrow()

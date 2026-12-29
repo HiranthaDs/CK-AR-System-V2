@@ -1,3 +1,16 @@
+.metric-exception {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  font-size: .85rem;
+}
+.metric-exception::before {
+  content: '';
+  width: .65rem;
+  height: .65rem;
+  border-radius: 3px;
+  background: var(--metric-deduction);
+}
 :root {
   --metric-regular: #2563eb;
   --metric-ot: #7c3aed;

@@ -294,6 +294,7 @@ export function SettingsPage() {
     onSuccess: async () => {
       setProductOpen(false)
       setEditingProduct(null)
+      await queryClient.invalidateQueries({ queryKey: ['master'] })
       await queryClient.invalidateQueries({ queryKey: ['products'] })
       toast.success('Product saved', 'The product is available in production, sales, and the customer order portal.')
     },
@@ -303,6 +304,7 @@ export function SettingsPage() {
     mutationFn: (product: InventoryItem) => api.delete<MutationReceipt>(`/products/${product.id}`, { confirmation: 'delete' }),
     onSuccess: async () => {
       setDeletingProduct(null)
+      await queryClient.invalidateQueries({ queryKey: ['master'] })
       await queryClient.invalidateQueries({ queryKey: ['products'] })
       toast.success('Product deleted')
     },
@@ -806,7 +808,7 @@ export function SettingsPage() {
       </Dialog>
       <ConversionTypeDialog open={typeDialogOpen} record={editingType} onClose={closeTypeDialog} />
       <PieceworkRateDialog open={rateDialogOpen} record={editingRate} onClose={closeRateDialog} />
-      {productOpen ? <ProductDialog open record={editingProduct} mutation={productMutation} onClose={() => { setProductOpen(false); setEditingProduct(null) }} /> : null}
+      {productOpen ? <ProductDialog company={me.active_company_id} open record={editingProduct} mutation={productMutation} onClose={() => { setProductOpen(false); setEditingProduct(null) }} /> : null}
       <ConfirmDialog
         open={activeCatalogAction !== null}
         title={activeCatalogAction === 'revoke' ? 'Disable the public website API?' : 'Regenerate the public website link?'}

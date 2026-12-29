@@ -2,24 +2,23 @@ import { ActionMenu } from './ActionMenu'
 import { zodResolver } from '@hookform/resolvers/zod'
 import type { UseMutationResult } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
-import { Controller, useForm, useWatch } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { Boxes, Factory, ImagePlus, PackageOpen, Pencil, Trash2 } from 'lucide-react'
 import { z } from 'zod/v3'
 import { supabase } from '../lib/supabase'
 import { money, numberValue } from '../lib/format'
-import { useSavedFieldOptions } from '../lib/fieldSuggestions'
+import { OptionField } from './ProductionOptions'
 import type { InventoryItem, MutationReceipt } from '../types/api'
 import { Dialog } from './Dialog'
-import { Badge, Button, Field, Input, Select, Textarea } from './UI'
+import { Badge, Button, Field, Input, Textarea } from './UI'
 
-export const PRODUCT_CATEGORIES = ['Frame Stand', 'Head Clip', 'Hanger Clip'] as const
 
 export const productSchema = z.object({
   sku: z.string().max(80).optional(),
   name: z.string().min(2, 'Product name is required.').max(160),
   product_category: z.string().trim().min(1).max(100),
   size_inches: z.string().optional(),
-  product_type: z.string().trim().min(1, 'Category is required.').max(100),
+  product_type: z.string().trim().min(1, 'Product type is required.').max(100),
   selling_price: z.coerce.number().positive('Selling price must be greater than zero.'),
   image_url: z.string().url('Product image URL is invalid.').max(1000).or(z.literal('')),
   description: z.string().max(500, 'Use no more than 500 characters.'),
@@ -59,11 +58,13 @@ async function uploadProductImage(file: File) {
 }
 
 export function ProductDialog({
+  company,
   open,
   record,
   mutation,
   onClose,
 }: {
+  company: string
   open: boolean
   record: InventoryItem | null
   mutation: UseMutationResult<MutationReceipt, Error, ProductMutationInput>
@@ -71,11 +72,6 @@ export function ProductDialog({
 }) {
   const [imageFile, setImageFile] = useState<File | null>(null)
   const [imageError, setImageError] = useState<string | null>(null)
-  const categories = useSavedFieldOptions('product_category', { enabled: open, presets: PRODUCT_CATEGORIES })
-  const [manualCategory, setManualCategory] = useState(() => {
-    const current = record?.product_category ?? ''
-    return Boolean(current && !PRODUCT_CATEGORIES.includes(current as (typeof PRODUCT_CATEGORIES)[number]))
-  })
   const imagePreview = useMemo(() => (imageFile ? URL.createObjectURL(imageFile) : ''), [imageFile])
   const form = useForm<ProductForm>({
     resolver: zodResolver(productSchema),
@@ -91,14 +87,6 @@ export function ProductDialog({
       is_active: record?.is_active ?? true,
     },
   })
-  const types: Record<string, string[]> = {
-    'Frame Stand': ['Double Side Stand', 'Single Side Stand', 'Multi Side Stand', 'Arrow Head Stand'],
-    'Head Clip': ['Head Clip Large', 'Head Clip Small', 'Arrow Head'],
-    'Hanger Clip': ['Crocodile Clip Large', 'Crocodile Clip Small', 'Normal Hanger Clip'],
-  }
-  const [manualType, setManualType] = useState(
-    Boolean(record?.product_type && !types[record.product_category || '']?.includes(record.product_type)),
-  )
   const [customName, setCustomName] = useState(!!record)
   const category = form.watch('product_category')
   const kind = form.watch('product_type')
@@ -228,77 +216,15 @@ export function ProductDialog({
         </div>
 
         <div className="form-grid form-grid--two product-editor__fields">
-          <Controller
-            control={form.control}
-            name="product_category"
-            render={({ field }) => (
-              <Field
-                label="Category"
-                required
-                hint="Choose a saved category or enter a new one."
-                error={form.formState.errors.product_category?.message}
-              >
-                <div className="category-composer">
-                  <Select
-                    value={manualCategory ? '__manual__' : field.value}
-                    onChange={(event) => {
-                      form.setValue('product_type', '')
-                      form.setValue('size_inches', '')
-                      setManualType(false)
-                      const value = event.target.value
-                      if (value === '__manual__') {
-                        setManualCategory(true)
-                        field.onChange('')
-                      } else {
-                        setManualCategory(false)
-                        field.onChange(value)
-                      }
-                    }}
-                  >
-                    <option value="">Select category</option>
-                    {categories.map((category) => (
-                      <option value={category} key={category}>
-                        {category}
-                      </option>
-                    ))}
-                    <option value="__manual__">Type (manual entry)</option>
-                  </Select>
-                  {manualCategory ? (
-                    <Input
-                      value={field.value}
-                      maxLength={100}
-                      autoFocus
-                      placeholder="Type a category"
-                      onChange={field.onChange}
-                    />
-                  ) : null}
-                </div>
-              </Field>
-            )}
-          />
-          <Field label="Product type" required error={form.formState.errors.product_type?.message}>
-            {types[category] && (
-              <Select
-                value={manualType ? '_' : kind}
-                onChange={(ev) => {
-                  setManualType(ev.target.value === '_')
-                  form.setValue('product_type', ev.target.value === '_' ? '' : ev.target.value)
-                }}
-              >
-                <option value="">Select type</option>
-                {types[category].map((t) => (
-                  <option key={t}>{t}</option>
-                ))}
-                <option value="_">Manual entry</option>
-              </Select>
-            )}
-            {(manualType || !types[category]) && <Input required {...form.register('product_type')} />}
-          </Field>
-          {frame && (
-            <Field label="Size (inches)" required>
-              <Input type="number" step="any" min="0.000001" required {...form.register('size_inches')} />
-            </Field>
-          )}
+          <OptionField company={company} field="product_category" value={category}
+            error={form.formState.errors.product_category?.message} change={value => {
+              form.setValue('product_category', value)
+              form.setValue('product_type', '')
+              form.setValue('size_inches', '')
+            }} />
+          <OptionField company={company} field="product_type" parent={category} value={kind}
+            error={form.formState.errors.product_type?.message} change={value => form.setValue('product_type',value)} />
+          {frame && <OptionField company={company} field="size" value={size ?? ''} change={value => form.setValue('size_inches',value)} />}
           <Button
             type="button"
             variant="ghost"

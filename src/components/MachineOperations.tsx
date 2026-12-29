@@ -1,0 +1,672 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import { BarChart3, CalendarDays, Columns3, LayoutDashboard, List, Ticket } from 'lucide-react'
+import { useMaster } from '../lib/productionMaster'
+import { money } from '../lib/format'
+import {
+  states,
+  colors,
+  day,
+  stamp,
+  duration,
+  metrics,
+  matches,
+  summarize,
+  pending,
+  ticketSteps,
+  type Machine,
+  type Row,
+  type Service,
+  type Activity,
+} from '../lib/machineOperations'
+import {
+  Button,
+  Card,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  SearchBox,
+  SectionTitle,
+  Select,
+  TableWrap,
+  Tabs,
+  Pagination,
+  Input,
+} from './UI'
+import { MachineCommand, type Command } from './MachineCommand'
+import './machineOperations.css'
+
+const views = [
+  'Overview',
+  'Machine Board',
+  'Machine Registry',
+  'Maintenance Tickets',
+  'Maintenance Calendar',
+  'Analytics and Reports',
+]
+const icons = [LayoutDashboard, Columns3, List, Ticket, CalendarDays, BarChart3]
+function Distribution({ rows }: { rows: Row[] }) {
+  const { count } = metrics(rows)
+  return (
+    <div className="mo-distribution">
+      {states.map((s) => (
+        <div key={s}>
+          <span>
+            {s} · {count(s)}
+          </span>
+          <div>
+            <i style={{ width: (count(s) * 100) / (rows.length || 1) + '%', background: colors[s] }} />
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+function Reports({ rows, now }: { rows: Row[]; now: number }) {
+  const repairs = rows.flatMap((r) => r.repairs)
+  const causes = new Map<string, number>()
+  const months = new Map<string, number>()
+  for (const r of rows) {
+    for (const [key, value] of r.down.causes) causes.set(key, (causes.get(key) || 0) + value)
+    for (const a of r.log)
+      if (a.ticket_status === 'Resolved') {
+        const month = day(a.recorded_at).slice(0, 7)
+        months.set(month, (months.get(month) || 0) + 1)
+      }
+  }
+  const dates = [...new Set(rows.flatMap((r) => r.log.map((a) => day(a.recorded_at).slice(0, 7))))].sort()
+  const trend = dates.map((month) => {
+    const known = rows.map((r) => r.history.find((a) => day(a.recorded_at).slice(0, 7) <= month)?.state)
+    return {
+      month,
+      rate: known.every(Boolean)
+        ? ((100 * known.filter((s) => s === 'Operational').length) / rows.length).toFixed(1) + '%'
+        : '—',
+    }
+  })
+  return (
+    <>
+      <SectionTitle
+        title="Status distribution"
+        description="Manually reported · All recorded history for the filtered machines"
+      />
+      <Distribution rows={rows} />
+      <TableWrap>
+        <table>
+          <thead>
+            <tr>
+              {['Machine', 'Breakdowns', 'Recorded downtime', 'Maintenance expenses'].map((s) => (
+                <th key={s}>{s}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <td>{r.name}</td>
+                <td>{r.breakdowns}</td>
+                <td>{duration(r.down.total)}</td>
+                <td>{money(r.cost)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </TableWrap>
+      <div className="mo-grid">
+        <Card>
+          <SectionTitle title="Downtime by cause" />
+          <p>
+            Breakdown, maintenance and testing intervals through {stamp(now)}. Overlap goes to the earliest
+            report.
+          </p>
+          {causes.size
+            ? [...causes].map(([key, value]) => (
+                <p key={key}>
+                  {key} · {duration(value)}
+                </p>
+              ))
+            : 'No intervals recorded.'}
+        </Card>
+        <Card>
+          <SectionTitle title="Mean time to repair" />
+          <strong>
+            {repairs.length
+              ? duration(repairs.reduce((a, b) => a + b, 0) / repairs.length)
+              : 'Insufficient data'}
+          </strong>
+          <p>
+            Average from breakdown to first repair completion (testing or legacy fix). Expenses include
+            service records and recorded repair costs.
+          </p>
+          <p>
+            MTBF and time-based availability need operating hours and production schedules. These are
+            unavailable.
+          </p>
+        </Card>
+      </div>
+      <SectionTitle
+        title="Readiness and ticket completions"
+        description="Last reported state by month with activity, for the current selection. Readiness requires a baseline for every machine. Completions count tickets resolved."
+      />
+      {trend.length ? (
+        <TableWrap>
+          <table>
+            <thead>
+              <tr>
+                <th>Month</th>
+                <th>Operational share</th>
+                <th>Resolved</th>
+              </tr>
+            </thead>
+            <tbody>
+              {trend.map((t) => (
+                <tr key={t.month}>
+                  <td>{t.month}</td>
+                  <td>
+                    {t.rate}{' '}
+                    {t.rate !== '—' && (
+                      <progress value={parseFloat(t.rate)} max={100} aria-label={'Readiness ' + t.month} />
+                    )}
+                  </td>
+                  <td>{months.get(t.month) || 0}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableWrap>
+      ) : (
+        <p>Insufficient history.</p>
+      )}
+    </>
+  )
+}
+
+function groupRecords<T extends { machine_id: string }>(records: T[]) {
+  const groups = new Map<string, T[]>()
+  for (const record of records) {
+    const group = groups.get(record.machine_id)
+    if (group) group.push(record)
+    else groups.set(record.machine_id, [record])
+  }
+  return groups
+}
+type Props = {
+  company: string
+  machines: Machine[]
+  services: Service[]
+  write: boolean
+  admin: boolean
+  profile: (m: Machine) => void
+  children: ReactNode
+  add: () => void
+}
+export function MachineOperations({
+  company,
+  machines,
+  services,
+  write,
+  admin,
+  profile,
+  children,
+  add,
+}: Props) {
+  const activity = useMaster<Activity>(company, '/machine-activity')
+  const [view, setView] = useState(views[0]!)
+  const [filters, setFilters] = useState<Record<string, string>>({})
+  const [sort, setSort] = useState('Name')
+  const [table, setTable] = useState(false)
+  const [page, setPage] = useState(1)
+  const [command, setCommand] = useState<Command>()
+  const [saved, setSaved] = useState(false)
+  const [now, setNow] = useState(Date.now)
+  const [from, setFrom] = useState('')
+  const [to, setTo] = useState('')
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60000)
+    return () => clearInterval(timer)
+  }, [])
+  const activityByMachine = groupRecords(activity.data ?? [])
+  const servicesByMachine = groupRecords(services)
+  const all = machines.map((m) =>
+    summarize(m, activityByMachine.get(m.id) ?? [], servicesByMachine.get(m.id) ?? [], now),
+  )
+  const ticketView = view === views[4] || view === views[3]
+  const rows = all
+    .filter((r) => matches(r, ticketView ? { ...filters, technician: '', priority: '' } : filters))
+    .sort((a, b) =>
+      sort === 'Name'
+        ? a.name.localeCompare(b.name)
+        : sort === 'Downtime'
+          ? b.down.current - a.down.current
+          : (b.log[0]?.recorded_at || '').localeCompare(a.log[0]?.recorded_at || ''),
+    )
+  const { count, readiness, current, pending: tasks, overdue } = metrics(rows)
+  const calendar = view === views[4]
+  const registry = view === views[2]
+  const board = view === views[1]
+  const filter = (key: string, value: string) => {
+    setFilters({ ...filters, [key]: value })
+    setPage(1)
+  }
+  const changeView = (v: string) => {
+    setView(v)
+    setPage(1)
+    setSaved(false)
+  }
+  function select(key: string, values: string[], label: string) {
+    return (
+      <Select aria-label={label} value={filters[key] || ''} onChange={(e) => filter(key, e.target.value)}>
+        <option value="">All {label}</option>
+        {[...new Set(values.filter(Boolean))].map((v) => (
+          <option key={v}>{v}</option>
+        ))}
+      </Select>
+    )
+  }
+  function actions(r: Row) {
+    return (
+      <div className="row-actions">
+        <Button size="small" variant="secondary" onClick={() => profile(r)}>
+          Profile
+        </Button>
+        {write && r.state !== 'Decommissioned' && (
+          <>
+            <Button size="small" onClick={() => setCommand({ row: r, mode: 'Change status' })}>
+              Change status
+            </Button>
+            <Button size="small" variant="ghost" onClick={() => setCommand({ row: r, mode: 'New ticket' })}>
+              New ticket
+            </Button>
+            {admin && (
+              <Button
+                size="small"
+                variant="ghost"
+                onClick={() => setCommand({ row: r, mode: 'Decommission' })}
+              >
+                Decommission
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+    )
+  }
+  function machineCard(r: Row) {
+    const info = r.active?.details
+    const work = r.linked ?? r.tasks[0]
+    const completed = r.tickets.filter((a) => !pending(a) && a.ticket_status !== 'Cancelled').length
+    const critical = r.state === 'Breakdown' && info?.priority === 'Critical'
+    return (
+      <article className="mo-machine" key={r.id} style={{ borderTopColor: colors[r.state] }}>
+        <small>{r.id}</small>
+        <strong>{r.name}</strong>
+        <span>
+          {r.category} · {r.location}
+        </span>
+        {r.state === 'Unknown' && <span>Registry · {r.status}</span>}
+        <b className={critical ? 'mo-critical' : ''}>
+          {r.state} {r.active && '· ' + duration(now - Date.parse(r.active.recorded_at))}
+        </b>
+        {info?.reason && <span>{info.reason}</span>}
+        {info?.expected && <span>Expected · {stamp(info.expected)}</span>}
+        {info?.requirements && <span>Check · {info.requirements}</span>}
+        <span>
+          {[info?.priority || work?.details.priority, work?.details.technician || info?.technician]
+            .filter(Boolean)
+            .join(' · ')}
+        </span>
+        {r.isDown && <span>Down · {duration(r.down.current)}</span>}
+        {r.tickets.length > 0 && (
+          <>
+            <span>
+              {completed} completed · {r.tasks.length} pending
+            </span>
+            <progress
+              aria-label="Completed work"
+              value={completed}
+              max={r.tickets.filter((a) => a.ticket_status !== 'Cancelled').length || 1}
+            />
+          </>
+        )}
+        <span>Next service · {r.next || '—'}</span>
+        <small>Updated · {r.log[0] ? stamp(r.log[0].recorded_at) : '—'}</small>
+        {actions(r)}
+      </article>
+    )
+  }
+  const kpis: [string, string | number, string, string][] = [
+    ['Registered', rows.length, '', ''],
+    ...states.slice(0, 5).map((s): [string, number, string, string] => [s, count(s), 'state', s]),
+    ['Readiness', readiness, 'state', 'Operational'],
+    ['Current downtime', duration(current), 'scope', 'Down'],
+    ['Pending tasks', tasks, 'scope', 'Pending'],
+    ['Overdue', overdue, 'scope', 'Overdue'],
+  ]
+  const jobs = rows
+    .flatMap((row) =>
+      row.tickets
+        .filter(
+          (t) =>
+            (!filters.priority || t.details.priority === filters.priority) &&
+            (!filters.technician || t.details.technician === filters.technician) &&
+            (!filters.scope ||
+              filters.scope === 'Down' ||
+              (pending(t) && (filters.scope === 'Pending' || (t.details.due && t.details.due < day(now))))),
+        )
+        .map((a) => ({ row, a })),
+    )
+    .filter(({ a }) => !calendar || (a.details.due && a.details.due >= from && (!to || a.details.due <= to)))
+    .sort((x, y) =>
+      calendar
+        ? (x.a.details.due || '').localeCompare(y.a.details.due || '')
+        : y.a.recorded_at.localeCompare(x.a.recorded_at),
+    )
+  const legacy = rows.filter(
+    (r) =>
+      !filters.priority &&
+      !filters.technician &&
+      r.serviceDue &&
+      r.serviceDue >= from &&
+      (!to || r.serviceDue <= to),
+  )
+  const total = board ? rows.length : jobs.length
+  const start = (page - 1) * 20
+  const pager = total > 20 && (
+    <Pagination page={page} pages={Math.ceil(total / 20)} total={total} onChange={setPage} />
+  )
+  return (
+    <div className="mo">
+      <SectionTitle
+        title="Machine operations"
+        description="Manual reports · Asia/Colombo"
+        actions={write && <Button onClick={add}>Add New Machine</Button>}
+      />
+      <Tabs
+        ariaLabel="Machine operations"
+        value={view}
+        onChange={changeView}
+        items={views.map((value, i) => ({ value, label: value, icon: icons[i] }))}
+      />
+      {saved && <p role="status">Machine activity saved.</p>}
+      {registry ? (
+        children
+      ) : activity.isLoading ? (
+        <LoadingState />
+      ) : activity.error ? (
+        <ErrorState error={activity.error} onRetry={() => void activity.refetch()} />
+      ) : (
+        <>
+          <div className="mo-filters">
+            <SearchBox
+              value={filters.search || ''}
+              placeholder="Machine name or ID"
+              onChange={(v) => filter('search', v)}
+            />
+            {select(
+              'category',
+              all.map((r) => r.category),
+              'categories',
+            )}
+            {select(
+              'location',
+              all.map((r) => r.location),
+              'locations',
+            )}
+            {select('state', states, 'statuses')}
+            {select('priority', ['Low', 'Normal', 'High', 'Critical'], 'priorities')}
+            {select(
+              'technician',
+              all.flatMap((r) => [
+                r.active?.details.technician || '',
+                ...(ticketView ? r.tickets : r.tasks).map((t) => t.details.technician || ''),
+              ]),
+              'technicians',
+            )}
+            {select('scope', ['Down', 'Pending', 'Overdue'], 'work')}
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setFilters({})
+                setPage(1)
+                setFrom('')
+                setTo('')
+              }}
+            >
+              Clear filters
+            </Button>
+          </div>
+          {!rows.length ? (
+            <EmptyState message="No machines match this selection." />
+          ) : view === views[0] ? (
+            <>
+              <div className="mo-kpis">
+                {kpis.map(([label, n, key, value]) => (
+                  <button
+                    key={label}
+                    style={{
+                      borderLeftColor: colors[value] || colors[label === 'Overdue' ? 'Breakdown' : 'Testing'],
+                    }}
+                    onClick={() => {
+                      if (key) filter(key, value)
+                      changeView(views[1]!)
+                    }}
+                  >
+                    {label}
+                    <strong>{n}</strong>
+                  </button>
+                ))}
+              </div>
+              <SectionTitle
+                title="Status distribution"
+                description="Readiness is the share of selected machines marked Operational. Downtime sums current outage durations."
+              />
+              <Distribution rows={rows} />
+              <SectionTitle title="Needs attention" />
+              <div className="mo-grid">{rows.filter((r) => r.isDown || r.overdue).map(machineCard)}</div>
+              {!rows.some((r) => r.isDown || r.overdue) && <p>No active outages or overdue maintenance.</p>}
+            </>
+          ) : board ? (
+            <>
+              <div className="toolbar">
+                <Button variant="secondary" onClick={() => setTable(!table)}>
+                  {table ? 'Board view' : 'Table view'}
+                </Button>
+                <Select
+                  aria-label="Sort machines"
+                  value={sort}
+                  onChange={(e) => {
+                    setSort(e.target.value)
+                    setPage(1)
+                  }}
+                >
+                  <option>Name</option>
+                  <option>Downtime</option>
+                  <option>Recently updated</option>
+                </Select>
+              </div>
+              {table ? (
+                <>
+                  <TableWrap>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Machine</th>
+                          <th>Location</th>
+                          <th>Status</th>
+                          <th>Next service</th>
+                          <th>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.slice(start, start + 20).map((r) => (
+                          <tr key={r.id}>
+                            <td>
+                              {r.name}
+                              <small className="table-subtext">{r.id}</small>
+                            </td>
+                            <td>{r.location}</td>
+                            <td>{r.state}</td>
+                            <td>{r.next || '—'}</td>
+                            <td>{actions(r)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </TableWrap>
+                  {pager}
+                </>
+              ) : (
+                <div className="mo-board" tabIndex={0}>
+                  {states
+                    .filter((s, i) => i < 5 || count(s))
+                    .map((s) => (
+                      <section key={s}>
+                        <h3>
+                          {s === 'Testing' ? 'Testing / Quality Check' : s === 'Idle' ? 'Idle / Standby' : s}{' '}
+                          · {count(s)}
+                        </h3>
+                        {rows.filter((r) => r.state === s).map(machineCard)}
+                      </section>
+                    ))}
+                </div>
+              )}
+            </>
+          ) : view === views[5] ? (
+            <Reports rows={rows} now={now} />
+          ) : (
+            <>
+              <div className="toolbar">
+                {calendar && (
+                  <>
+                    <Input
+                      aria-label="From date"
+                      type="date"
+                      value={from}
+                      onChange={(e) => {
+                        setFrom(e.target.value)
+                        setPage(1)
+                      }}
+                    />
+                    <Input
+                      aria-label="To date"
+                      type="date"
+                      value={to}
+                      onChange={(e) => {
+                        setTo(e.target.value)
+                        setPage(1)
+                      }}
+                    />
+                  </>
+                )}
+                {write && (
+                  <Select
+                    aria-label="Create ticket for machine"
+                    value=""
+                    onChange={(e) =>
+                      setCommand({ row: rows.find((r) => r.id === e.target.value)!, mode: 'New ticket' })
+                    }
+                  >
+                    <option disabled value="">
+                      New ticket for…
+                    </option>
+                    {rows
+                      .filter((r) => r.state !== 'Decommissioned')
+                      .map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name}
+                        </option>
+                      ))}
+                  </Select>
+                )}
+              </div>
+              {jobs.length ? (
+                <TableWrap>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Schedule</th>
+                        <th>Machine / work</th>
+                        <th>Priority / technician</th>
+                        <th>Workflow</th>
+                        <th>Last update</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {jobs.slice(start, start + 20).map(({ row, a }) => (
+                        <tr key={a.id}>
+                          <td>
+                            {a.details.due || 'Unscheduled'}
+                            <span className="table-subtext">
+                              {!pending(a)
+                                ? a.ticket_status === 'Cancelled'
+                                  ? 'Cancelled'
+                                  : 'Completed'
+                                : a.details.due
+                                  ? a.details.due < day(now)
+                                    ? 'Overdue'
+                                    : 'Upcoming'
+                                  : ''}
+                              {a.details.repeat ? ' · Every ' + a.details.repeat + ' days' : ''}
+                            </span>
+                          </td>
+                          <td>
+                            <Button size="small" variant="ghost" onClick={() => profile(row)}>
+                              {row.name}
+                            </Button>
+                            <span className="table-subtext">
+                              {a.details.kind} · {a.details.title}
+                            </span>
+                          </td>
+                          <td>
+                            {a.details.priority} · {a.details.technician || 'Unassigned'}
+                          </td>
+                          <td>
+                            {a.ticket_status}{' '}
+                            {write && ticketSteps[a.ticket_status!] && row.state !== 'Decommissioned' && (
+                              <Button
+                                size="small"
+                                variant="secondary"
+                                onClick={() => setCommand({ row, ticket: a, mode: 'Update ticket' })}
+                              >
+                                Update ticket
+                              </Button>
+                            )}
+                          </td>
+                          <td>
+                            {stamp(a.recorded_at)}
+                            <span className="table-subtext">{a.details.note}</span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </TableWrap>
+              ) : (
+                <EmptyState message="No tickets in this selection." />
+              )}
+              {pager}
+              {calendar &&
+                legacy.map((r) => (
+                  <p key={r.id}>
+                    {r.serviceDue} · {r.name} · Registry service ·{' '}
+                    {r.serviceDue! < day(now) ? 'Overdue' : 'Upcoming'}
+                  </p>
+                ))}
+            </>
+          )}
+        </>
+      )}
+      {command && (
+        <MachineCommand
+          command={command}
+          admin={admin}
+          company={company}
+          close={(success) => {
+            setCommand(undefined)
+            setSaved(success)
+            setNow(Date.now())
+          }}
+        />
+      )}
+    </div>
+  )
+}

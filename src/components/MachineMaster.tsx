@@ -1,3 +1,6 @@
+import { MachineStatus } from './Metrics'
+import { useMaster } from '../lib/productionMaster'
+import { OptionField, useOptions, eligible, keyOf } from './ProductionOptions'
 import { supabase } from '../lib/supabase'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -7,29 +10,9 @@ import { Button, Card, Field, Input, Select } from './UI'
 import { Dialog } from './Dialog'
 import type { InventoryItem } from '../types/api'
 
-type Machine = {
-  id: string
-  name: string
-  category: string
-  kind: string
-  status: string
-  location: string
-  model: string
-  capacity: string
-  notes: string
-  image_url: string
-}
-type Service = {
-  id: string
-  machine_id: string
-  kind: string
-  started: string
-  completed: string
-  provider: string
-  description: string
-  cost: number
-  status: string
-}
+import { MachineOperations } from './MachineOperations'
+import { summarize, stamp, duration, type Activity, type Machine, type Service } from '../lib/machineOperations'
+import { ErrorState, LoadingState } from './UI'
 type Posting = {
   machine_id: string
   machine: string
@@ -52,22 +35,6 @@ function MachinePhoto({ machine }: { machine: Machine }) {
   })
   return photo.data ? <img width="120" src={photo.data} alt={machine.name} /> : null
 }
-async function all<T>(path: string, signal?: AbortSignal) {
-  const rows: T[] = []
-  for (let page = 1; ; page++) {
-    const [endpoint, machineId] = path.split('?machine_id=')
-    const response = await api.list<T>(
-      endpoint!,
-      { page, page_size: 100, ...(machineId ? { machine_id: machineId } : {}) },
-      signal,
-    )
-    rows.push(...response.items)
-    if (page >= response.pages || !response.items.length) return rows
-  }
-}
-export function useMaster<T>(company: string, path: string, enabled = true) {
-  return useQuery({ queryKey: ['master', company, path], queryFn: ({ signal }) => all<T>(path, signal), enabled })
-}
 function choices(values: string[]) {
   return [...new Set(values.filter(Boolean))].sort().map((value) => <option key={value}>{value}</option>)
 }
@@ -82,18 +49,17 @@ export function MachineSelect({
   value: string
   change: (id: string) => void
 }) {
+  const options = useOptions(company)
   const machines = useMaster<Machine>(company, '/machines')
   return (
-    <Field label="Machine" required error={machines.error?.message}>
+    <Field label="Machine" required error={machines.error?.message ?? options.error?.message}>
       <Select required value={value} onChange={(e) => change(e.target.value)}>
         <option value="">Select machine</option>
         {machines.data
           ?.filter(
             (m) =>
               m.status === 'Active' &&
-              (conversion
-                ? m.category === 'Conversions'
-                : m.category === 'Production' && m.kind === 'Injection Molding Machine'),
+              eligible(options.data ?? [], m.category, m.kind, conversion),
           )
           .map((m) => (
             <option key={m.id} value={m.id}>
@@ -167,21 +133,10 @@ export function ProductPicker({
     </>
   )
 }
-const machineTypes: Record<string, string[]> = {
-  Production: ['Injection Molding Machine', 'Packing Machine', 'Assembly Machine'],
-  Conversions: [
-    'Crusher Machine',
-    'Grinder Machine',
-    'Shredder Machine',
-    'Mixer Machine',
-    'Dryer / Hopper Dryer Machine',
-    'Pelletizer Machine',
-  ],
-}
-const blocks = ['Block A', 'Block B', 'Block C', 'Block D', 'Block E']
 type Mode = 'Machine' | 'Maintenance' | 'Breakdown' | 'Details'
-export function Machines({ company, write }: { company: string; write: boolean }) {
+export function Machines({ company, write, admin }: { company: string; write: boolean; admin: boolean }) {
   const cache = useQueryClient()
+  const options = useOptions(company)
   const machines = useMaster<Machine>(company, '/machines')
   const services = useMaster<Service>(company, '/machine-events')
   const [section, setSection] = useState('Machine List')
@@ -198,6 +153,7 @@ export function Machines({ company, write }: { company: string; write: boolean }
   const mode = dialog?.mode
   const [group, setGroup] = useState('')
   const [kind, setKind] = useState('')
+  const [model, setModel] = useState('')
   const [location, setLocation] = useState('')
   const [status, setStatus] = useState('')
   const [customName, setCustomName] = useState(false)
@@ -219,6 +175,7 @@ export function Machines({ company, write }: { company: string; write: boolean }
     setTypedName(m?.name || '')
     setGroup(m?.category || '')
     setKind(m?.kind || '')
+    setModel(m?.model || '')
     setLocation(m?.location || '')
     setStatus(e?.status || 'Open')
     setDialog({ mode, m, e })
@@ -237,29 +194,6 @@ export function Machines({ company, write }: { company: string; write: boolean }
       </Field>
     )
   }
-  function custom(label: string, options: string[], value: string, change: (v: string) => void) {
-    return (
-      <Field label={label} required>
-        <Select
-          required
-          value={options.includes(value) ? value : value ? '_' : ''}
-          onChange={(ev) => change(ev.target.value)}
-        >
-          <option value="">Choose</option>
-          {choices(options)}
-          {!(label === 'Machine type' && group === 'Production') && <option value="_">Manual entry</option>}
-        </Select>
-        {value && !options.includes(value) && (
-          <Input
-            required
-            placeholder={label}
-            value={value === '_' ? '' : value}
-            onChange={(ev) => change(ev.target.value || '_')}
-          />
-        )}
-      </Field>
-    )
-  }
   async function save(data: FormData) {
     setBusy(true)
     try {
@@ -267,8 +201,9 @@ export function Machines({ company, write }: { company: string; write: boolean }
       if (mode !== 'Machine' && typeof body.completed==='string' && body.completed && typeof body.started==='string' && body.completed<body.started)
         throw new Error('Completion must be on or after the start.')
       if (mode === 'Machine') {
-        if (group === 'Production' && !machineTypes.Production!.includes(kind))
-          throw new Error('Select a listed production machine type.')
+        if (options.data && (m?.kind !== kind || m?.category !== group) &&
+          !options.data.some(o => o.field === 'machine_type' && o.active && keyOf(o.parent) === keyOf(group) && keyOf(o.label) === keyOf(kind)))
+          throw new Error('Select a machine type or use Add new to configure its operations.')
         if ([group, kind, location].some((v) => !v.trim() || v === '_'))
           throw new Error('Complete the category, type and location fields.')
         const file = data.get('photo')
@@ -295,6 +230,7 @@ export function Machines({ company, write }: { company: string; write: boolean }
           category: group,
           kind,
           location,
+          model,
         })
       } else {
         await api.post('/machine-events', {
@@ -317,8 +253,11 @@ export function Machines({ company, write }: { company: string; write: boolean }
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Colombo' }).format(new Date())
   const fields = ['kind', 'location', 'status'] as const
   const fieldLabels = { kind: 'types', location: 'locations', status: 'statuses' }
+  if (machines.isLoading || services.isLoading) return <LoadingState />
+  if (machines.error || services.error) return <ErrorState error={machines.error || services.error} onRetry={() => void cache.invalidateQueries({queryKey:['master',company]})}/>
   return (
     <Card>
+      <MachineOperations company={company} write={write} admin={admin} machines={rows} services={events} profile={row=>show('Details',row)} add={()=>show('Machine')}>
       <div className="toolbar">
         {['Machine List', 'Maintenance', 'Breakdowns'].map((tab) => (
           <Button
@@ -332,23 +271,22 @@ export function Machines({ company, write }: { company: string; write: boolean }
             {tab}
           </Button>
         ))}
-        {write && (
+        {write && section !== 'Machine List' && (
           <Button
             style={{ marginLeft: 'auto' }}
             onClick={() =>
-              show(section === 'Machine List' ? 'Machine' : section === 'Maintenance' ? 'Maintenance' : 'Breakdown')
+              show(section === 'Maintenance' ? 'Maintenance' : 'Breakdown')
             }
           >
             Add{' '}
-            {section === 'Machine List' ? 'New Machine' : section === 'Maintenance' ? 'Maintenance' : 'Breakdown'}
+            {section === 'Maintenance' ? 'Maintenance' : 'Breakdown'}
           </Button>
         )}
       </div>
-      {(machines.error || services.error)?.message}
       {section === 'Machine List' ? (
         <>
           <div className="toolbar">
-            {['', 'Production', 'Conversions'].map((c) => (
+            {['', ...new Set(rows.map(row => row.category))].map((c) => (
               <Button key={c} variant={c === category ? 'primary' : 'ghost'} onClick={() => setCategory(c)}>
                 {c === 'Conversions' ? 'Conversion' : c || 'All'} Machines
               </Button>
@@ -398,11 +336,13 @@ export function Machines({ company, write }: { company: string; write: boolean }
                     <p>
                       {row.category} · {row.kind} · {row.location}
                     </p>
-                    <strong>{row.status}</strong>
+                    <MachineStatus status={row.status} /> · {row.operational_state || 'Unknown'}
                     <p>
                       {row.model} {row.capacity}
                     </p>
-                    Next service {nextServices.get(row.id)?.completed?.slice(0, 10) || '—'}
+                    {nextServices.get(row.id)?.completed ? (
+                      <div><MachineStatus status="Scheduled maintenance" /> {nextServices.get(row.id)?.completed?.slice(0, 10)}</div>
+                    ) : 'Next service —'}
                     {history.some((event) => ['Open', 'In Progress'].includes(event.status)) && (
                       <p>Open breakdown</p>
                     )}
@@ -469,9 +409,11 @@ export function Machines({ company, write }: { company: string; write: boolean }
             })}
         </>
       )}
+      </MachineOperations>
       {dialog && (
         <Dialog
           open
+          size={mode==='Details'?'large':'medium'}
           title={mode === 'Details' ? m!.name : ((m && mode === 'Machine') || e ? 'Edit ' : 'Add ') + mode}
           onClose={() => setDialog(undefined)}
         >
@@ -487,11 +429,8 @@ export function Machines({ company, write }: { company: string; write: boolean }
             >
               {mode === 'Machine' ? (
                 <>
-                  {custom('Category', Object.keys(machineTypes), group, (v) => {
-                    setGroup(v)
-                    setKind('')
-                  })}
-                  {custom('Machine type', machineTypes[group] || [], kind, setKind)}
+                  <OptionField company={company} field="machine_category" value={group} change={v => {setGroup(v);setKind('')}} />
+                  <OptionField company={company} field="machine_type" parent={group} value={kind} change={setKind} />
                   <Field label="Machine name" required hint="Automatic numbering is confirmed on save.">
                     <Input
                       required
@@ -507,13 +446,13 @@ export function Machines({ company, write }: { company: string; write: boolean }
                   <Button type="button" onClick={() => setCustomName(false)}>
                     Use suggested name
                   </Button>
-                  {custom('Location', blocks, location, setLocation)}
-                  <Field label="Status">
+                  <OptionField company={company} field="location" value={location} change={setLocation} />
+                  <Field label="Registry status" hint={m?.operational_state?'Use the board to change operational status.':undefined}>
                     <Select name="status" defaultValue={m?.status || 'Active'}>
-                      {choices(['Active', 'Inactive', 'Under Repair'])}
+                      {choices(m?.operational_state && m.operational_state!=='Idle'?(m.status==='Inactive'&&m.operational_state!=='Decommissioned'?['Inactive','Under Repair']:[m.status]):['Active', 'Inactive', 'Under Repair'])}
                     </Select>
                   </Field>
-                  {input('Brand / Model', 'model', m?.model)}
+                  <OptionField company={company} field="model" value={model} change={setModel} />
                   {input('Capacity and unit', 'capacity', m?.capacity)}
                   <Field label="Photo (up to 5 MB)">
                     <Input type="file" name="photo" accept="image/png,image/jpeg,image/webp" />
@@ -535,7 +474,7 @@ export function Machines({ company, write }: { company: string; write: boolean }
                     </Select>
                   </Field>
                   {mode === 'Breakdown' && (
-                    <Field label="Status">
+                    <Field label="Status" hint="For an operational machine, report a new outage using Change status on the board.">
                       <Select value={status} onChange={(ev) => setStatus(ev.target.value)}>
                         {choices(['Open', 'In Progress', 'Fixed'])}
                       </Select>
@@ -586,12 +525,27 @@ function History({ company, machine, events }: { company: string; machine: Machi
   const [to, setTo] = useState('')
   const postings = useMaster<Posting>(company, '/machine-postings?machine_id=' + machine.id)
   const [activity, setActivity] = useState('')
+  const journal = useMaster<Activity>(company, '/machine-activity')
+  const [now] = useState(Date.now)
+  const summary = summarize(machine,journal.data??[],events,now)
+  const timeline = summary.log.filter(a=>{
+    const date=stamp(a.recorded_at).slice(0,10)
+    if(date<from || (to&&date>to)) return false
+    if(activity==='Inspection') return a.details.inspection
+    if(activity==='Expenses') return a.details.cost
+    if(activity==='Parts') return a.details.parts
+    if(activity==='Documents') return a.details.document
+    return !activity||activity===(a.ticket_status?'Ticket':a.state)
+  })
   const expenses = events.filter(
     (event) =>
-      (!activity || event.kind === activity) && event.started >= from && (!to || event.started.slice(0, 10) <= to),
+      (!activity || event.kind === activity || (activity==='Expenses'&&Number(event.cost)>0)) && event.started >= from && (!to || event.started.slice(0, 10) <= to),
   )
-  const total = expenses.reduce((sum, event) => sum + Number(event.cost), 0)
+  const total = expenses.reduce((sum, event) => sum + Number(event.cost), timeline.reduce((n,a)=>n+Number(a.details.cost||0),0))
   const rows = [
+    ...timeline.map(a=>[stamp(a.recorded_at),a.ticket_status?'Ticket':a.state!,
+      Object.entries(a.details).filter(([key,v])=>v!=null && !['series','technician_id','approved_by','cost'].includes(key)).map(([key,v])=>key+' · '+(key==='expected'?stamp(String(v)):String(v))).join(' / '),
+      a.machine_name+' · '+a.actor,a.ticket_id||'',a.ticket_status||a.state!,a.details.cost?'LKR '+a.details.cost:'']),
     ...expenses.map((event) => [
       event.started,
       event.kind,
@@ -602,7 +556,7 @@ function History({ company, machine, events }: { company: string; machine: Machi
       'LKR ' + event.cost,
     ]),
     ...(postings.data ?? [])
-      .filter((row) => row.machine_id === machine.id)
+      .filter((row) => row.machine_id === machine.id && (!activity||activity===row.activity))
       .map((row) => [
         row.activity_date,
         row.activity,
@@ -613,7 +567,7 @@ function History({ company, machine, events }: { company: string; machine: Machi
         String(row.quantity ?? ''),
       ]),
   ]
-    .filter((row) => !activity || row[1] === activity)
+    .sort((a,b)=>(b[0]||'').localeCompare(a[0]||''))
     .filter((row) => (row[0] ?? '') >= from && (!to || (row[0] ?? '').slice(0, 10) <= to))
   const title = [
     company.toUpperCase(),
@@ -655,10 +609,16 @@ function History({ company, machine, events }: { company: string; machine: Machi
         {machine.status} · {machine.kind} · {machine.location} · {machine.model} · {machine.capacity} ·{' '}
         {machine.notes}
       </p>
+      {journal.isLoading && <LoadingState/>}
+      {journal.error && <ErrorState error={journal.error}/>}
+      <h3>{summary.state} · {machine.id}</h3>
+      <p>Current downtime {duration(summary.down.current)} · Total {duration(summary.down.total)} · {summary.breakdowns} breakdowns</p>
+      <p>Last maintenance {summary.last||'—'} · Next {summary.next||'—'} · Lifetime expenses LKR {summary.cost.toFixed(2)}</p>
+      <div className="form-grid form-grid--two">
       <Field label="History">
         <Select value={activity} onChange={(ev) => setActivity(ev.target.value)}>
           <option value="">All history</option>
-          {choices(['Maintenance', 'Breakdown', 'Production', 'Conversion'])}
+          {choices(['Maintenance', 'Breakdown', 'Production', 'Conversion','Testing','Inspection','Operational','Idle','Decommissioned','Ticket','Expenses','Parts','Documents'])}
         </Select>
       </Field>
       <Field label="From">
@@ -667,16 +627,23 @@ function History({ company, machine, events }: { company: string; machine: Machi
       <Field label="To">
         <Input type="date" onChange={(ev) => setTo(ev.target.value)} />
       </Field>
+      </div>
       <p>Service and repair · LKR {total.toFixed(2)}</p>
       {postings.error?.message}
-      {postings.data && (
+      {timeline.filter(a=>a.details.document).map(a=><p key={a.id}><a href={a.details.document} target="_blank" rel="noreferrer">Document · {stamp(a.recorded_at)} · {a.details.note}</a></p>)}
+      {postings.data && journal.data && (
         <>
           <Button onClick={() => void report(false)}>Download PDF</Button>
           <Button onClick={() => void report(true)}>Print</Button>
         </>
       )}
-      {rows.map((row, i) => (
-        <p key={i}>{row.filter(Boolean).join(' · ')}</p>
+      <h3>Activity timeline</h3>
+      {rows.map(([date,kind,details,provider,next,state,value],i) => (
+        <article key={i} className="machine-history-item">
+          <strong>{kind} · {date?.replace('T',' ').slice(0,16)}</strong>
+          <p>{details}</p>
+          <small>{[provider,next,state,value].filter(Boolean).join(' · ')}</small>
+        </article>
       ))}
     </>
   )

@@ -1196,6 +1196,11 @@ add('GET', '/production/summary', { permissions: ['production.read'] }, async (c
 })
 
 const masterText = z.string().trim().min(1).max(100)
+const machineCommand = z.object({
+  machine_id: z.uuid(), revision: z.int().nonnegative(), note: z.string().trim().min(1).max(2000),
+  document: z.url({ protocol: /^https$/ }).max(1000).optional(),
+})
+const priority = z.enum(['Low', 'Normal', 'High', 'Critical'])
 const serviceDate = z.union([z.iso.date(),z.iso.datetime({local:true})])
 const listSpecs = [
   ['GET','/employees/:employee_id/production-activity',['production.read'],{
@@ -1222,6 +1227,19 @@ const listSpecs = [
   ],
   [
     'GET',
+    '/production-options',
+    ['production.read', 'production.write', 'inventory.read'],
+    {
+      any: true,
+      source: 'production_options',
+      allowed: ['id'],
+      defaultOrder: 'id',
+      dateColumn: null,
+      includeStatus: false,
+    },
+  ],
+  [
+    'GET',
     '/machines',
     ['production.read', 'inventory.read'],
     {
@@ -1233,6 +1251,10 @@ const listSpecs = [
       searchColumn: 'name',
       includeStatus: false,
     },
+  ],
+  [
+    'GET', '/machine-activity', ['production.read'],
+    { source: 'machine_activity', allowed: ['recorded_at'], defaultOrder: 'recorded_at', dateColumn: null, includeStatus: false },
   ],
   [
     'GET',
@@ -1823,6 +1845,23 @@ for (const [path, permissions, spec] of detailSpecs)
 const mutations = [
   [
     'POST',
+    '/production-options',
+    ['production.write'],
+    z.object({
+      option_id: z.uuid().optional(),
+      field: z.enum(['machine_category','machine_type','location','model','product_category','product_type','size']),
+      parent: z.string().max(100),
+      label: masterText,
+      active: z.boolean(),
+      production: z.boolean(),
+      conversion: z.boolean(),
+    }).strict(),
+    'option.save',
+    'body',
+    201,
+  ],
+  [
+    'POST',
     '/machines',
     ['production.write'],
     z
@@ -1842,6 +1881,29 @@ const mutations = [
     'machine.save',
     'body',
     201,
+  ],
+  [
+    'POST', '/machine-transitions', ['production.write'],
+    machineCommand.extend({
+      target: z.enum(['Operational','Breakdown','Maintenance','Idle','Testing']),
+      reason: masterText.optional(), impact: z.string().max(500).optional(), priority: priority.optional(),
+      expected: z.iso.datetime({offset:true}).optional(), ticket_id: z.uuid().optional(),
+      parts: z.string().max(1000).optional(), cost: z.number().nonnegative().optional(),
+      requirements: z.string().max(1000).optional(), inspection: z.literal('Passed').optional(),
+    }).strict(), 'machine.transition', 'body', 201,
+  ],
+  [
+    'POST', '/machine-decommission', ['system.admin'],
+    machineCommand.extend({target:z.literal('Decommissioned')}).strict(), 'machine.decommission', 'body', 201,
+  ],
+  [
+    'POST', '/machine-tickets', ['production.write'],
+    machineCommand.extend({
+      target: z.enum(['Open','Assigned','In Progress','Waiting for Spare Parts','Resolved','Closed','Cancelled']),
+      ticket_id: z.uuid().optional(), technician_id: z.uuid().optional(),
+      kind: z.enum(['Corrective','Preventive','Inspection']).optional(), priority: priority.optional(),
+      due: z.iso.date().optional(), repeat: z.int().min(1).max(3650).optional(),
+    }).strict(), 'machine.ticket', 'body', 201,
   ],
   [
     'POST',

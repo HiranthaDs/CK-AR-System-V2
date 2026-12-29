@@ -1,5 +1,7 @@
+import {useMaster} from '../lib/productionMaster'
+import {MasterSettings} from '../components/ProductionOptions'
 import {ProgressMetric} from '../components/Metrics'
-import {Machines, MachineSelect, ProductPicker, useMaster} from '../components/MachineMaster'
+import {Machines, MachineSelect, ProductPicker} from '../components/MachineMaster'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -156,7 +158,7 @@ export function ProductionPage({company,year,permissions}: {company:string; year
   const asOf = localIsoDate().startsWith(year+'-') ? localIsoDate() : period.to_date
   const toast = useToast()
   const queryClient = useQueryClient()
-  const [master, setMaster] = useState<'products' | 'machines'>('products')
+  const [master, setMaster] = useState<'products' | 'machines' | 'settings'>('products')
   const [category, setCategory] = useState('')
   const [active, setActive] = useState('')
   const [tab, setTab] = useState<ProductionTab>('dashboard')
@@ -336,13 +338,15 @@ export function ProductionPage({company,year,permissions}: {company:string; year
           items={[
             { value: 'products', label: 'Products', icon: Boxes },
             { value: 'machines', label: 'Machines', icon: Settings2 },
+            { value: 'settings', label: 'Master Settings', icon: Settings2 },
           ]}
         />
       )}
-      {tab === 'products' && master === 'machines' && <Machines key={company} company={company} write={production} />}
+      {tab === 'products' && master === 'settings' && <MasterSettings key={company} company={company} write={production} />}
+      {tab === 'products' && master === 'machines' && <Machines key={company} company={company} write={production} admin={permissions.includes('system.admin')} />}
       {tab === 'products' && master === 'products' && (
         <div className="toolbar">
-          {['', 'Frame Stand', 'Head Clip', 'Hanger Clip'].map((c) => (
+          {['', ...new Set(catalogue.data?.map(p => p.product_category || 'Unclassified'))].slice(0,5).map((c) => (
             <Button
               key={c}
               variant={category === c ? 'primary' : 'secondary'}
@@ -395,7 +399,7 @@ export function ProductionPage({company,year,permissions}: {company:string; year
       <ConversionDialog company={company} open={conversionOpen} record={editingConversion} mutation={conversionMutation} onClose={() => { setConversionOpen(false); setEditingConversion(null) }} />
       <ConversionTypeDialog open={conversionTypeOpen} record={null} onClose={() => setConversionTypeOpen(false)} />
       <PieceworkRateDialog open={rateOpen} record={editingRate} onClose={() => { setRateOpen(false); setEditingRate(null) }} />
-      {productOpen ? <ProductDialog open record={editingProduct} mutation={productMutation} onClose={() => { setProductOpen(false); setEditingProduct(null) }} /> : null}
+      {productOpen ? <ProductDialog company={company} open record={editingProduct} mutation={productMutation} onClose={() => { setProductOpen(false); setEditingProduct(null) }} /> : null}
       <ProductionDialog company={company} open={runOpen} record={editingRun} initialProduct={productionProduct} mutation={runMutation} onClose={() => { setRunOpen(false); setEditingRun(null); setProductionProduct(null) }} />
       {deletingProduct && <DeleteProductDialog key={deletingProduct.id} product={deletingProduct} busy={deleteProductMutation.isPending} onCancel={() => setDeletingProduct(null)} onConfirm={() => deleteProductMutation.mutate(deletingProduct)} />}
       <ConfirmDialog open={Boolean(deactivatingBulkRate)} title="Deactivate this Bulk RM rate?" message={`${deactivatingBulkRate?.material_type ?? 'This rate'} will no longer be available for new purchases. Existing purchase and invoice values remain unchanged.`} destructive confirmLabel="Deactivate rate" busy={deactivateBulkRateMutation.isPending} onCancel={() => setDeactivatingBulkRate(null)} onConfirm={() => { if (deactivatingBulkRate) deactivateBulkRateMutation.mutate(deactivatingBulkRate) }} />
