@@ -248,6 +248,10 @@ function canReadEmployeePay(ctx) {
 }
 
 function staffProjection(ctx, source, select) {
+  if (source === 'overtime_work_view' && !canReadEmployeePay(ctx) &&
+    !ctx.principal.permissions.includes('attendance.supervise') && !ctx.principal.permissions.includes('reports.read')) {
+    return 'id,employee_id,employee_name,employee_no,work_date,reference_no,hours,notes,revision,status,replaces_id,created_at,updated_at,claimed_payroll_id,claimed_payroll_reference'
+  }
   if (source === 'daily_target_work_view' && !canReadEmployeePay(ctx)
     && !ctx.principal.permissions.includes('attendance.supervise')) {
     const work = 'id,reference_no,employee_id,employee_no,employee_name,work_date,is_absent,in_time,out_time,total_hours,day_hours,night_ot_hours,activity,notes,status,claimed_payroll_id,claimed_payroll_reference,is_late,attendance_day_id,attendance_outcome,attendance_claimed_payroll_id,target_pending,day_type,covering_type,leave_date,manual_ot_minutes,auto_ot_minutes,scheduled_shift,shift_start,regular_end,ot_pay_available'
@@ -788,7 +792,7 @@ add('POST', '/attendance/clock', { permissions: clockPermissions }, async (ctx) 
 })
 
 add('GET','/employees/:employee_id/period',{permissions:attendanceAccess,anyPermission:true},async ctx=>{
-  const month=safePattern(ctx.query.get('month'),/^\d{4}-(0[1-9]|1[0-2])$/,'month')
+  const month=safePattern(ctx.query.get('month')||'',/^\d{4}-(0[1-9]|1[0-2])$/,'month')
   return {body:await ctx.gateway.rpcObject('employee_period',{
     p_company_id:ctx.principal.companyId,p_employee_id:requireUuid(ctx.params.employee_id),p_month:month+'-01',
   }, {token:ctx.principal.token,requestId:ctx.requestId,retrySafe:true},'Employee attendance summary unavailable')}
@@ -1194,6 +1198,15 @@ add('GET', '/production/summary', { permissions: ['production.read'] }, async (c
 const masterText = z.string().trim().min(1).max(100)
 const serviceDate = z.union([z.iso.date(),z.iso.datetime({local:true})])
 const listSpecs = [
+  ['GET','/employees/:employee_id/production-activity',['production.read'],{
+    source:'employee_production_activity',
+    allowed:['work_date'],defaultOrder:'work_date',dateColumn:'work_date',searchColumn:null,
+    extra:ctx=>[f('employee_id','eq',requireUuid(ctx.params.employee_id,'employee_id'))],
+  }],
+  ['GET','/employees/:employee_id/role-changes',['audit.read'],{
+    source:'employee_role_changes',allowed:['occurred_at'],defaultOrder:'occurred_at',dateColumn:null,includeStatus:false,
+    extra:ctx=>[f('employee_id','eq',requireUuid(ctx.params.employee_id,'employee_id'))],
+  }],
   [
     'GET',
     '/machine-postings',

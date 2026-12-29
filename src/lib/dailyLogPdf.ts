@@ -52,7 +52,7 @@ export function dailyLogTable({ month, rows, coveredOn, pay, advances }: Report)
         ...(pay ? [w && !row.absent ? [decimal(w.total_target_amount),decimal(w.target_amount)+' + '+decimal(w.ot_target_amount),
           w.claimed_payroll_id ? 'Regular claimed' : w.target_pending ? 'Regular pending' : 'Regular posted',
           w.ot_target_status && 'OT '+w.ot_target_status].filter(Boolean).join('\n') : '-',
-          decimal(row.approvedPay),w ? decimal(w.production_total)+' / '+decimal(w.production_cover) : '-',decimal(a?.deduction)] : []),
+          w || a ? decimal(row.approvedPay) : '-',w ? decimal(w.production_total)+' / '+decimal(w.production_cover) : '-',decimal(a?.deduction)] : []),
         [w?.activity,row.notes].filter(Boolean).join('\n')]
     }),
     foot:[['Totals','','',sum(r=>r.work?.total_hours)+' / '+sum(r=>r.work?.day_hours),

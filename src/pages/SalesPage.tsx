@@ -1,3 +1,4 @@
+import {PaymentProgress} from '../components/Metrics'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useFieldArray, useForm } from 'react-hook-form'
@@ -797,6 +798,7 @@ function InvoiceActionsDialog({ saleId, onClose }: { saleId: string | null; onCl
         <div className="invoice-preview">
           <div className="invoice-preview__header"><div><span className="eyebrow">Sales invoice</span><h3>{sale.customer_name}</h3><p>{sale.customer_phone || 'No customer phone number saved'}</p><p>{titleCase(sale.payment_method || 'accounts_receivable')}</p></div><div><strong className="mono">{sale.invoice_no}</strong><span>{shortDate(sale.sale_date)}</span><Badge tone={sale.status === 'reversed' ? 'danger' : sale.document_status === 'completed' ? 'success' : 'info'}>{titleCase(sale.status === 'reversed' ? 'reversed' : sale.document_status ?? 'issued')}</Badge><Badge tone={statusTone(sale.payment_status)}>{titleCase(sale.payment_status ?? 'unpaid')}</Badge></div></div>
           <TableWrap><table><thead><tr><th>Item</th><th className="numeric">Qty</th><th className="numeric">Unit price</th><th className="numeric">Discount</th><th className="numeric">Amount</th></tr></thead><tbody>{saleLines(sale).map((line) => <tr key={line.id}><td><strong>{saleLineName(line)}</strong><span className="table-subtext">{line.item?.sku || line.item_id.slice(0, 8)}</span></td><td className="numeric">{quantity(line.quantity, 3)}</td><td className="numeric">{money(line.unit_price)}</td><td className="numeric">{money(line.discount)}</td><td className="numeric"><strong>{money(line.line_total)}</strong></td></tr>)}</tbody></table></TableWrap>
+          <PaymentProgress net={sale.total_amount} paid={sale.paid_amount} due={sale.balance_due} reversed={sale.status==='reversed'}/>
           <div className="invoice-preview__totals"><span>Paid <strong>{money(sale.paid_amount)}</strong></span><span>Balance <strong>{money(sale.balance_due)}</strong></span><span>Total <strong>{money(sale.total_amount)}</strong></span></div>
           {!whatsappPhone ? <InlineNotice tone="warning" title="WhatsApp needs a phone number">Add a valid customer phone number to this invoice to enable WhatsApp.</InlineNotice> : null}
         </div>

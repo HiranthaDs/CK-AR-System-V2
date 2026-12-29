@@ -1,3 +1,4 @@
+import {ProgressMetric} from '../components/Metrics'
 import {Machines, MachineSelect, ProductPicker, useMaster} from '../components/MachineMaster'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -646,7 +647,7 @@ function ConversionDialog({ company, open, record, mutation, onClose }: { compan
                 <td><Input aria-label={`Task ${index + 1}`} {...taskField} onChange={(event) => { void taskField.onChange(event); switchToManual() }} title={row?.rate_id ? 'Editing this saved value switches the rate source to Manual.' : undefined} /></td>
                 <td><Input aria-label={`Worker quantity ${index + 1}`} type="number" min="0.001" step="0.001" {...form.register(`workers.${index}.quantity_kg`)} /></td>
                 <td>{row?.daily
-                  ? <Field label="Daily target (kg)"><Input aria-label={`Daily target kg ${index + 1}`} type="number" required min="0.001" step="0.001" {...form.register(`workers.${index}.daily_target_kg`)} /></Field>
+                  ? <div> <Field label="Daily target (kg)"><Input aria-label={`Daily target kg ${index + 1}`} type="number" required min="0.001" step="0.001" {...form.register(`workers.${index}.daily_target_kg`)} /></Field><ProgressMetric label="Worker output" unit="kg" actual={row.quantity_kg} target={row.daily_target_kg}/></div>
                   : <Input aria-label={`Worker rate ${index + 1}`} type="number" min="0.01" step="0.01" {...rateField} onChange={(event) => { void rateField.onChange(event); switchToManual() }} title={row?.rate_id ? 'Editing this saved value switches the rate source to Manual.' : undefined} />}</td>
                 <td className="numeric">{row?.daily
                   ? <Field label="Daily pay (LKR)"><Input aria-label={`Daily pay ${index + 1}`} type="number" required min="0.01" step="0.01" {...form.register(`workers.${index}.daily_pay`)} /></Field>

@@ -8,7 +8,9 @@ declare
   profile jsonb;
   work jsonb;
   saved uuid;
-  preview jsonb; posted jsonb; worker uuid;
+  preview jsonb;
+  foreign_company uuid;
+ posted jsonb; worker uuid;
   fixture_machine uuid;
   material uuid; batch uuid;
 begin
@@ -27,15 +29,34 @@ begin
     values(company,'payroll',d) on conflict(company_id) do update set mode='payroll',effective_date=d;
   perform public.erp_execute('shift_settings.upsert',jsonb_build_object('company_id',company,'day_start','08:00','day_end','17:00',
     'night_start','17:00','night_end','08:00','saturday_end','13:00','ot_holidays','[]'::jsonb),'shift-'||actor);
+  insert into public.attendance_rules(company_id,effective_date,rounding_minutes,salary_divisor,no_pay_rate,annual_leave,monthly_late_allowance,created_by)
+    values(company,date_trunc('month',d)::date,15,200,1200,21,30,actor)
+    on conflict(company_id,effective_date) do update set monthly_late_allowance=30;
   profile := jsonb_build_object('company_id',company,'name','Target fixture','joined_date',d,
     'pay_model','monthly','monthly_rate',60000,'ot_rate',350,'status','active','employment_type','Permanent','shift','Day');
   staff:=(public.erp_execute('employee.upsert',profile||jsonb_build_object('monthly_incentive',50000),'staff-'||actor)->>'id')::uuid;
 
+  perform public.erp_execute('daily_target.upsert',jsonb_build_object('company_id',company,'employee_id',staff,'work_date',d+2,
+    'attendance_choice','present','scheduled_shift','day','is_absent',false,'in_time','08:12','out_time','17:00',
+    'target_hours',8,'target_percent',0),'period-'||actor);
+  preview:=public.employee_period(company,staff,date_trunc('month',d)::date);
+  assert (preview->>'allowance')::int=30;
+  assert (preview->>'used')::int=12;
+  assert (preview->>'remaining')::int=18;
+  assert (public.employee_period(company,staff,(date_trunc('month',d)+interval '1 month')::date)->>'remaining')::int=30;
+  assert preview::text !~ 'monthly_rate|hourly_rate|ot_rate|salary_divisor|bank_details|payroll_defaults';
+  -- A valid employee UUID is insufficient without company ownership.
+  select id into strict foreign_company from companies where id<>company and is_active limit 1;
+  begin
+    perform public.employee_period(foreign_company,staff,date_trunc('month',d)::date);
+    raise exception 'Cross-company employee visible';
+  exception when no_data_found or insufficient_privilege then null;
+  end;
   saved:=(public.erp_execute('employee.absence',jsonb_build_object('company_id',company,'employee_id',staff,
     'work_date',d,'choice','absent','notice',true,'reason','Fixture illness','note','Supervisor informed'),'leave-'||actor)->>'id')::uuid;
   preview:=public.employee_period(company,staff,'2026-10-01');
   assert preview->>'taken'='1';
-  assert preview#>>'{days,0,reason}'='Fixture illness';
+  assert preview#>>'{leave_events,0,reason}'='Fixture illness';
   assert preview->>'leave_remaining'=(select leave_remaining::text from attendance_register where daily_work_id=saved);
   begin
     perform public.erp_execute('employee.absence',jsonb_build_object('company_id',company,'employee_id',staff,
@@ -43,6 +64,20 @@ begin
     raise exception 'Duplicate absence accepted';
   exception when raise_exception then
     if sqlerrm not like 'Attendance or scans%' then raise; end if;
+  end;
+  begin
+    perform public.erp_execute('employee.absence',jsonb_build_object('company_id',company,'employee_id',staff,
+      'work_date',current_date+7,'choice','absent','notice',true,'reason','Test'),'future-'||actor);
+    raise exception 'Future leave accepted';
+  exception when raise_exception then
+    if sqlerrm not like 'Select an eligible%' then raise; end if;
+  end;
+  assert (select count(*)=1 from private.profile_absence_notes where daily_work_id=saved);
+  perform set_config('request.jwt.claim.sub',gen_random_uuid()::text,true);
+  begin
+    perform public.employee_period(company,staff,date_trunc('month',d)::date);
+    raise exception 'No role was allowed to see the period';
+  exception when insufficient_privilege then null;
   end;
 end $$;
 rollback;

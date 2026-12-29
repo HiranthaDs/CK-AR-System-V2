@@ -401,7 +401,7 @@ describe('permission-scoped workspace access', () => {
       expect(autoOt.parentElement).toContainElement(form.getByLabelText(/Manual OT/))
       fireEvent.change(form.getByLabelText(/Out time/), { target: { value: '22:00' } })
       expect(autoOt).toHaveTextContent('Auto OT · 7h')
-      expect(await form.findByText(/2,450\.00/)).toBeInTheDocument()
+      expect(await form.findAllByText(/2,450\.00/)).toHaveLength(2)
       expect(form.queryByText(/^0$/)).not.toBeInTheDocument()
       expect(form.getByText('8-hour daily target').parentElement).toHaveTextContent(/200\.00/)
       expect(form.queryByText('Monthly incentive')).not.toBeInTheDocument()

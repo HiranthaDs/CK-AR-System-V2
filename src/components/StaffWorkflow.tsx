@@ -1,3 +1,4 @@
+import {api} from '../lib/api'
 import {EmployeePeriod,LateRegister,profileSections,type ProfileRights,type ProfileSection,type AttendanceSummary} from './Employee360'
 import {MetricBar,OTBreakdown} from './Metrics'
 import { exportDailyLog } from '../lib/dailyLogPdf'
@@ -211,19 +212,19 @@ export function EmployeeDailyLogDialog({
   const [reviewing, setReviewing] = useState<AttendanceDay | null>(null)
   const [exportError,setExportError] = useState('')
   const attendanceQuery = useQuery({
-    queryKey: ['attendance-days', company, employee?.id, month, 'log'],
+    queryKey: ['attendance-days', company, employee?.id, month, 'log',canViewOtPay],
     queryFn: ({ signal }) => fetchStaffRows<AttendanceDay>('/attendance/days', {
       ...range, employee_id: employee!.id, page_size: 100,
     }, signal, true),
     enabled: !!employee && attendanceEnabled,
   })
   const scanQuery = useQuery({
-    queryKey: ['attendance-history', company, employee?.id, month, 'log'],
+    queryKey: ['attendance-history', company, employee?.id, month, 'log',canViewOtPay],
     queryFn: ({signal}) => fetchStaffRows<AttendanceHistoryEntry>('/attendance/history',{...range,employee_id:employee!.id,page_size:100},signal,true),
     enabled: !!employee && attendanceEnabled,
   })
   const workQuery = useQuery({
-    queryKey: ['employee-daily-log', 'work', company, employee?.id, month],
+    queryKey: ['employee-daily-log', 'work', company, employee?.id, month,canViewOtPay],
     queryFn: ({ signal }) =>
       fetchStaffRows<DailyWork>(
         '/daily-work',
@@ -239,7 +240,7 @@ export function EmployeeDailyLogDialog({
     enabled: Boolean(employee),
   })
   const overtimeQuery = useQuery({
-    queryKey: ['employee-daily-log', 'ot', company, employee?.id, month],
+    queryKey: ['employee-daily-log', 'ot', company, employee?.id, month,canViewOtPay],
     queryFn: ({ signal }) =>
       fetchStaffRows<OvertimeRecord>(
         '/overtime',
@@ -255,7 +256,7 @@ export function EmployeeDailyLogDialog({
     enabled: Boolean(employee),
   })
   const advancesQuery = useQuery({
-    queryKey: ['salary-advances', company, employee?.id, month, 'log'],
+    queryKey: ['salary-advances', company, employee?.id, month, 'log',canViewOtPay],
     queryFn: async ({ signal }) => (await fetchStaffRows<SalaryAdvance>('/salary-advances', {
       ...range, employee_id: employee!.id,
     }, signal, true)).filter(item=>item.status !== 'reversed'),
@@ -302,7 +303,7 @@ export function EmployeeDailyLogDialog({
     if (leaveDate && row.work?.status!=='reversed') coveredOn.set(leaveDate, row.date)
   }
   // A later month's covering shift won't appear in this month's work records.
-  const needsLookup = rows.some(row => row.attendance?.covered && !coveredOn.has(row.date))
+  const needsLookup = rows.some(row => row.absent && row.attendance?.covered && !coveredOn.has(row.date))
   const coveringQuery = useQuery({
     queryKey: ['employee-daily-log', 'covering', company, employee?.id, month],
     enabled: !!employee && workQuery.isSuccess && needsLookup,
@@ -345,7 +346,7 @@ export function EmployeeDailyLogDialog({
   const summary=useQuery({
     queryKey:['employee-period',company,employee?.id,month],
     queryFn:({signal})=>api.get<AttendanceSummary>('/employees/'+employee!.id+'/period',{month},signal),
-    enabled:!!employee&&attendanceEnabled&&!!month,staleTime:30000
+    enabled:!!employee&&attendanceEnabled&&!!month&&/^\d{4}-(0[1-9]|1[0-2])$/.test(month),staleTime:30000
   })
   return (
     <Workspace
@@ -363,8 +364,8 @@ export function EmployeeDailyLogDialog({
       {ready&&presentDays+absentDays>0&&<MetricBar label="Recorded attendance" total={presentDays+absentDays} unit="days" segments={[
         {label:'Present',value:presentDays,tone:'regular'},{label:'Absent',value:absentDays,tone:'warning'}
       ]}/>}
-      {summary.isError&&<p role="alert">Allowance unavailable. <Button onClick={()=>void summary.refetch()}>Retry summary</Button></p>}
-      {summary.data&&<details className="people-panel" open={!!embeddedMonth}><summary>Monthly late allowance</summary>
+      {attendanceEnabled&&summary.isError&&<p role="alert">Allowance unavailable. <Button onClick={()=>void summary.refetch()}>Retry summary</Button></p>}
+      {attendanceEnabled&&summary.data&&<details className="people-panel" open={!!embeddedMonth}><summary>Monthly late allowance</summary>
         <LateRegister report={summary.data}/></details>}
       <div className="employee-log-toolbar">
         {!embeddedMonth&&<div className="employee-log-toolbar__month">
@@ -458,7 +459,7 @@ export function EmployeeDailyLogDialog({
         {rows.map(row=><button type="button" key={row.date} className={'staff-calendar__day '+(row.attendance?.outcome==='no_pay' ? 'staff-calendar__day--danger' : row.late || row.attendance?.outcome==='pending' ? 'staff-calendar__day--warning' : row.present ? 'staff-calendar__day--present' : '')}
           aria-pressed={selectedDate===row.date} onClick={()=>{setSelectedDate(current=>current===row.date?'':row.date);setFilter('all')}}>
           <strong>{Number(row.date.slice(8))}</strong>
-          <small>{row.attendance ? attendanceLabel(row.attendance) : row.present ? 'Present' : row.absent ? 'Absent' : row.fingerprint ? 'Scan review' : '—'}</small>
+          <small>{row.absent?'Absent':row.work?.leave_date?'Present · Covering Day':row.work?.leave_date?'Present · Covering Day':row.absent?'Absent'+(coveredOn.has(row.date)?' · Covered':''):row.attendance ? attendanceLabel(row.attendance) : row.present ? 'Present' : row.absent ? 'Absent' : row.fingerprint ? 'Scan review' : '—'}</small>
           {row.advances.length>0 && <small>{money(row.advances.reduce((sum,advance)=>sum+numberValue(advance.amount),0))}</small>}
         </button>)}
         {selectedDate && <Button variant="secondary" size="small" onClick={()=>setSelectedDate('')}>Show all dates</Button>}
@@ -533,7 +534,7 @@ export function EmployeeDailyLogDialog({
                   <td data-label="Working hours">
                     {work && !absent && <><strong>Total {quantity(work.total_hours, 2)}h</strong>
                     <small className="table-subtext">Day {quantity(work.day_hours, 2)}h · OT {quantity(otHours, 2)}h</small>
-                    {work.auto_ot_minutes != null && <small className="table-subtext">Auto {formatDuration(work.auto_ot_minutes)} · Manual {formatDuration(work.manual_ot_minutes ?? 0)}</small>}</>}
+                    {work.auto_ot_minutes != null && <OTBreakdown automatic={work.auto_ot_minutes} manual={work.manual_ot_minutes} final={otHours*60} label={attendance?.ot_pending?'OT pending review':work.claimed_payroll_id?'Claimed OT':attendance?.ot_approved?'Approved OT':'Recorded OT'}/>}</>}
                   </td>
                   {canViewOtPay && <td data-label="OT rate">
                     {otHours > 0 && otRate != null ? <>
@@ -594,7 +595,7 @@ export function EmployeeProfileDialog({
   const [month,setMonth]=useState(()=>monthForFiscalYear(rights?.year??Number(localIsoMonth().slice(0,4)),localIsoMonth()))
   const [adding,setAdding]=useState(false)
   const personal=!rights||section==='Personal Details'
-  const showSalary=!rights||rights.payroll
+  const showSalary=rights?rights.payroll:!!(employee?.monthly_rate!=null||employee?.daily_rate!=null||employee?.ot_rate!=null)
   const [photo, setPhoto] = useState({ path: '', url: '' })
   const [downloading, setDownloading] = useState(false)
   useEffect(() => {
@@ -655,6 +656,7 @@ export function EmployeeProfileDialog({
               <p>
                 {employee.employee_no || 'No employee number'} · {employee.job_role || 'No designation'}
               </p>
+              <p>{[employee.department,employee.employment_type,employee.joined_date?'Joined '+shortDate(employee.joined_date):''].filter(Boolean).join(' · ')}</p>
               <Badge tone={statusTone(employee.status)}>{titleCase(employee.status)}</Badge>
             </div>
           </header>

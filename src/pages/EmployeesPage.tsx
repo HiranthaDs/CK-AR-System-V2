@@ -1,3 +1,4 @@
+import { WorkTimeTimeline, OTBreakdown, EarningsBreakdown, PayrollComposition, PaymentProgress, BalanceBar, isReconciled } from '../components/Metrics'
 import { useAttendanceRefresh } from '../lib/attendanceRefresh'
 import { PayrollRun } from '../components/PayrollRun'
 import { fetchStaffRows, nextEmployeeNumber, salaryMonthRange } from '../lib/staffRows'
@@ -514,6 +515,11 @@ export function EmployeesPage() {
   const [reverseOvertime, setReverseOvertime] = useState<OvertimeRecord | null>(null)
   const [dailyLogEmployee, setDailyLogEmployee] = useState<Employee | null>(null)
   const [employeeProfile, setEmployeeProfile] = useState<Employee | null>(null)
+  const [profileScope,setProfileScope]=useState(me.active_company_id)
+  function viewEmployeeProfile(row:Employee){
+    setProfileScope(me.active_company_id)
+    setEmployeeProfile(row)
+  }
   const [advanceOpen, setAdvanceOpen] = useState(false)
   const [advanceAmount, setAdvanceAmount] = useState<number | undefined>()
   const [advanceDate, setAdvanceDate] = useState<string | undefined>()
@@ -720,6 +726,8 @@ export function EmployeesPage() {
   const invalidate = async () => {
     await Promise.all([
       refreshEmployeeTerms(queryClient),
+      queryClient.invalidateQueries({ queryKey: ['employee-360'] }),
+      queryClient.invalidateQueries({ queryKey: ['employee-period'] }),
       queryClient.invalidateQueries({ queryKey: ['field-suggestions'] }),
       queryClient.invalidateQueries({ queryKey: ['daily-work'] }),
       queryClient.invalidateQueries({ queryKey: ['casual-wages'] }),
@@ -1049,7 +1057,7 @@ export function EmployeesPage() {
             setEmployeeOpen(true)
           } : undefined}
           onLog={setDailyLogEmployee}
-          onProfile={setEmployeeProfile}
+          onProfile={viewEmployeeProfile}
           onAdvance={canWritePayroll ? (employee) => {
             setAdvancePrefillEmployee(employee)
             setAdvanceDate(undefined)
@@ -1080,7 +1088,7 @@ export function EmployeesPage() {
       {tab === 'casual' && <CasualWorkspace company={me.active_company_id} year={year} today={dateForFiscalYear(year, today)}
         canRegister={canManageEmployees} canPay={canWritePayroll && canWriteWork} canCheck={canWriteWork}
         onRegister={(nic) => { setCasualNic(nic); setEditingEmployee(null); setReactivatingEmployee(false); setEmployeeOpen(true) }}
-        onProfile={setEmployeeProfile} onEdit={(worker) => { setEditingEmployee(worker); setReactivatingEmployee(worker.status === 'inactive'); setEmployeeOpen(true) }}
+        onProfile={viewEmployeeProfile} onEdit={(worker) => { setEditingEmployee(worker); setReactivatingEmployee(worker.status === 'inactive'); setEmployeeOpen(true) }}
         onAdvance={(worker, date, amount) => { setAdvancePrefillEmployee(worker); setAdvanceDate(date); setAdvanceAmount(amount); setAdvanceOpen(true) }} onLog={setDailyLogEmployee} onOvertime={setOvertimeEmployee}
         onPayroll={(employee, month) => { setPayrollPrefill({ employee, month }); setEditingPayroll(null); setPayrollOpen(true) }} onPayment={setPaymentPayroll} />}
       {tab === 'daily-work' ? (
@@ -1257,14 +1265,15 @@ export function EmployeesPage() {
         key={[me.active_company_id,employeeProfile?.id,me.permission_codes.join('.')].join(':')}
         rights={{
           company:me.active_company_id,companyName:me.active_company_name,year,
-          payroll:canReadPayroll,work:canReadEmployees,attendance:attendanceAccess&&attendanceSettings.isSuccess,
+          payroll:canReadPayroll,work:canReadEmployees,attendance:attendanceAccess&&attendanceSettings.isSuccess&&!!attendanceSettings.data&&attendanceSettings.data.mode!=='off',
           supervisor:attendanceSupervisor,otPay:canViewOtPay,
-          leave:canWriteWork&&attendanceSettings.isSuccess&&attendanceSettings.data.mode!=='off',
+          audit:admin||me.permission_codes.includes('audit.read'),production:admin||me.permission_codes.includes('production.read'),
+          leave:canWriteWork&&attendanceSettings.isSuccess&&!!attendanceSettings.data&&attendanceSettings.data.mode!=='off',
           edit:canManageEmployees?(row)=>{setEmployeeProfile(null);setEditingEmployee(row);setReactivatingEmployee(false);setEmployeeOpen(true)}:undefined,
           log:row=>{setEmployeeProfile(null);setDailyLogEmployee(row)},
           sheet:row=>{setEmployeeProfile(null);setProfilePayroll(row)},close:()=>setEmployeeProfile(null),
         }}
-        employee={employeeProfile}
+        employee={profileScope===me.active_company_id?employeeProfile:null}
         companyName={me.active_company_name}
         onClose={() => setEmployeeProfile(null)}
       />
@@ -1380,7 +1389,7 @@ export function EmployeesPage() {
       />
       <EmployeePayrollProfileDialog
         key={profilePayroll?.id ?? 'no-paysheet'}
-        payroll={profilePayroll}
+        payroll={canReadPayroll?profilePayroll:null}
         companyName={me.active_company_name}
         onClose={() => setProfilePayroll(null)}
       />
@@ -3788,6 +3797,18 @@ function DailyWorkDialog({
                   : <strong>{formatDuration(attendancePreview.late)} late{rule.monthly_late_allowance ? ' · '+formatDuration(allowanceCovered)+' covered by monthly allowance' : ''} · {formatDuration(attendancePreview.blocks * rule.rounding_minutes)} deductible
                     {' · '}{attendancePreview.blocks === 0 ? money(0) : lateDeduction === null ? historicalDate ? 'Historical salary verified on save' : 'Basic salary needs review' : money(lateDeduction)}</strong>}
             </Card>}
+            {!isAbsent&&modern&&validTimes&&!checkingFingerprintShift&&<>
+              <WorkTimeTimeline timeline={timeline} regular={Math.round(worked.day*60)}
+                automatic={autoMinutes} manual={adjustment} final={otError?null:finalMinutes}
+                eligible={!otOnly&&dayType!=='covering'&&otEnabled&&!holiday}/>
+              {!otOnly&&monthAttendance.isSuccess&&!monthAttendance.isFetching&&rule.monthly_late_allowance!=null&&<>
+                <BalanceBar label="Late allowance before this shift" used={monthUsed} remaining={allowanceRemaining} entitlement={rule.monthly_late_allowance} unit="min"/>
+                <small>Projected use {allowanceCovered} min · Before rounding {eligibleLate-allowanceCovered} min</small>
+              </>}
+              {canReadCompensation&&canViewOtPay&&showOtPay&&adjustment===0&&<EarningsBreakdown total={fullAmount} regular={otOnly?0:targetAmount}
+                ot={showOtPay&&fullOtHours>0?otPay?.amount:0} target={fullOtTarget} production={checkingProduction?undefined:productionTotal}
+                allowance={allowExtra?allowance:0} label="Projected daily amount · before deductions"/>}
+            </>}
             {!isAbsent && <div className="work-metrics">
               <Card>
                 <span>Attendance</span>
@@ -4070,6 +4091,7 @@ function OvertimeDialog({
         </Field>
         </div>
         <aside className="form-stack" aria-label="OT calculation" aria-live="polite">
+          {sourceDailyWork&&<OTBreakdown automatic={auto} manual={adjustment} final={error?null:minutes} label="OT adjustment"/>}
           <strong>Auto OT · {sourceDailyWork ? quantity(auto / 60, 2) + 'h' : '—'}</strong>
           {timeline && sourceDailyWork?.shift_start && sourceDailyWork.regular_end && sourceDailyWork.day_type !== 'ot' && <small>
             Before shift {quantity(Math.max(0, Math.min(timeline.departure, timeline.start) - timeline.arrival) / 60, 2)}h
@@ -4654,6 +4676,11 @@ function PayrollDialog({
     }
     const key = JSON.stringify(payload)
     if (verified?.key === key) {
+      if(!isReconciled(verified.totals)){
+        setVerified(null)
+        toast.error('Payroll verification failed','Refresh the source records and verify the amounts again.')
+        return
+      }
       mutation.mutate({ id: record?.id, body: { ...payload, expected_totals: verified.totals } }, {
         onError: () => setVerified(null),
       })
@@ -4665,6 +4692,7 @@ function PayrollDialog({
       const result = await api.post<{ totals: VerifiedPayrollTotals }, typeof payload & { replace_id?: string }>('/payroll/preview', {
         ...payload, ...(record ? { replace_id: record.id } : {}),
       })
+      if(!isReconciled(result.totals)) throw new Error('Incomplete or inconsistent payroll totals. Review source records and verify again.')
       setVerified({ key, totals: result.totals })
     } catch (error) {
       toast.error('Payroll verification failed', error instanceof Error ? error.message : 'Try again.')
@@ -5301,6 +5329,7 @@ function PayrollDialog({
             )}
             {netPreview < 0 && <Card><strong>Deductions exceed estimated gross pay.</strong> Review the deductions before posting.</Card>}
             {verified && <Card><Badge tone="success">Server verified</Badge>
+              <PayrollComposition {...verified.totals}/>
               <dl><div><dt>Gross</dt><dd>{money(verified.totals.gross)}</dd></div>
               <div><dt>Deductions</dt><dd>{money(verified.totals.deductions)}</dd></div>
               <div><dt>Employer contributions</dt><dd>{money(verified.totals.contributions)}</dd></div>
@@ -6345,6 +6374,14 @@ export function EmployeePayrollProfileDialog({
       `}</style>
 
       <div className="form-stack print-area paysheet-window">
+        {monthlyPayrollQuery.isSuccess&&!monthlyPayrollQuery.isFetching&&monthlyPayrolls.length>0&&
+          <section className="people-panels no-print" aria-label="Posted payroll summary">
+              {monthlyPayrolls.every(row=>row.gross_pay!=null&&row.deductions_total!=null&&row.net_pay!=null)?
+              <PayrollComposition gross={gross} net={net} deductions={deductionsTotal} contributions={contributionsTotal} cost={totalEmployerCost}/>:<p>Posting totals unavailable</p>}
+              {monthlyPayrolls.every(row=>row.paid_amount!=null&&row.balance_due!=null&&row.net_pay!=null)&&
+              <PaymentProgress paid={paid} due={due} net={net}/>}
+          </section>}
+
         <div className="paysheet-topbar no-print">
           <div className="paysheet-topbar__row">
             <label className="payroll-month-filter paysheet-month-control">

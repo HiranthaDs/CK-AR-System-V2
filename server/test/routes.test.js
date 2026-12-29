@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { authorize, matchRoute, routeManifest } from '../routes.js'
 
 const expected = `
+GET /employees/:employee_id/role-changes
+GET /employees/:employee_id/production-activity
 GET /employees/:employee_id/period
 POST /employee-absences
 GET /machine-postings
@@ -318,5 +320,49 @@ describe('production master permissions', () => {
     expect(selectPage).toHaveBeenCalledWith('machine_postings', expect.objectContaining({
       companyId: 'ck', filters: expect.arrayContaining([expect.objectContaining({ column: 'machine_id', value: machineId })]),
     }))
+  })
+})
+
+describe('employee period and attendance access',()=>{
+  const employeeId='d15c539f-b069-4922-81f1-aa419fdd3596'
+  const companyId='00000000-0000-4000-8000-000000000001'
+  it('only sends the selected company and a validated employee and month to the read RPC',async()=>{
+    const {route,params}=matchRoute('GET','/employees/'+employeeId+'/period')
+    expect(()=>authorize({permissions:['employees.read']},route)).toThrow()
+    const rpcObject=vi.fn().mockResolvedValue({remaining:18})
+    const ctx={principal:{permissions:['attendance.supervise'],companyId,token:'test-only'},gateway:{rpcObject},params,query:new URLSearchParams({company_id:'other',month:'2026-12'})}
+    authorize(ctx.principal,route)
+    const result=await route.handler(ctx)
+    expect(result.body).toEqual({remaining:18})
+    expect(rpcObject).toHaveBeenCalledWith('employee_period',{p_employee_id:employeeId,p_company_id:companyId,p_month:'2026-12-01'},expect.objectContaining({token:'test-only'}),expect.any(String))
+    ctx.query.set('month','2026-13')
+    await expect(route.handler(ctx)).rejects.toThrow()
+    expect(rpcObject).toHaveBeenCalledOnce()
+  })
+  it('does not let a caller set the salary decision, claim or another company',async()=>{
+    const {route}=matchRoute('POST','/employee-absences')
+    expect(()=>authorize({permissions:['employees.read','payroll.read']},route)).toThrow()
+    const execute=vi.fn().mockResolvedValue({id:employeeId,ok:true})
+    const ctx={query:new URLSearchParams(),principal:{companyId,permissions:['employees.write']},gateway:{execute},
+      headers:{'idempotency-key':'employee-profile-fixture'},params:{},
+      body:{employee_id:employeeId,work_date:'2026-12-08',choice:'absent',notice:true,reason:'Fixture'}}
+    authorize(ctx.principal,route)
+    for(const override of [{company_id:'other'},{outcome:'paid_leave'},{claimed_payroll_id:employeeId},{notice:undefined},{choice:'no_pay'},{work_date:'2026-02-30'},{reason:' '}]) {
+      await expect(route.handler({...ctx,body:{...ctx.body,...override}})).rejects.toThrow()
+    }
+    expect(execute).not.toHaveBeenCalled()
+    await route.handler(ctx)
+    expect(execute).toHaveBeenCalledWith('employee.absence',expect.objectContaining(ctx.body),'employee-profile-fixture',expect.objectContaining({companyId}))
+  })
+  it('withholds OT amount and rate from an employee directory reader',async()=>{
+    const {route}=matchRoute('GET','/overtime')
+    const selectPage=vi.fn().mockResolvedValue({items:[]})
+    const principal={companyId,permissions:['employees.read']}
+    const ctx={principal,query:new URLSearchParams({employee_id:employeeId}),config:{defaultPageSize:30,maxPageSize:100},gateway:{selectPage}}
+    await route.handler(ctx)
+    expect(selectPage.mock.calls[0][1].select).not.toMatch(/amount|rate|\*/)
+    principal.permissions.push('payroll.read')
+    await route.handler(ctx)
+    expect(selectPage.mock.calls[1][1].select).toBe('*')
   })
 })

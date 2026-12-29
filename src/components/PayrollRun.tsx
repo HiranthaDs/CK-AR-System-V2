@@ -1,3 +1,4 @@
+import {PayrollComposition,isReconciled} from './Metrics'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, getActiveCompanyId } from '../lib/api'
@@ -81,7 +82,7 @@ export function PayrollRun({ company, month, onClose, onPosted, onIndividual }: 
           else {
             const draft = draftFor(employee, month, date, work.filter(own), ot.filter(own), targets.filter(own))
             const { totals } = await api.post<{ totals: VerifiedPayrollTotals }>('/payroll/preview', draft)
-            if (!totals || numberValue(totals.net) <= 0) throw Error('Review net pay')
+            if (!isReconciled(totals) || numberValue(totals.net) <= 0) throw Error('Review net pay')
             row = { employee, draft, totals, message: 'Verified' }
           }
         } catch (e) { row = { employee, message: e instanceof Error ? e.message : 'Review individually' } }
@@ -91,7 +92,7 @@ export function PayrollRun({ company, month, onClose, onPosted, onIndividual }: 
     finally { setBusy(false) }
   }
 
-  const ready = rows.filter(row => row.draft && row.totals && !row.posted)
+  const ready = rows.filter(row => row.draft && row.totals && isReconciled(row.totals) && !row.posted)
   const chosen = ready.filter(row => selected.includes(row.employee.id))
   const net = sumPayrollMoney(chosen.map(row=>row.totals?.net))
   const complete = verifiedAt === inputs.dataUpdatedAt && inputs.isSuccess && !inputs.isFetching && !inputs.isPaused
@@ -135,7 +136,8 @@ export function PayrollRun({ company, month, onClose, onPosted, onIndividual }: 
           <td><label><input type="checkbox" disabled={busy || !row.draft || row.posted} checked={!row.posted && selected.includes(row.employee.id)}
             onChange={event => setSelected(event.target.checked ? [...selected, row.employee.id] : selected.filter(id => id !== row.employee.id))} /> {row.employee.name} · {row.employee.employee_no}</label></td>
           <td>{row.totals ? money(row.totals.gross) : '—'}</td><td>{row.totals ? money(row.totals.deductions) : '—'}</td>
-          <td>{row.totals ? money(row.totals.net) : '—'}</td>
+          <td>{row.totals ? money(row.totals.net) : '—'}
+          {complete&&row.totals&&!row.posted&&<details><summary>Breakdown</summary><PayrollComposition {...row.totals}/></details>}</td>
           <td>{row.message} {!row.posted && <Button size="small" variant="ghost" disabled={busy} onClick={() => onIndividual(row.employee)}>Review</Button>}</td>
         </tr>)}</tbody>
       </table></TableWrap>}

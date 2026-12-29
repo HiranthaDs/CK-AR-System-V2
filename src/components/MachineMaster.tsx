@@ -264,7 +264,7 @@ export function Machines({ company, write }: { company: string; write: boolean }
     setBusy(true)
     try {
       const body = Object.fromEntries(data)
-      if (mode !== 'Machine' && body.completed && String(body.completed) < String(body.started))
+      if (mode !== 'Machine' && typeof body.completed==='string' && body.completed && typeof body.started==='string' && body.completed<body.started)
         throw new Error('Completion must be on or after the start.')
       if (mode === 'Machine') {
         if (group === 'Production' && !machineTypes.Production!.includes(kind))
@@ -635,9 +635,11 @@ function History({ company, machine, events }: { company: string; machine: Machi
     const { autoTable } = await import('jspdf-autotable')
     const doc = new jsPDF({ orientation: 'landscape' })
     doc.setFontSize(10)
-    doc.text(doc.splitTextToSize(title, 270), 12, 12)
+    const heading:unknown=doc.splitTextToSize(title,270)
+    const lines=Array.isArray(heading)?heading.map((line:unknown)=>typeof line==='string'?line:''):[title]
+    doc.text(lines, 12, 12)
     autoTable(doc, {
-      startY: 14 + doc.splitTextToSize(title, 270).length * 5,
+      startY: 14 + lines.length * 5,
       head: [['Date', 'Activity', 'Details', 'Provider / machine', 'Next / fixed', 'Status', 'Cost / output']],
       body: rows,
     })

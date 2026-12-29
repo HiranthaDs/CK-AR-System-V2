@@ -1,3 +1,4 @@
+import {MetricBar} from '../Metrics'
 import { useAttendanceRefresh } from '../../lib/attendanceRefresh'
 import { CalendarPlus, Check, ClipboardCheck, UserCheck, UserX, Clock3, Timer, CalendarDays, Calculator, Fingerprint, Wallet, Banknote } from 'lucide-react'
 import { useState } from 'react'
@@ -413,6 +414,11 @@ export function AttendanceOverview({ company, year, canWrite }: { company: strin
         <StatCard label="OT hours" value={(rows.reduce((sum,row) => sum + (row.attendance?.ot_minutes ?? 0), 0)/60).toFixed(2)} icon={Timer} tone="purple" />
         <StatCard label="Advances" value={money((overview.data?.advances ?? []).reduce((sum,row) => sum+numberValue(row.amount),0))} icon={Wallet} tone="green" />
       </div>
+      {overview.isSuccess&&!overview.isFetching&&rows.length>0&&<MetricBar label="Attendance records" unit="days" total={rows.length} segments={[
+        {label:'Present',value:present.length,tone:'regular'},
+        {label:'Recorded absent · includes covered',value:rows.filter(row=>row.is_absent).length,tone:'warning'},
+        {label:'Scans under review',value:rows.filter(row=>!!row.fingerprint_status&&!row.is_absent).length,tone:'neutral'}
+      ]}/>}
       <SectionTitle title="Attendance activity" description={overview.data?.staff.length + ' currently active employees'} />
       <TableWrap layout="records"><table><thead><tr><th>Employee</th><th>IN</th><th>OUT</th><th>Outcome</th><th>Deduction</th></tr></thead>
         <tbody>{rows.map(row => <tr key={row.id}><td>{row.employee_name}</td><td>{row.in_time?.slice(0,5) ?? '—'}</td><td>{row.out_time?.slice(0,5) ?? '—'}</td>

@@ -569,6 +569,7 @@ export interface VerifiedPayrollTotals {
 }
 
 export interface AttendanceDay extends JsonRecord {
+  auto_ot_minutes?: number | null
   day_type?: 'normal' | 'ot' | 'covering' | null
   covering_type?: 'weekday' | 'saturday' | null
   leave_date?: string | null

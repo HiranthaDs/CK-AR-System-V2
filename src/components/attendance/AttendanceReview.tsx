@@ -1,3 +1,4 @@
+import {OTBreakdown} from '../Metrics'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../lib/api'
@@ -36,7 +37,7 @@ export function AttendanceReview({ row, onClose }: { row: AttendanceDay; onClose
       override_deduction: override === 'reset' ? null : override ? Number(override) : undefined,
     }),
     onSuccess: async () => {
-      await Promise.all(['daily-work', 'attendance-days', 'attendance-history', 'employee-daily-log', 'attendance-overview', 'attendance-review-events', 'attendance-revisions'].map((key) => client.invalidateQueries({ queryKey: [key] })))
+      await Promise.all(['employee-period','employee-360','daily-work', 'attendance-days', 'attendance-history', 'employee-daily-log', 'attendance-overview', 'attendance-review-events', 'attendance-revisions'].map((key) => client.invalidateQueries({ queryKey: [key] })))
       onClose()
       toast.success('Attendance decision saved')
     },
@@ -44,6 +45,8 @@ export function AttendanceReview({ row, onClose }: { row: AttendanceDay; onClose
   return <Dialog open title="Review attendance" description={row.employee_name + ' · ' + shortDate(row.work_date)} onClose={onClose}>
     <form className="form-stack" onSubmit={(event) => { event.preventDefault(); event.stopPropagation(); review.mutate() }}>
       <div className="daily-target-summary">
+        {row.choice==='present'&&<OTBreakdown automatic={row.auto_ot_minutes} manual={row.manual_ot_minutes} final={row.ot_minutes}
+           label={row.ot_pending?'OT awaiting review':row.ot_approved?'Approved OT':'Recorded OT'}/>}
         {row.choice === 'present' && <Card><span>Final OT</span><strong>{formatDuration(row.ot_minutes)}</strong>
           {row.ot_minutes > 0 && row.ot_calculated_amount != null && <small>{money(row.ot_calculated_amount)}</small>}
           {!!row.manual_ot_minutes && <small>Auto {formatDuration(row.ot_minutes - row.manual_ot_minutes)} · Manual {row.manual_ot_minutes > 0 ? '+' : ''}{formatDuration(row.manual_ot_minutes)}</small>}
