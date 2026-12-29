@@ -18,21 +18,22 @@ it('keeps product callbacks, inactive state and keyboard focus in one menu',asyn
   const callbacks={onEdit:vi.fn(),onProduce:vi.fn(),onDelete:vi.fn()}
   const {rerender}=render(<ProductCards products={[item]} {...callbacks} />)
   const trigger=screen.getByRole('button',{name:'Actions for Bucket'})
-  expect(screen.queryByText('Delete')).toBeNull()
+  expect(screen.queryByText('Reverse')).toBeNull()
   await user.click(trigger)
-  expect(screen.getByText('Produce').closest('button')).toHaveFocus()
+  expect(screen.getByText('View Details').closest('button')).toHaveFocus()
   await user.keyboard('{ArrowDown}{Escape}')
   expect(trigger).toHaveFocus()
   for (const [name,callback] of Object.entries(callbacks)) {
     await user.click(trigger)
-    await user.click(screen.getByText(name.slice(2)))
+    await user.click(screen.getByText(name==='onDelete'?'Reverse':name.slice(2)))
     expect(callback).toHaveBeenCalledWith(item)
   }
   rerender(<ProductCards products={[{...item,is_active:false}]} {...callbacks} />)
   await user.click(trigger)
   expect(screen.getByText('Produce').closest('button')).toBeDisabled()
   rerender(<ProductCards canWrite={false} products={[item]} {...callbacks} />)
-  expect(screen.queryByRole('button')).toBeNull()
+  expect(screen.queryByText('Reverse')).toBeNull()
+  expect(screen.queryByText('Edit')).toBeNull()
 })
 
 it('opens the adjustment callback and the separate approval dialog',async()=>{

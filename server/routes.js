@@ -11,9 +11,9 @@ const SALE_SELECT =
 const SALE_LEGACY_SELECT =
   '*,sale_items(*,item:inventory_items!sale_items_item_id_fkey(id,name,sku,unit)),sale_payments(*)'
 const PRODUCTION_SELECT =
-  '*,chip_item:inventory_items!production_runs_chip_item_id_fkey(name,sku),finished_item:inventory_items!production_runs_finished_item_id_fkey(name,sku,selling_price,product_type),operator:employees!production_runs_operator_employee_id_fkey(name,employee_no)'
+  '*,chip_item:inventory_items!production_runs_chip_item_id_fkey(name,sku),finished_item:inventory_items!production_runs_finished_item_id_fkey(name,sku,selling_price,product_category,product_type),operator:employees!production_runs_operator_employee_id_fkey(name,employee_no)'
 const PRODUCTION_LEGACY_SELECT =
-  '*,chip_item:inventory_items!production_runs_chip_item_id_fkey(name,sku),finished_item:inventory_items!production_runs_finished_item_id_fkey(name,sku,selling_price),operator:employees!production_runs_operator_employee_id_fkey(name,employee_no)'
+  '*,chip_item:inventory_items!production_runs_chip_item_id_fkey(name,sku),finished_item:inventory_items!production_runs_finished_item_id_fkey(name,sku,selling_price,product_category,product_type),operator:employees!production_runs_operator_employee_id_fkey(name,employee_no)'
 const QUOTATION_SELECT =
   '*,quotation_items(*,item:inventory_items!quotation_items_item_id_fkey(id,name,sku,unit,product_type,selling_price))'
 const CUSTOMER_ORDER_SELECT = '*,customer_order_items(*)'
@@ -274,6 +274,11 @@ function normalize(source, row) {
     if (!item.output_item_name) item.output_item_name = item.output_item?.name
   }
   if (source === 'production_runs') {
+    if(item.finished_item && item.selling_price_snapshot!=null){
+      item.finished_item.selling_price=item.selling_price_snapshot
+      item.finished_item.product_type=item.product_type_snapshot
+      item.finished_item.product_category=item.product_category_snapshot
+    }
     if (!item.chip_name) item.chip_name = item.chip_item?.name
     if (!item.finished_item_name) item.finished_item_name = item.finished_item?.name
     if (!item.operator_name) item.operator_name = item.operator?.name
@@ -1179,7 +1184,48 @@ add('GET', '/production/summary', { permissions: ['production.read'] }, async (c
   }
 })
 
+const masterText = z.string().trim().min(1).max(100)
+const serviceDate = z.union([z.iso.date(),z.iso.datetime({local:true})])
 const listSpecs = [
+  [
+    'GET',
+    '/machine-postings',
+    ['production.read'],
+    {
+      source: 'machine_postings',
+      allowed: ['activity_date'],
+      defaultOrder: 'activity_date',
+      dateColumn: null,
+      includeStatus: false,
+      extra: (ctx) => [f('machine_id', 'eq', requireUuid(ctx.query.get('machine_id'), 'machine_id'))],
+    },
+  ],
+  [
+    'GET',
+    '/machines',
+    ['production.read', 'inventory.read'],
+    {
+      any: true,
+      source: 'machines',
+      allowed: ['name'],
+      defaultOrder: 'name',
+      dateColumn: null,
+      searchColumn: 'name',
+      includeStatus: false,
+    },
+  ],
+  [
+    'GET',
+    '/machine-events',
+    ['production.read'],
+    {
+      source: 'machine_events',
+      allowed: ['started'],
+      defaultOrder: 'started',
+      dateColumn: null,
+      includeStatus: false,
+    },
+  ],
   ['GET', '/field-suggestions', ['employees.read', 'employees.write', 'employees.manage', 'production.read', 'production.write', 'inventory.read', 'inventory.write', 'sales.read'], {
     any: true,
     source: 'company_field_suggestions',
@@ -1388,7 +1434,7 @@ const listSpecs = [
     ['production.read', 'inventory.read', 'sales.read'],
     {
       any: true,
-      source: 'inventory_items',
+      source: 'production_products',
       allowed: ['name', 'product_type', 'selling_price', 'created_at'],
       defaultOrder: 'name',
       dateColumn: null,
@@ -1755,6 +1801,49 @@ for (const [path, permissions, spec] of detailSpecs)
   add('GET', path, { permissions }, (ctx) => detailHandler(ctx, spec))
 
 const mutations = [
+  [
+    'POST',
+    '/machines',
+    ['production.write'],
+    z
+      .object({
+        machine_id: z.uuid().optional(),
+        name: z.string().trim().max(100),
+        category: masterText,
+        kind: masterText,
+        location: masterText,
+        status: z.enum(['Active', 'Inactive', 'Under Repair']),
+        model: z.string().max(100),
+        capacity: z.string().max(100),
+        notes: z.string().max(2000),
+        image_url: z.union([z.literal(''), z.string().regex(/^[a-f0-9-]{36}\/[a-f0-9-]{36}\.(jpg|png|webp)$/)]),
+      })
+      .strict(),
+    'machine.save',
+    'body',
+    201,
+  ],
+  [
+    'POST',
+    '/machine-events',
+    ['production.write'],
+    z
+      .object({
+        event_id: z.uuid().optional(),
+        machine_id: z.uuid(),
+        kind: z.enum(['Maintenance', 'Breakdown']),
+        started: serviceDate,
+        completed: serviceDate.nullable(),
+        provider: z.string().max(100),
+        description: z.string().trim().min(1).max(2000),
+        cost: z.number().nonnegative(),
+        status: z.enum(['Serviced', 'Open', 'In Progress', 'Fixed']),
+      })
+      .strict(),
+    'service.save',
+    'body',
+    201,
+  ],
   ['POST', '/employees', ['employees.write'], schemas.employee, 'employee.upsert', 'body', 201],
   ['PATCH', '/employees/:employee_id', ['employees.write'], schemas.employeeUpdate, 'employee.upsert', 'upsert', 200],
   ['DELETE', '/employees/:employee_id', ['employees.write'], null, 'employee.delete', 'delete', 200],
@@ -1844,7 +1933,7 @@ const mutations = [
   ['POST', '/shift-settings', ['employees.write'], schemas.shiftSettings, 'shift_settings.upsert', 'body', 200],
   ['POST', '/products', ['production.write'], schemas.product, 'product.upsert', 'body', 201],
   ['PATCH', '/products/:product_id', ['production.write'], schemas.product, 'product.upsert', 'upsert'],
-  ['DELETE', '/products/:product_id', ['production.write'], z.object({ confirmation: z.literal('delete') }).strict(), 'product.delete', 'upsert'],
+  ['DELETE', '/products/:product_id', ['production.write'], z.object({ confirmation: z.enum(['reverse','delete']) }).strict(), 'product.reverse', 'upsert'],
   ['POST', '/rm-purchases', ['inventory.write'], schemas.rmPurchase, 'rm_purchase.post', 'body', 201],
   ['PATCH', '/rm-purchases/:purchase_id', ['inventory.write'], schemas.rmPurchase, 'rm_purchase.replace', 'replace'],
   ['DELETE', '/rm-purchases/:purchase_id', ['inventory.write'], schemas.reverse, 'rm_purchase.reverse', 'reverse'],

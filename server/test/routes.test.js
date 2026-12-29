@@ -4,6 +4,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { authorize, matchRoute, routeManifest } from '../routes.js'
 
 const expected = `
+GET /machine-postings
+GET /machines
+GET /machine-events
+POST /machines
+POST /machine-events
 GET /health/live
 GET /field-suggestions
 GET /casual-shifts
@@ -278,4 +283,38 @@ it('limits Daily Work pay projections to roles with pay access', async () => {
   principal.permissions.push('attendance.supervise')
   await route.handler(ctx)
   expect(selectPage.mock.calls[1][1].select).toBe('*')
+})
+
+describe('production master permissions', () => {
+  it('allows inventory lookup without granting service history or write access', () => {
+    const inventory = { permissions: ['inventory.read'] }
+    expect(() => authorize(inventory, matchRoute('GET', '/machines').route)).not.toThrow()
+    for (const path of ['/machine-events', '/machine-postings']) {
+      expect(() => authorize(inventory, matchRoute('GET', path).route)).toThrow()
+    }
+    for (const path of ['/machine-events', '/machines']) {
+      const { route } = matchRoute('POST', path)
+      expect(() => authorize({ permissions: ['production.read'] }, route)).toThrow()
+      expect(() => authorize({ permissions: ['production.write'] }, route)).not.toThrow()
+    }
+  })
+
+  it('requires a machine id before loading scoped history and omits payroll fields', async () => {
+    const { route } = matchRoute('GET', '/machine-postings')
+    const selectPage = vi.fn().mockResolvedValue({ items: [] })
+    const ctx = {
+      principal: { companyId: 'ck', permissions: ['production.read'] },
+      query: new URLSearchParams(),
+      config: { defaultPageSize: 50, maxPageSize: 100 },
+      gateway: { selectPage },
+    }
+    await expect(route.handler(ctx)).rejects.toThrow()
+    expect(selectPage).not.toHaveBeenCalled()
+    const machineId = '00000000-0000-4000-8000-000000000017'
+    ctx.query.set('machine_id', machineId)
+    await route.handler(ctx)
+    expect(selectPage).toHaveBeenCalledWith('machine_postings', expect.objectContaining({
+      companyId: 'ck', filters: expect.arrayContaining([expect.objectContaining({ column: 'machine_id', value: machineId })]),
+    }))
+  })
 })

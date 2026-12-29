@@ -254,6 +254,7 @@ const conversion = z
   .object({
     id: optional(uuid),
     reference_no: optional(reference),
+    machine_id: uuid,
     conversion_date: date,
     conversion_type_id: optional(uuid),
     source_item_id: optional(uuid),
@@ -429,6 +430,8 @@ const product = z
     id: optional(uuid),
     sku: optional(text(80, 0)),
     name: text(),
+    product_category: text(100),
+    size_inches: optional(z.number().positive()),
     product_type: text(100),
     selling_price: positiveMoney,
     image_url: z.preprocess(
@@ -469,7 +472,8 @@ const production = z
     reference_no: optional(reference),
     production_date: date,
     shift: optional(z.enum(['Day', 'Night'])),
-    machine: optional(text(100, 0)),
+    machine_id: uuid,
+    product_category: text(100),
     operator_employee_id: uuid,
     chip_item_id: optional(uuid),
     chip_name: optional(text()),

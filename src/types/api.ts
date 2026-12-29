@@ -92,6 +92,8 @@ export interface InventoryPosition extends JsonRecord {
 }
 
 export interface InventoryItem extends JsonRecord {
+  product_category?: string | null
+  size_inches?: number | null
   id: Id
   sku: string
   name: string
@@ -908,6 +910,7 @@ export interface ProductionRun extends JsonRecord {
   unit_cost?: Numeric
   chip_item?: { name: string; sku?: string | null } | null
   finished_item?: {
+    product_category?: string | null
     name: string
     sku?: string | null
     product_type?: string | null

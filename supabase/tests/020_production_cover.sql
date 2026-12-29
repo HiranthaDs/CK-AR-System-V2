@@ -9,6 +9,7 @@ declare
   work jsonb;
   saved uuid;
   preview jsonb; posted jsonb; worker uuid;
+  fixture_machine uuid;
   material uuid; batch uuid;
 begin
   select id into strict company from public.companies where code='CK';
@@ -33,11 +34,14 @@ begin
   update public.inventory_balances set quantity_on_hand=200,inventory_value=2000 where item_id=material;
   insert into public.company_inventory_balances(company_id,item_id,quantity_on_hand,inventory_value)
     values(company,material,200,2000) on conflict(company_id,item_id) do update set quantity_on_hand=200,inventory_value=2000;
-  batch:=(public.erp_execute('conversion.post',jsonb_build_object('company_id',company,'conversion_date',d,
+  fixture_machine:=(public.erp_execute('machine.save',jsonb_build_object(
+    'company_id',company,'name','','kind','Crusher Machine','category','Conversions',
+    'location','Block A','status','Active'),'crusher-'||actor)->>'id')::uuid;
+  batch:=(public.erp_execute('conversion.post',jsonb_build_object('machine_id',fixture_machine,'company_id',company,'conversion_date',d,
     'source_item_id',material,'chip_name','Chip '||actor,'chip_type','Grinding','input_kg',100,'output_kg',90,
     'workers',jsonb_build_array(jsonb_build_object('employee_id',staff,'task','Grinding','quantity_kg',83,
       'daily_target_kg',100,'daily_pay',1500))),'convert-'||actor)->>'id')::uuid;
-  if not exists(select 1 from public.conversions where id=batch and labor_cost=1500)
+  if not exists(select 1 from public.conversions where id=batch and machine_id=fixture_machine and labor_cost=1500)
     or not exists(select 1 from public.employee_open_earnings where employee_id=staff and daily_target_kg=100 and quantity=83 and amount=1500)
     then raise exception 'Daily pay or production target mismatch'; end if;
   work:=jsonb_build_object('company_id',company,'employee_id',staff,'work_date',d,'scheduled_shift','day',

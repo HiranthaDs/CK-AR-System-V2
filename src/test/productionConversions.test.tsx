@@ -79,7 +79,7 @@ describe('production conversions', () => {
       bulk_item_count: 1, chip_item_count: 1, bulk_value: 0, chip_value: 0, recent_daily: [],
     })
     vi.spyOn(api, 'list').mockImplementation((path) => {
-      const items = path === '/conversions' ? [conversion]
+      const items = path === '/machines' ? [{id:bulkId,category:'Conversions',name:'Grinder',location:'A',status:'Active'}] : path === '/conversions' ? [conversion]
         : path === '/conversion-types' ? [
           { id: absTypeId, name: 'ABS Bulk to ABS Chip', default_chip_name: 'ABS Chip', status: 'active' },
           { id: hipsTypeId, name: 'HIPS Bulk to HIPS Chip', default_chip_name: 'HIPS Chip', status: 'active' },
@@ -131,7 +131,7 @@ describe('production conversions', () => {
     let dialog = screen.getByRole('dialog', { name: 'Post bulk-to-chip conversion' })
     const grid = dialog.querySelector('.form-grid--three')
     const firstFiveLabels = Array.from(grid?.children ?? []).slice(0, 5).map((child) => child.querySelector('.field__label')?.textContent?.replace(/\s*\*\s*$/, '').trim())
-    expect(firstFiveLabels).toEqual(['Bulk material', 'Conversion type', 'Conversion date', 'Input kg', 'Chip stock name'])
+    expect(firstFiveLabels).toEqual(['Bulk material', 'Conversion type', 'Machine', 'Conversion date', 'Input kg'])
     expect(within(dialog).getByText('Chip stock name').closest('label')).toHaveClass('field--span-2')
 
     const bulkMaterial = within(dialog).getByRole('combobox', { name: 'Bulk material' })
@@ -152,6 +152,7 @@ describe('production conversions', () => {
     await user.type(within(dialog).getByRole('spinbutton', { name: 'Input kg' }), '91')
     await user.type(within(dialog).getByRole('spinbutton', { name: 'Output kg' }), '80')
     await user.type(within(dialog).getByRole('spinbutton', { name: 'Worker quantity 1' }), '80')
+    await user.selectOptions(within(dialog).getByRole('combobox',{name:'Machine'}),bulkId)
     await user.click(within(dialog).getByRole('button', { name: 'Post conversion & earnings' }))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Input cannot exceed the available 90 kg.')
     expect(post).not.toHaveBeenCalled()
@@ -167,6 +168,7 @@ describe('production conversions', () => {
     await user.type(within(dialog).getByLabelText('Daily target kg 1'), '100')
     await user.type(within(dialog).getByLabelText('Daily pay 1'), '1500')
     expect(within(dialog).getByText(/1,500.00/)).toBeInTheDocument()
+    await user.selectOptions(within(dialog).getByRole('combobox',{name:'Machine'}),bulkId)
     await user.click(within(dialog).getByRole('button', { name: 'Save correction' }))
 
     await waitFor(() => expect(patch).toHaveBeenCalledWith(`/conversions/${conversionId}`, expect.objectContaining({

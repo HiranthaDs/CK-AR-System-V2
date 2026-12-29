@@ -29,7 +29,7 @@ describe('Node request validation', () => {
 
   it('accepts independent conversion targets and pay without mixing per-kg rates', () => {
     const worker = { employee_id: ids.employee, task: 'Grinding', daily_target_kg: 100, quantity_kg: 83, daily_pay: 1500 }
-    const batch = { conversion_date: '2026-12-20', source_item_id: ids.item, chip_name: 'ABS Chip', input_kg: 100, output_kg: 90 }
+    const batch = { machine_id: ids.product, conversion_date: '2026-12-20', source_item_id: ids.item, chip_name: 'ABS Chip', input_kg: 100, output_kg: 90 }
     expect(parse(schemas.conversion, {...batch, workers:[worker]}).workers).toEqual([worker])
     for (const change of [{daily_pay: undefined}, {rate_id: ids.item}, {rate_per_kg: 20}])
       expectValidation(() => parse(schemas.conversion, {...batch, workers:[{...worker,...change}]}), /daily target/)
@@ -76,7 +76,7 @@ describe('Node request validation', () => {
 
   it('accepts a saved conversion rate and rejects unsafe output yield', () => {
     const value = parse(schemas.conversion, {
-      conversion_date: '2026-09-21', source_item_id: ids.item, chip_name: 'PP chips',
+      machine_id: ids.product, conversion_date: '2026-09-21', source_item_id: ids.item, chip_name: 'PP chips',
       input_kg: 100, output_kg: 95,
       workers: [{ employee_id: ids.employee, rate_id: ids.product, quantity_kg: 95 }],
     })
@@ -100,7 +100,7 @@ describe('Node request validation', () => {
 
   it('requires a Product Master item and a supported production shift', () => {
     const production = {
-      production_date: '2026-11-19', shift: 'Day', operator_employee_id: ids.employee,
+      machine_id: ids.item, product_category: 'Custom', production_date: '2026-11-19', shift: 'Day', operator_employee_id: ids.employee,
       chip_item_id: ids.item, finished_item_id: ids.product, finished_item_name: 'Frame stand',
       product_type: 'Frame Stand', selling_price: 1250, input_kg: 10, output_quantity: 100,
       working_hours: 8, overhead_cost: 500,
@@ -152,12 +152,12 @@ describe('Node request validation', () => {
 
   it('accepts a single product image and short catalogue description', () => {
     const value = parse(schemas.product, {
-      name: 'Frame stand', product_type: 'Frame Stand', selling_price: 1250,
+      name: 'Frame stand', product_category:'Custom', product_type: 'Frame Stand', selling_price: 1250,
       image_url: '', description: 'A stable photo frame stand.',
     })
     expect(value.image_url).toBeUndefined()
     expectValidation(() => parse(schemas.product, {
-      name: 'Frame stand', product_type: 'Frame Stand', selling_price: 1250,
+      name: 'Frame stand', product_category:'Custom', product_type: 'Frame Stand', selling_price: 1250,
       image_url: 'https://example.com/frame.webp', description: 'x'.repeat(501),
     }), /500/)
   })

@@ -54,7 +54,7 @@ begin
   end;
   if exists(select 1 from public.saved_field_suggestions where value='Rolled back role '||actor) then raise exception 'Rolled-back suggestion persisted'; end if;
   perform public.erp_execute('product.upsert',jsonb_build_object('company_id',company,'name','Test product '||actor,
-    'product_type',category,'selling_price',100,'is_active',true),'suggestion-product-'||actor);
+    'product_category',category,'product_type','Test type '||actor,'selling_price',100,'is_active',true),'suggestion-product-'||actor);
   if not exists(select 1 from public.saved_field_suggestions where company_id is null and field_key='product_category' and value=category) then
     raise exception 'Shared product category was not saved'; end if;
   perform public.erp_execute('bulk_rm_rate.upsert',jsonb_build_object('company_id',company,'material_type','Test material '||actor,

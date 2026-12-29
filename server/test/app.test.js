@@ -156,7 +156,7 @@ describe('Node API handler', () => {
   })
 
   it('requires an idempotency key and validates mutations before executing', async () => {
-    const payload = { name: 'Frame', product_type: 'Photo frame', selling_price: 1250 }
+    const payload = { name: 'Frame', product_category:'Custom', product_type: 'Photo frame', selling_price: 1250 }
     const missingKey = await fetch(`${origin}/api/v1/products`, {
       method: 'POST', headers: auth({ 'Content-Type': 'application/json' }), body: JSON.stringify(payload),
     })

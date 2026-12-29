@@ -30,7 +30,7 @@ describe('production Product Master selection', () => {
         quantity_on_hand: 100, average_unit_cost: 300,
       }] : path === '/products' ? [{
         id: '00000000-0000-4000-8000-000000000003', sku: 'PRD-001', name: 'Frame Stand Pro',
-        stage: 'finished', unit: 'piece', is_active: true, product_type: 'Frame Stand', selling_price: 2250,
+        product_category:'Sample group', stage: 'finished', unit: 'piece', is_active: true, product_type: 'Frame Stand', selling_price: 2250,
       }] : []
       return Promise.resolve({ items, total: items.length, page: 1, page_size: 50, pages: items.length ? 1 : 0 })
     })
@@ -49,9 +49,10 @@ describe('production Product Master selection', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Shift' }), 'Night')
     expect(screen.getByRole('combobox', { name: 'Shift' })).toHaveValue('Night')
 
+    await user.selectOptions(screen.getByRole('combobox',{name:'Product category'}),await screen.findByRole('option',{name:'Sample group'}))
+    await user.selectOptions(screen.getByRole('combobox',{name:'Product type'}),'Frame Stand')
     const productSelect = screen.getByRole('combobox', { name: 'Final product name' })
-    await user.click(productSelect)
-    await user.click(await screen.findByRole('option', { name: /Frame Stand Pro/ }))
+    await user.selectOptions(productSelect,await screen.findByRole('option', { name: /Frame Stand Pro/ }))
 
     const sellingPrice = screen.getByLabelText<HTMLInputElement>(/Selling price/)
     expect(sellingPrice).toHaveValue(2250)
@@ -59,7 +60,7 @@ describe('production Product Master selection', () => {
     expect(screen.getByLabelText(/Product type/)).toHaveValue('Frame Stand')
     expect(dialog).toBeInTheDocument()
     await waitFor(() => expect(list).toHaveBeenCalledWith('/products', expect.objectContaining({
-      active_only: true,
+      page_size: 100,
     }), expect.any(AbortSignal)))
   })
 })
@@ -70,9 +71,9 @@ it('keeps a read-only catalogue free of creation and mutation actions',async()=>
   render(<QueryClientProvider client={new QueryClient()}><ToastProvider>
     <ProductionPage company="ar" year={2027} permissions={['production.read']}/>
   </ToastProvider></QueryClientProvider>)
-  await userEvent.setup().click(screen.getByRole('tab',{name:'Products'}))
+  await userEvent.setup().click(screen.getByRole('tab',{name:'Master'}))
   expect(await screen.findByText('Sample product')).toBeInTheDocument()
-  expect(screen.queryByRole('button',{name:/Actions for|Add product|New product|Record production/})).toBeNull()
+  expect(screen.queryByRole('button',{name:/Add product|New product|Record production|Edit|Reverse/})).toBeNull()
 })
 
 const menuCases = [
