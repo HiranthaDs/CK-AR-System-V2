@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { authorize, matchRoute, routeManifest } from '../routes.js'
 
 const expected = `
+GET /employees/:employee_id/period
+POST /employee-absences
 GET /machine-postings
 GET /machines
 GET /machine-events

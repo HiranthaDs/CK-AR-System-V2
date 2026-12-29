@@ -28,7 +28,7 @@ async function imageDataUrl(url: string) {
   })
 }
 
-export async function downloadEmployeeProfilePdf(employee: Employee, companyName: string, photoUrl?: string | null) {
+export async function downloadEmployeeProfilePdf(employee: Employee, companyName: string, photoUrl?: string | null, showSalary=true) {
   const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
   const document = new jsPDF({ unit: 'mm', format: 'a4', compress: true })
   const width = document.internal.pageSize.getWidth()
@@ -81,6 +81,7 @@ export async function downloadEmployeeProfilePdf(employee: Employee, companyName
     ['', 'Shift', employee.shift || '—'],
     ['', 'Joined date', shortDate(employee.joined_date)],
     ['', 'Status', titleCase(employee.status)],
+    ...(showSalary?[
     ['Payroll information', 'Pay model', titleCase(employee.pay_model)],
     ['', 'Monthly rate', money(employee.monthly_rate)],
     ['', 'Daily rate', money(employee.daily_rate)],
@@ -88,6 +89,7 @@ export async function downloadEmployeeProfilePdf(employee: Employee, companyName
     ['', 'EPF number', employee.epf_no || '—'],
     ['', 'ETF reference', employee.etf_ref || '—'],
     ['', 'Tax number', employee.tax_no || '—'],
+    ]:[]),
   ]
   autoTable(document, {
     startY: Math.max(66, photoBottom),

@@ -1,3 +1,5 @@
+import {EmployeePeriod,LateRegister,profileSections,type ProfileRights,type ProfileSection,type AttendanceSummary} from './Employee360'
+import {MetricBar,OTBreakdown} from './Metrics'
 import { exportDailyLog } from '../lib/dailyLogPdf'
 import { fetchStaffRows } from '../lib/staffRows'
 import type { UseMutationResult, UseQueryResult } from '@tanstack/react-query'
@@ -174,6 +176,7 @@ async function signedEmployeePhoto(path: string | null | undefined) {
 type DailyLogFilter = 'all' | 'present' | 'absent' | 'late' | 'ot' | 'advance' | 'no_pay'
 
 export function EmployeeDailyLogDialog({
+  embeddedMonth,
   employee,
   year,
   company,
@@ -187,6 +190,7 @@ export function EmployeeDailyLogDialog({
   onClose,
 }: {
   employee: Employee | null
+  embeddedMonth?: string
   year: number
   company: string
   companyName?: string
@@ -198,7 +202,8 @@ export function EmployeeDailyLogDialog({
   onEdit?: ((work: DailyWork, attendance: AttendanceDay | null) => void) | undefined
   onClose: () => void
 }) {
-  const [month, setMonth] = useState(() => monthForFiscalYear(year, localIsoMonth()))
+  const [logMonth, setMonth] = useState(() => monthForFiscalYear(year, localIsoMonth()))
+  const month=embeddedMonth||logMonth
   const [filter, setFilter] = useState<DailyLogFilter>('all')
   const [calendar, setCalendar] = useState(false)
   const [selectedDate, setSelectedDate] = useState('')
@@ -284,7 +289,7 @@ export function EmployeeDailyLogDialog({
         ? special : undefined
       const fingerprint = scanQuery.data?.find(item=>item.work_date===date && !!item.fingerprint_status)
       const advances = (advancesQuery.data ?? []).filter((item) => item.advance_date === date)
-      const status = attendance ? attendanceLabel(attendance) : fingerprint?.fingerprint_status ? punchPairLabels[fingerprint.fingerprint_status] : absent ? 'Absent' : late ? 'Late' : present ? 'Present' : 'No record'
+      const status = work?.leave_date||attendance?.leave_date?'Present':absent?'Absent':attendance ? attendanceLabel(attendance) : fingerprint?.fingerprint_status ? punchPairLabels[fingerprint.fingerprint_status] : absent ? 'Absent' : late ? 'Late' : present ? 'Present' : 'No record'
       const times = absent || !(work || fingerprint) ? '—' : `${clockLabel(work?.in_time ?? fingerprint?.in_time)} / ${clockLabel(work?.out_time ?? fingerprint?.out_time)}`
       const notes = [attendance?.reason, work?.notes, overtime?.notes].filter(Boolean).join(' · ')
       const approvedPay = numberValue(overtime ? overtime.amount : attendance?.overtime_amount)
@@ -294,7 +299,7 @@ export function EmployeeDailyLogDialog({
   const coveredOn = new Map<string, string>()
   for (const row of rows) {
     const leaveDate = row.work?.leave_date ?? row.attendance?.leave_date
-    if (leaveDate) coveredOn.set(leaveDate, row.date)
+    if (leaveDate && row.work?.status!=='reversed') coveredOn.set(leaveDate, row.date)
   }
   // A later month's covering shift won't appear in this month's work records.
   const needsLookup = rows.some(row => row.attendance?.covered && !coveredOn.has(row.date))
@@ -336,8 +341,14 @@ export function EmployeeDailyLogDialog({
   const lateDays = rows.filter((row) => row.late).length
   const totalOt = rows.reduce((sum, row) => sum + row.otHours, 0)
 
+  const Workspace=embeddedMonth?InlineLog:Dialog
+  const summary=useQuery({
+    queryKey:['employee-period',company,employee?.id,month],
+    queryFn:({signal})=>api.get<AttendanceSummary>('/employees/'+employee!.id+'/period',{month},signal),
+    enabled:!!employee&&attendanceEnabled&&!!month,staleTime:30000
+  })
   return (
-    <Dialog
+    <Workspace
       open={Boolean(employee)}
       title={`${employee?.name ?? 'Employee'} · ${monthLabel(month)} Log`}
       description="Attendance, time, OT, activity, and notes from actual Daily Work records. Review dated attendance and any approved changes."
@@ -349,8 +360,14 @@ export function EmployeeDailyLogDialog({
         </Button>
       }
     >
+      {ready&&presentDays+absentDays>0&&<MetricBar label="Recorded attendance" total={presentDays+absentDays} unit="days" segments={[
+        {label:'Present',value:presentDays,tone:'regular'},{label:'Absent',value:absentDays,tone:'warning'}
+      ]}/>}
+      {summary.isError&&<p role="alert">Allowance unavailable. <Button onClick={()=>void summary.refetch()}>Retry summary</Button></p>}
+      {summary.data&&<details className="people-panel" open={!!embeddedMonth}><summary>Monthly late allowance</summary>
+        <LateRegister report={summary.data}/></details>}
       <div className="employee-log-toolbar">
-        <div className="employee-log-toolbar__month">
+        {!embeddedMonth&&<div className="employee-log-toolbar__month">
           <Button
             variant="secondary"
             size="small"
@@ -379,7 +396,7 @@ export function EmployeeDailyLogDialog({
           >
             <ChevronRight size={16} />
           </Button>
-        </div>
+        </div>}
         <Button variant={calendar ? 'primary' : 'secondary'} size="small" onClick={()=>{setCalendar(value=>!value);setSelectedDate('')}}>{calendar ? 'Hide calendar' : 'Show calendar'}</Button>
         <Button icon={Download} size="small" disabled={!ready} onClick={()=>report(false)}>Monthly PDF</Button>
         <Button icon={Printer} variant="secondary" size="small" disabled={!ready} onClick={()=>report(true)}>Print month</Button>
@@ -492,6 +509,10 @@ export function EmployeeDailyLogDialog({
                     <Badge tone={absent || late ? 'danger' : present ? 'success' : 'neutral'}>
                       {status}
                     </Badge>
+                    {coveredOn.has(date)&&<small className="table-subtext">Covered</small>}
+                    {(work?.leave_date||attendance?.leave_date)&&<small className="table-subtext">Covering Day</small>}
+                    {attendance?.outcome==='pending'&&absent&&<small>Pending review</small>}
+                    {absent&&attendance?.outcome&&!['pending','covered'].includes(attendance.outcome)&&<small className="table-subtext">{titleCase(attendance.outcome)}</small>}
                     {attendance?.late_minutes ? <small className="table-subtext">{formatDuration(attendance.late_minutes)} late · {formatDuration(deductibleHours(attendance) * 60)} deductible</small> : null}
                     {attendance?.leave_remaining != null && attendance.choice === 'absent' && <small className="table-subtext">{attendance.leave_remaining} days leave left</small>}
                     {attendance && attendance.notice != null && <small className="table-subtext">{attendance.notice ? 'Reported' : 'Unreported'}</small>}
@@ -551,19 +572,29 @@ export function EmployeeDailyLogDialog({
         </TableWrap>
       )}
       {reviewing && <AttendanceReview key={reviewing.id} row={reviewing} onClose={() => setReviewing(null)} />}
-    </Dialog>
+    </Workspace>
   )
+}
+function InlineLog({children}:React.ComponentProps<typeof Dialog>){
+ return <div className="people-log">{children}</div>
 }
 
 export function EmployeeProfileDialog({
+  rights,
   employee,
   companyName,
   onClose,
 }: {
+  rights?: ProfileRights
   employee: Employee | null
   companyName: string
   onClose: () => void
 }) {
+  const [section,setSection]=useState<ProfileSection>('Overview')
+  const [month,setMonth]=useState(()=>monthForFiscalYear(rights?.year??Number(localIsoMonth().slice(0,4)),localIsoMonth()))
+  const [adding,setAdding]=useState(false)
+  const personal=!rights||section==='Personal Details'
+  const showSalary=!rights||rights.payroll
   const [photo, setPhoto] = useState({ path: '', url: '' })
   const [downloading, setDownloading] = useState(false)
   useEffect(() => {
@@ -586,7 +617,7 @@ export function EmployeeProfileDialog({
     if (!employee) return
     setDownloading(true)
     try {
-      await downloadEmployeeProfilePdf(employee, companyName, photoUrl)
+      await downloadEmployeeProfilePdf(employee, companyName, photoUrl,showSalary)
     } finally {
       setDownloading(false)
     }
@@ -595,7 +626,7 @@ export function EmployeeProfileDialog({
     <Dialog
       open={Boolean(employee)}
       title={`Employee Profile · ${employee?.name ?? ''}`}
-      description="A complete, print-ready employee master profile."
+      description={rights?companyName:"A complete, print-ready employee master profile."}
       size="workspace"
       onClose={onClose}
       footer={
@@ -627,7 +658,27 @@ export function EmployeeProfileDialog({
               <Badge tone={statusTone(employee.status)}>{titleCase(employee.status)}</Badge>
             </div>
           </header>
-          <div className="employee-profile-sections">
+          {rights&&<section className="people-interactive">
+           <div className="people-actions">
+             {rights.edit&&<Button variant="secondary" onClick={()=>rights.edit?.(employee)}>Edit Profile</Button>}
+             {rights.leave&&employee.status==='active'&&<Button onClick={()=>{setSection('Leave');setAdding(true)}}>Add Leave</Button>}
+             {rights.work&&<Button variant="secondary" onClick={()=>rights.log(employee)}>View Daily Log</Button>}
+             <label>Month <Input type="month" value={month} onChange={ev=>{if(ev.target.value)setMonth(ev.target.value)}}/></label>
+           </div>
+           <nav className="people-tabs" aria-label="Employee profile sections">
+           {profileSections.map(tab=>{
+             if((tab==='Payroll'||tab==='Advances')&&!rights.payroll)return null
+             if(tab==='Leave'&&!rights.attendance)return null
+             if((tab==='Attendance'||tab==='Work & OT')&&!rights.work)return null
+             return <button type="button" aria-current={section===tab?'page':undefined} key={tab} onClick={()=>{setSection(tab);setAdding(false)}}>{tab}</button>
+           })}
+           </nav>
+           {section==='Attendance'?<EmployeeDailyLogDialog employee={employee} company={rights.company} year={rights.year}
+             companyName={companyName} attendanceEnabled={rights.attendance} supervisor={rights.supervisor} canViewOtPay={rights.otPay} canViewAdvances={rights.payroll}
+             embeddedMonth={month} onClose={onClose}/>:<EmployeePeriod key={section+month} section={section} month={month} employee={employee} rights={rights}
+              changeSection={setSection} addLeave={adding} stopAdding={()=>setAdding(false)}/>}
+          </section>}
+          <div className={'employee-profile-sections'+(personal?'':' people-print-only')}>
             <section className="employee-profile-section">
               <h3>Personal information</h3>
               <dl>
@@ -663,7 +714,7 @@ export function EmployeeProfileDialog({
                 <dd>{shortDate(employee.joined_date)}</dd>
               </dl>
             </section>
-            <section className="employee-profile-section">
+            {showSalary&&<section className="employee-profile-section">
               <h3>Payroll identifiers</h3>
               <dl>
                 <dt>Pay model</dt>
@@ -675,7 +726,7 @@ export function EmployeeProfileDialog({
                 <dt>Tax number</dt>
                 <dd>{employee.tax_no || '—'}</dd>
               </dl>
-            </section>
+            </section>}
             <section className="employee-profile-section employee-profile-section--wide">
               <h3>Education qualifications</h3>
               <p>{employee.education_qualifications || 'No education qualifications recorded.'}</p>

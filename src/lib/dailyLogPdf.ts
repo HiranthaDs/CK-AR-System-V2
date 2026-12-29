@@ -43,8 +43,9 @@ export function dailyLogTable({ month, rows, coveredOn, pay, advances }: Report)
     body:rows.map(row=>{
       const {date,status,times,work:w,attendance:a,otHours}=row
       const leave = w?.leave_date ?? a?.leave_date
-      const link = leave ? 'For '+leave : coveredOn.has(date) ? 'Covered on '+coveredOn.get(date) : ''
-      return [date,[status,link,a?.notice == null ? '' : a.notice ? 'Reported' : 'Unreported'].filter(Boolean).join('\n'),
+      const link = leave ? 'Covering Day · Covering for '+leave : coveredOn.has(date) ? 'Covered · Covered on '+coveredOn.get(date) : ''
+      const primary=leave?'Present':coveredOn.has(date)?'Absent':status
+      return [date,[primary,link,a?.notice == null ? '' : a.notice ? 'Reported' : 'Unreported'].filter(Boolean).join('\n'),
         [w?.day_type,times].filter(Boolean).join('\n'),w && !row.absent ? decimal(w.total_hours)+' / '+decimal(w.day_hours) : '-',
         (w && !row.absent) || otHours ? [duration(auto(row)),duration(manual(row)),decimal(otHours)].join(' / ') : '-',
         ...(advances ? [decimal(advance(row))] : []),

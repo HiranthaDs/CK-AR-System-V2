@@ -1254,6 +1254,16 @@ export function EmployeesPage() {
         onClose={() => setDailyLogEmployee(null)}
       />
       <EmployeeProfileDialog
+        key={[me.active_company_id,employeeProfile?.id,me.permission_codes.join('.')].join(':')}
+        rights={{
+          company:me.active_company_id,companyName:me.active_company_name,year,
+          payroll:canReadPayroll,work:canReadEmployees,attendance:attendanceAccess&&attendanceSettings.isSuccess,
+          supervisor:attendanceSupervisor,otPay:canViewOtPay,
+          leave:canWriteWork&&attendanceSettings.isSuccess&&attendanceSettings.data.mode!=='off',
+          edit:canManageEmployees?(row)=>{setEmployeeProfile(null);setEditingEmployee(row);setReactivatingEmployee(false);setEmployeeOpen(true)}:undefined,
+          log:row=>{setEmployeeProfile(null);setDailyLogEmployee(row)},
+          sheet:row=>{setEmployeeProfile(null);setProfilePayroll(row)},close:()=>setEmployeeProfile(null),
+        }}
         employee={employeeProfile}
         companyName={me.active_company_name}
         onClose={() => setEmployeeProfile(null)}

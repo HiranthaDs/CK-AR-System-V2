@@ -787,6 +787,13 @@ add('POST', '/attendance/clock', { permissions: clockPermissions }, async (ctx) 
   return { body: await execute(ctx, 'attendance.mark', data) }
 })
 
+add('GET','/employees/:employee_id/period',{permissions:attendanceAccess,anyPermission:true},async ctx=>{
+  const month=safePattern(ctx.query.get('month'),/^\d{4}-(0[1-9]|1[0-2])$/,'month')
+  return {body:await ctx.gateway.rpcObject('employee_period',{
+    p_company_id:ctx.principal.companyId,p_employee_id:requireUuid(ctx.params.employee_id),p_month:month+'-01',
+  }, {token:ctx.principal.token,requestId:ctx.requestId,retrySafe:true},'Employee attendance summary unavailable')}
+})
+
 const attendanceCollections = [
   ['reviews', 'attendance_review_events', 'reviewed_at', 'work_date', ['attendance.supervise','payroll.read','audit.read']],
   ['holidays', 'attendance_holidays', 'work_date', 'work_date', ['system.admin','attendance.supervise']],
@@ -1922,6 +1929,11 @@ const mutations = [
   ['DELETE', '/manpower-payments/:payment_id', ['payroll.write'], schemas.reverse, 'manpower.reverse_payment', 'reverse'],
   ['POST', '/casual-wages', ['employees.write', 'payroll.write'], schemas.casualWage, 'daily_work.upsert', 'body', 201],
   ['DELETE', '/casual-wages/:work_id', ['employees.write', 'payroll.write'], schemas.reverse, 'daily_work.reverse', 'reverse'],
+  ['POST','/employee-absences',['employees.write'],z.object({
+    employee_id:z.uuid(),work_date:z.iso.date(),choice:z.enum(['absent','no_pay']),
+    notice:z.boolean().optional(),reason:z.string().trim().min(1).max(500),note:z.string().trim().max(1000).optional(),
+  }).strict().refine(row=>(row.choice==='absent')===(row.notice!==undefined),'Check absence notice'),
+  'employee.absence','body',201],
   ['POST', '/daily-work', ['employees.write'], schemas.dailyTarget, 'daily_target.upsert', 'body', 201],
   ['PATCH', '/daily-work/:work_id', ['employees.write'], schemas.dailyTarget, 'daily_target.upsert', 'upsert'],
   ['DELETE', '/daily-work/:work_id', ['employees.write'], schemas.reverse, 'daily_target.reverse', 'reverse'],
