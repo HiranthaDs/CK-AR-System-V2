@@ -14,7 +14,7 @@ import {
 import { money } from '../lib/format'
 import { machineDemo } from '../lib/machineDemo'
 import { useMaster } from '../lib/productionMaster'
-import { OptionField, useOptions, eligible, keyOf } from './ProductionOptions'
+import { MachineChoice, OptionField, useOptions, eligible, keyOf } from './ProductionOptions'
 import { supabase } from '../lib/supabase'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -22,6 +22,7 @@ import { api, getActiveCompanyId } from '../lib/api'
 import { ActionMenu } from './ActionMenu'
 import {
   Button,
+  Badge,
   Card,
   Field,
   Input,
@@ -37,7 +38,7 @@ import {
 import { Dialog } from './Dialog'
 import type { InventoryItem } from '../types/api'
 
-import { MachineOperations } from './MachineOperations'
+import { MachineOperations, type MachineRecordSection } from './MachineOperations'
 import {
   machineRef,
   colors,
@@ -99,7 +100,7 @@ export function MachineSelect({
           )
           .map((m) => (
             <option key={m.id} value={m.id}>
-              {m.name} — {m.location}
+              {m.name} - {m.location}
             </option>
           ))}
       </Select>
@@ -207,7 +208,7 @@ function MachineContent({
   const options = useOptions(company)
   const machines = useMaster<Machine>(company, '/machines', !demo)
   const services = useMaster<Service>(company, '/machine-events', !demo)
-  const [section, setSection] = useState('Machine List')
+  const [section, setSection] = useState<MachineRecordSection>('Machine List')
   const [category, setCategory] = useState('')
   const [filters, setFilters] = useState<Record<string, string>>({})
   const [search, setSearch] = useState('')
@@ -280,6 +281,7 @@ function MachineContent({
         throw new Error('Completion must be on or after the start.')
       if (mode === 'Machine') {
         if (
+          ['production', 'conversions'].includes(keyOf(group)) &&
           options.data &&
           (m?.kind !== kind || m?.category !== group) &&
           !options.data.some(
@@ -290,9 +292,10 @@ function MachineContent({
               keyOf(o.label) === keyOf(kind),
           )
         )
-          throw new Error('Select a machine type or use Add new to configure its operations.')
+          throw new Error('Select an active machine type for the selected category.')
         if ([group, kind, location].some((v) => !v.trim() || v === '_'))
           throw new Error('Complete the category, type and location fields.')
+        if (typeof body.name !== 'string' || !body.name.trim()) throw new Error('Enter a machine name.')
         const file = data.get('photo')
         delete body.photo
         let image_url = m?.image_url || ''
@@ -314,9 +317,9 @@ function MachineContent({
           image_url,
           name: customName || m ? body.name : '',
           machine_id: m?.id,
-          category: group,
-          kind,
-          location,
+          category: group.trim().replace(/\s+/g, ' '),
+          kind: kind.trim().replace(/\s+/g, ' '),
+          location: location.trim().replace(/\s+/g, ' '),
           model,
         })
       } else {
@@ -341,16 +344,34 @@ function MachineContent({
   const fields = ['kind', 'location', 'status'] as const
   const fieldLabels = { kind: 'types', location: 'locations', status: 'statuses' }
   const [registryPage, setRegistryPage] = useState(1)
+  const machineById = new Map(rows.map((row) => [row.id, row]))
   const filtered = rows.filter(
     (row) =>
-      (!category || row.category === category) &&
+      (!category || keyOf(row.category) === keyOf(category)) &&
       fields.every((key) => !filters[key] || filters[key] === row[key]) &&
       [row.name, row.id, machineRef(row.id), row.model, row.kind]
         .join(' ')
         .toLowerCase()
         .includes(search.trim().toLowerCase()),
   )
-  const currentPage = Math.min(registryPage, Math.ceil(filtered.length / 20) || 1)
+  const maintenance = section === 'Maintenance'
+  const serviceRows = events
+    .filter((e) => e.kind === (maintenance ? 'Maintenance' : 'Breakdown'))
+    .map((event) => {
+      const machine = machineById.get(event.machine_id)
+      const state = maintenance
+        ? nextServices.get(event.machine_id)?.id !== event.id
+          ? 'Completed'
+          : event.completed.slice(0, 10) < today
+            ? 'Overdue'
+            : 'Upcoming'
+        : event.status
+      return { event, machine, state }
+    })
+    .filter(({ state }) => !filters.status || filters.status === state)
+    .sort((a, b) => b.event.started.localeCompare(a.event.started))
+  const total = section === 'Machine List' ? filtered.length : serviceRows.length
+  const currentPage = Math.min(registryPage, Math.ceil(total / 20) || 1)
   if (!demo && (machines.isLoading || services.isLoading))
     return (
       <>
@@ -380,38 +401,29 @@ function MachineContent({
         preview={preview}
         profile={(row) => show('Details', row)}
         add={() => show('Machine')}
+        onRecords={(next) => {
+          setSection(next)
+          setFilters({})
+          setRegistryPage(1)
+        }}
       >
         <Card className="mo-registry">
-          <SectionTitle
-            title={section === 'Machine List' ? 'Machine registry (' + filtered.length + ')' : section}
-            actions={
-              <div className="row-actions">
-                <Select
-                  aria-label="Registry records"
-                  value={section}
-                  onChange={(e) => {
-                    setSection(e.target.value)
-                    setFilters({})
-                    setRegistryPage(1)
-                  }}
-                >
-                  {['Machine List', 'Maintenance', 'Breakdowns'].map((t) => (
-                    <option key={t}>{t}</option>
-                  ))}
-                </Select>
-                {write && section !== 'Machine List' && (
-                  <Button
-                    icon={Plus}
-                    onClick={() => show(section === 'Maintenance' ? 'Maintenance' : 'Breakdown')}
-                  >
-                    Add record
-                  </Button>
-                )}
-              </div>
-            }
-          />
           {section === 'Machine List' ? (
             <>
+              <Tabs
+                ariaLabel="Machine categories"
+                value={category}
+                onChange={(value) => {
+                  setCategory(value)
+                  setFilters({})
+                  setRegistryPage(1)
+                }}
+                items={[
+                  { value: '', label: 'All Machines' },
+                  { value: 'Production', label: 'Production Machine' },
+                  { value: 'Conversions', label: 'Conversions Machine' },
+                ]}
+              />
               <div className="toolbar">
                 <SearchBox
                   placeholder="Machine name or ID"
@@ -421,17 +433,6 @@ function MachineContent({
                     setRegistryPage(1)
                   }}
                 />
-                <Select
-                  aria-label="Machine category"
-                  value={category}
-                  onChange={(e) => {
-                    setCategory(e.target.value)
-                    setRegistryPage(1)
-                  }}
-                >
-                  <option value="">All categories</option>
-                  {choices(rows.map((r) => r.category))}
-                </Select>
                 {fields.map((key) => (
                   <Select
                     aria-label={key}
@@ -466,61 +467,81 @@ function MachineContent({
                         </tr>
                       </thead>
                       <tbody>
-                        {filtered.slice((currentPage - 1) * 20, currentPage * 20).map((row) => (
-                          <tr key={row.id}>
-                            <td data-label="Machine">
-                              <div className="mo-identity">
-                                <MachinePhoto machine={row} />
-                                <div>
-                                  <button className="mo-link" onClick={() => show('Details', row)}>
-                                    {row.name}
-                                  </button>
-                                  <span className="table-subtext">
-                                    {machineRef(row.id)} · {row.model || row.kind}
-                                  </span>
+                        {filtered.slice((currentPage - 1) * 20, currentPage * 20).map((row) => {
+                          const summary = summarize(row, demo?.activity ?? activity.data ?? [], events, asOf)
+                          return (
+                            <tr key={row.id}>
+                              <td data-label="Machine">
+                                <div className="mo-identity">
+                                  <MachinePhoto machine={row} />
+                                  <div>
+                                    <button className="mo-link" onClick={() => show('Details', row)}>
+                                      {row.name}
+                                    </button>
+                                    <span className="table-subtext">
+                                      {machineRef(row.id)} · {row.model || row.kind}
+                                    </span>
+                                  </div>
                                 </div>
-                              </div>
-                            </td>
-                            <td data-label="Category / location">
-                              {row.category}
-                              <span className="table-subtext">{row.location}</span>
-                            </td>
-                            <td data-label="Registry">{row.status}</td>
-                            <td data-label="Operational status">
-                              <span className="mo-status">
-                                <i style={{ background: colors[row.operational_state || 'Unknown'] }} />
-                                {row.operational_state || 'Unknown'}
-                              </span>
-                              {events.some(
-                                (e) => e.machine_id === row.id && ['Open', 'In Progress'].includes(e.status),
-                              ) && <span className="table-subtext">Open breakdown</span>}
-                            </td>
-                            <td data-label="Next service">
-                              {summarize(row, demo?.activity ?? activity.data ?? [], events, asOf).next ||
-                                '—'}
-                            </td>
-                            <td data-label="Actions">
-                              <ActionMenu accessibleLabel={'Actions for ' + row.name}>
-                                <Button size="small" variant="ghost" icon={Eye} onClick={() => show('Details', row)}>
-                                  View profile
-                                </Button>
-                                {write && (
-                                  <>
-                                    <Button size="small" variant="ghost" icon={Pencil} onClick={() => show('Machine', row)}>
-                                      Edit
-                                    </Button>
-                                    <Button size="small" variant="ghost" icon={Wrench} onClick={() => show('Maintenance', row)}>
-                                      Maintenance
-                                    </Button>
-                                    <Button size="small" variant="ghost" icon={AlertTriangle} onClick={() => show('Breakdown', row)}>
-                                      Breakdown
-                                    </Button>
-                                  </>
+                              </td>
+                              <td data-label="Category / location">
+                                {row.category}
+                                <span className="table-subtext">{row.location}</span>
+                              </td>
+                              <td data-label="Registry">{row.status}</td>
+                              <td data-label="Operational status">
+                                <span className="mo-status">
+                                  <i style={{ background: colors[summary.state] }} />
+                                  {summary.state}
+                                </span>
+                                {summary.openBreakdown && (
+                                  <span className="table-subtext">Open breakdown</span>
                                 )}
-                              </ActionMenu>
-                            </td>
-                          </tr>
-                        ))}
+                              </td>
+                              <td data-label="Next service">{summary.next || '—'}</td>
+                              <td data-label="Actions">
+                                <ActionMenu accessibleLabel={'Actions for ' + row.name}>
+                                  <Button
+                                    size="small"
+                                    variant="ghost"
+                                    icon={Eye}
+                                    onClick={() => show('Details', row)}
+                                  >
+                                    View profile
+                                  </Button>
+                                  {write && (
+                                    <>
+                                      <Button
+                                        size="small"
+                                        variant="ghost"
+                                        icon={Pencil}
+                                        onClick={() => show('Machine', row)}
+                                      >
+                                        Edit
+                                      </Button>
+                                      <Button
+                                        size="small"
+                                        variant="ghost"
+                                        icon={Wrench}
+                                        onClick={() => show('Maintenance', row)}
+                                      >
+                                        Maintenance
+                                      </Button>
+                                      <Button
+                                        size="small"
+                                        variant="ghost"
+                                        icon={AlertTriangle}
+                                        onClick={() => show('Breakdown', row)}
+                                      >
+                                        Breakdown
+                                      </Button>
+                                    </>
+                                  )}
+                                </ActionMenu>
+                              </td>
+                            </tr>
+                          )
+                        })}
                       </tbody>
                     </table>
                   </TableWrap>
@@ -537,57 +558,124 @@ function MachineContent({
             </>
           ) : (
             <>
-              <Select value={filters.status || ''} onChange={(ev) => setFilters({ status: ev.target.value })}>
-                <option value="">All statuses</option>
-                {choices(
-                  section === 'Maintenance'
-                    ? ['Upcoming', 'Overdue', 'Completed']
-                    : ['Open', 'In Progress', 'Fixed'],
-                )}
-              </Select>
-              {events
-                .filter((event) => event.kind + 's' === section || event.kind === section)
-                .map((event) => {
-                  const machine = rows.find((row) => row.id === event.machine_id)
-                  const state =
-                    event.kind === 'Maintenance'
-                      ? event.completed.slice(0, 10) < today
-                        ? 'Overdue'
-                        : 'Upcoming'
-                      : event.status
-                  if (filters.status && filters.status !== state && filters.status !== 'Completed')
-                    return null
-                  if (
-                    event.kind === 'Maintenance' &&
-                    filters.status &&
-                    filters.status !== 'Completed' &&
-                    nextServices.get(event.machine_id)?.id !== event.id
+              <SectionTitle
+                title={section + ' (' + total + ')'}
+                actions={
+                  write && (
+                    <Button icon={Plus} onClick={() => show(maintenance ? 'Maintenance' : 'Breakdown')}>
+                      {maintenance ? 'Add Maintenance' : 'Add Breakdown'}
+                    </Button>
                   )
-                    return null
-                  return (
-                    <Card key={event.id}>
-                      <strong>
-                        {machine?.name} · {state}
-                      </strong>
-                      <p>
-                        {event.started} → {event.completed} · {event.provider} · {event.description} · LKR{' '}
-                        {event.cost}
-                      </p>
-                      {write && (
-                        <Button
-                          size="small"
-                          variant="ghost"
-                          icon={Pencil}
-                          onClick={() =>
-                            show(event.kind === 'Maintenance' ? 'Maintenance' : 'Breakdown', machine, event)
-                          }
-                        >
-                          Edit
-                        </Button>
-                      )}
-                    </Card>
-                  )
-                })}
+                }
+              />
+              <div className="toolbar">
+                <Select
+                  aria-label="Record status"
+                  value={filters.status || ''}
+                  onChange={(ev) => {
+                    setFilters({ status: ev.target.value })
+                    setRegistryPage(1)
+                  }}
+                >
+                  <option value="">All statuses</option>
+                  {choices(
+                    maintenance ? ['Upcoming', 'Overdue', 'Completed'] : ['Open', 'In Progress', 'Fixed'],
+                  )}
+                </Select>
+              </div>
+              {serviceRows.length ? (
+                <>
+                  <TableWrap layout="records">
+                    <table>
+                      <thead>
+                        <tr>
+                          {[
+                            'Machine',
+                            maintenance ? 'Last service' : 'Breakdown time',
+                            maintenance ? 'Next service' : 'Fixed at',
+                            maintenance ? 'Serviced by' : 'Repaired by',
+                            maintenance ? 'Work performed' : 'Reason',
+                            'Cost',
+                            'Status',
+                            ...(write ? ['Actions'] : []),
+                          ].map((label) => (
+                            <th key={label}>{label}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {serviceRows
+                          .slice((currentPage - 1) * 20, currentPage * 20)
+                          .map(({ event, machine, state }) => (
+                            <tr key={event.id}>
+                              <td data-label="Machine">
+                                {machine && (
+                                  <button className="mo-link" onClick={() => show('Details', machine)}>
+                                    {machine.name} - {machine.location}
+                                  </button>
+                                )}
+                              </td>
+                              <td data-label={maintenance ? 'Last service' : 'Breakdown time'}>
+                                {event.started.replace('T', ' ').slice(0, maintenance ? 10 : 16)}
+                              </td>
+                              <td data-label={maintenance ? 'Next service' : 'Fixed at'}>
+                                {event.completed?.replace('T', ' ').slice(0, maintenance ? 10 : 16) || '—'}
+                              </td>
+                              <td data-label={maintenance ? 'Serviced by' : 'Repaired by'}>
+                                {event.provider || '—'}
+                              </td>
+                              <td data-label={maintenance ? 'Work performed' : 'Reason'}>
+                                {event.description}
+                              </td>
+                              <td data-label="Cost">{money(event.cost)}</td>
+                              <td data-label="Status">
+                                <Badge
+                                  tone={
+                                    state === 'Open' || state === 'Overdue'
+                                      ? 'danger'
+                                      : state === 'In Progress'
+                                        ? 'warning'
+                                        : state === 'Upcoming'
+                                          ? 'info'
+                                          : 'success'
+                                  }
+                                >
+                                  {state}
+                                </Badge>
+                              </td>
+                              {write && (
+                                <td data-label="Actions">
+                                  <Button
+                                    size="small"
+                                    variant="ghost"
+                                    icon={Pencil}
+                                    onClick={() =>
+                                      show(maintenance ? 'Maintenance' : 'Breakdown', machine, event)
+                                    }
+                                  >
+                                    Edit
+                                  </Button>
+                                </td>
+                              )}
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </TableWrap>
+                  <Pagination
+                    page={currentPage}
+                    pages={Math.ceil(total / 20)}
+                    total={total}
+                    onChange={setRegistryPage}
+                  />
+                </>
+              ) : (
+                <EmptyState
+                  message={
+                    'No ' + (maintenance ? 'maintenance records' : 'breakdowns') + ' in this selection.'
+                  }
+                />
+              )}
             </>
           )}
         </Card>
@@ -596,7 +684,14 @@ function MachineContent({
         <Dialog
           open
           size={mode === 'Details' ? 'large' : 'medium'}
-          title={mode === 'Details' ? m!.name : ((m && mode === 'Machine') || e ? 'Edit ' : 'Add ') + mode}
+          title={
+            mode === 'Details'
+              ? m!.name
+              : mode === 'Machine' && !m
+                ? 'Add New Machine'
+                : ((m && mode === 'Machine') || e ? 'Edit ' : 'Add ') + mode
+          }
+          closeDisabled={busy}
           onClose={() => setDialog(undefined)}
         >
           {mode === 'Details' ? (
@@ -616,50 +711,78 @@ function MachineContent({
             >
               {mode === 'Machine' ? (
                 <>
-                  <OptionField
+                  <MachineChoice
                     company={company}
                     field="machine_category"
                     value={group}
                     change={(v) => {
                       setGroup(v)
+                      if (!m) setCustomName(false)
                       setKind('')
                     }}
                   />
-                  <OptionField
+                  <MachineChoice
+                    key={group}
                     company={company}
                     field="machine_type"
                     parent={group}
                     value={kind}
-                    change={setKind}
+                    change={(v) => {
+                      setKind(v)
+                      if (!m) setCustomName(false)
+                    }}
                   />
-                  <Field label="Machine name" required hint="Automatic numbering is confirmed on save.">
-                    <Input
-                      required
-                      maxLength={100}
-                      name="name"
-                      value={customName ? typedName : suggestedName}
-                      onChange={(ev) => {
-                        setCustomName(true)
-                        setTypedName(ev.target.value)
-                      }}
-                    />
-                  </Field>
-                  <Button type="button" onClick={() => setCustomName(false)}>
-                    Use suggested name
-                  </Button>
-                  <OptionField company={company} field="location" value={location} change={setLocation} />
+                  <div className="mo-choice">
+                    <Field label="Machine name" required hint="Automatic numbering is confirmed on save.">
+                      <Input
+                        required
+                        maxLength={100}
+                        name="name"
+                        value={customName ? typedName : suggestedName}
+                        onChange={(ev) => {
+                          setCustomName(true)
+                          setTypedName(ev.target.value)
+                        }}
+                      />
+                    </Field>
+                    {!m && customName && suggestedName && (
+                      <Button type="button" size="small" variant="ghost" onClick={() => setCustomName(false)}>
+                        Use suggested name
+                      </Button>
+                    )}
+                  </div>
+                  <MachineChoice company={company} field="location" value={location} change={setLocation} />
                   <Field
-                    label="Registry status"
-                    hint={m?.operational_state ? 'Use the board to change operational status.' : undefined}
+                    label="Status"
+                    required
+                    hint={
+                      m?.operational_state &&
+                      ['Breakdown', 'Maintenance', 'Testing'].includes(m.operational_state)
+                        ? 'Complete the board repair and inspection before activation.'
+                        : undefined
+                    }
                   >
-                    <Select name="status" defaultValue={m?.status || 'Active'}>
-                      {choices(
-                        m?.operational_state && m.operational_state !== 'Idle'
-                          ? m.status === 'Inactive' && m.operational_state !== 'Decommissioned'
-                            ? ['Inactive', 'Under Repair']
-                            : [m.status]
-                          : ['Active', 'Inactive', 'Under Repair'],
-                      )}
+                    <Select required name="status" defaultValue={m?.status || 'Active'}>
+                      {['Active', 'Inactive', 'Under Repair'].map((value) => (
+                        <option
+                          key={value}
+                          disabled={
+                            m?.operational_state === 'Decommissioned'
+                              ? value !== 'Inactive'
+                              : value === 'Active' &&
+                                !!m &&
+                                (['Breakdown', 'Maintenance', 'Testing'].includes(
+                                  m.operational_state || '',
+                                ) ||
+                                  events.some(
+                                    (e) =>
+                                      e.machine_id === m.id && e.kind === 'Breakdown' && e.status !== 'Fixed',
+                                  ))
+                          }
+                        >
+                          {value}
+                        </option>
+                      ))}
                     </Select>
                   </Field>
                   <OptionField company={company} field="model" value={model} change={setModel} />
@@ -671,14 +794,14 @@ function MachineContent({
                 </>
               ) : (
                 <>
-                  <Field label="Machine">
+                  <Field label="Machine" required>
                     <Select required name="machine_id" defaultValue={m?.id}>
                       <option value="">Select machine</option>
                       {rows
                         .filter((row) => !m || m.id === row.id)
                         .map((row) => (
                           <option key={row.id} value={row.id}>
-                            {row.name}
+                            {row.name} - {row.location}
                           </option>
                         ))}
                     </Select>
@@ -686,9 +809,10 @@ function MachineContent({
                   {mode === 'Breakdown' && (
                     <Field
                       label="Status"
-                      hint="For an operational machine, report a new outage using Change status on the board."
+                      required
+                      hint="Open repairs hold an active machine out of production until the last breakdown is fixed."
                     >
-                      <Select value={status} onChange={(ev) => setStatus(ev.target.value)}>
+                      <Select required value={status} onChange={(ev) => setStatus(ev.target.value)}>
                         {choices(['Open', 'In Progress', 'Fixed'])}
                       </Select>
                     </Field>
@@ -708,9 +832,15 @@ function MachineContent({
                       mode === 'Maintenance' ? 'date' : 'datetime-local',
                       true,
                     )}
-                  {input('Service provider', 'provider', e?.provider, 'text', mode === 'Maintenance')}
                   {input(
-                    mode === 'Maintenance' ? 'Work performed' : 'Reason',
+                    mode === 'Maintenance' ? 'Serviced by' : 'Repaired by',
+                    'provider',
+                    e?.provider,
+                    'text',
+                    mode === 'Maintenance' || status === 'Fixed',
+                  )}
+                  {input(
+                    mode === 'Maintenance' ? 'Work performed' : 'Breakdown reason',
                     'description',
                     e?.description,
                     'text',
@@ -720,7 +850,7 @@ function MachineContent({
                 </>
               )}
               {error && <p role="alert">{error}</p>}
-              <Button type="button" variant="secondary" onClick={() => setDialog(undefined)}>
+              <Button type="button" variant="secondary" disabled={busy} onClick={() => setDialog(undefined)}>
                 Cancel
               </Button>
               <Button type="submit" disabled={busy}>
@@ -890,18 +1020,26 @@ function History({
             '',
             'Maintenance',
             'Breakdown',
+            'Production',
+            'Conversion',
             'Inspection',
             'Expenses',
             'Ticket',
             'Parts',
             'Documents',
-            'Production',
-            'Conversion',
             'Testing',
             'Operational',
             'Idle',
             'Decommissioned',
-          ].map((value) => ({ value, label: value || 'Activity' }))}
+          ].map((value) => ({
+            value,
+            label:
+              value === 'Production'
+                ? 'Production Runs'
+                : value === 'Conversion'
+                  ? 'Conversions'
+                  : value || 'Activity',
+          }))}
         />
         <div className="toolbar">
           <Field label="From">

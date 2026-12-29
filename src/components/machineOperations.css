@@ -1,4 +1,4 @@
-.machine-workspace.page-stack,
+.production-master.page-stack,
 .mo,
 .mo-report,
 .mo-profile {
@@ -6,28 +6,22 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
-.machine-workspace .page-header h1 {
+.production-master .page-header h1 {
   font-size: clamp(1.6rem, 2.2vw, 2rem);
   margin-bottom: 4px;
 }
-.machine-workspace > .tabs,
+.production-master > .tabs,
 .mo > .tabs {
   flex-wrap: nowrap;
   overflow-x: auto;
   scrollbar-width: thin;
 }
-.machine-workspace .tabs__item,
+.production-master .tabs__item,
 .mo .tabs__item {
   white-space: nowrap;
   flex-shrink: 0;
 }
-.machine-workspace > .tabs[aria-label='Master'] {
-  width: fit-content;
-  background: transparent;
-  border: 0;
-  padding: 0;
-}
-.machine-workspace .tabs__item--active {
+.production-master .tabs__item--active {
   color: var(--primary);
 }
 .mo .section-title,
@@ -368,7 +362,7 @@
   .mo-legend button {
     padding: 6px 4px;
   }
-  .machine-workspace.page-stack,
+  .production-master.page-stack,
   .mo {
     gap: 12px;
   }
@@ -474,5 +468,50 @@
   }
   .mo-board .mo-machine .button {
     padding-inline: 7px;
+  }
+}
+.production-master {
+  container-type: inline-size;
+}
+.production-master .attendance-heading .row-actions {
+  margin-left: auto;
+}
+.mo-choice {
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+.mo-registry > .tabs {
+  overflow-x: auto;
+  flex-wrap: nowrap;
+}
+.mo-registry > .tabs .tabs__item {
+  flex-shrink: 0;
+}
+@container (max-width:820px) {
+  .master-subnav .button {
+    display: none;
+  }
+  .master-subnav .input.attendance-mobile {
+    display: block;
+  }
+}
+@container (max-width:570px) {
+  .production-master .attendance-heading .row-actions {
+    margin-left: 0;
+  }
+}
+
+@container (max-width:570px) {
+  .mo-registry > .tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .mo-registry > .tabs .tabs__item {
+    padding: 5px 2px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.25;
   }
 }

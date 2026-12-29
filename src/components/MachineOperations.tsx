@@ -3,7 +3,6 @@ import {
   Plus,
   Eye,
   Pencil,
-  PowerOff,
   ArrowRightLeft,
   SlidersHorizontal,
   CircleCheck,
@@ -14,14 +13,10 @@ import {
   Clock3,
   ListChecks,
   CalendarClock,
-  BarChart3,
-  CalendarDays,
-  Columns3,
-  LayoutDashboard,
-  List,
   Ticket,
 } from 'lucide-react'
 import { useMaster } from '../lib/productionMaster'
+import { MasterNavigation } from './MasterNavigation'
 import { MachineCalendar } from './MachineCalendar'
 import { ActionMenu } from './ActionMenu'
 import { money } from '../lib/format'
@@ -53,22 +48,23 @@ import {
   SectionTitle,
   Select,
   TableWrap,
-  Tabs,
   Pagination,
   Input,
 } from './UI'
 import { MachineCommand, type Command } from './MachineCommand'
 import './machineOperations.css'
 
+const records = ['Machine List', 'Maintenance', 'Breakdowns'] as const
+export type MachineRecordSection = (typeof records)[number]
 const views = [
+  ...records,
   'Overview',
   'Machine Board',
-  'Machine Registry',
   'Maintenance Tickets',
   'Maintenance Calendar',
   'Analytics and Reports',
-]
-const icons = [LayoutDashboard, Columns3, List, Ticket, CalendarDays, BarChart3]
+] as const
+type MachineView = (typeof views)[number]
 function statusDuration(ms: number) {
   return ms < 86400000
     ? duration(ms)
@@ -233,6 +229,7 @@ type Props = {
   preview?: ReactNode
   children: ReactNode
   add: () => void
+  onRecords?: (section: MachineRecordSection) => void
 }
 export function MachineOperations({
   company,
@@ -245,9 +242,10 @@ export function MachineOperations({
   sample,
   preview,
   add,
+  onRecords,
 }: Props) {
   const activity = useMaster<Activity>(company, '/machine-activity', !sample)
-  const [view, setView] = useState(views[0]!)
+  const [view, setView] = useState<MachineView>(onRecords ? 'Machine List' : 'Overview')
   const [filters, setFilters] = useState<Record<string, string>>({})
   const [expanded, setExpanded] = useState(false)
   const [sort, setSort] = useState('Name')
@@ -267,7 +265,7 @@ export function MachineOperations({
   const all = machines.map((m) =>
     summarize(m, activityByMachine.get(m.id) ?? [], servicesByMachine.get(m.id) ?? [], now),
   )
-  const ticketView = view === views[4] || view === views[3]
+  const ticketView = view === 'Maintenance Calendar' || view === 'Maintenance Tickets'
   const rows = all
     .filter((r) => matches(r, ticketView ? { ...filters, technician: '', priority: '' } : filters))
     .sort((a, b) =>
@@ -278,16 +276,18 @@ export function MachineOperations({
           : (b.log[0]?.recorded_at || '').localeCompare(a.log[0]?.recorded_at || ''),
     )
   const { count, readiness, current, pending: tasks, overdue } = metrics(rows)
-  const overview = view === views[0]
+  const overview = view === 'Overview'
   const activeFilters = Object.values(filters).filter(Boolean)
-  const calendar = view === views[4]
-  const registry = view === views[2]
-  const board = view === views[1]
+  const calendar = view === 'Maintenance Calendar'
+  const registry = records.some((section) => section === view)
+  const board = view === 'Machine Board'
   const filter = (key: string, value: string) => {
     setFilters({ ...filters, [key]: value })
     setPage(1)
   }
-  const changeView = (v: string) => {
+  const changeView = (v: MachineView) => {
+    const section = records.find((item) => item === v)
+    if (section) onRecords?.(section)
     setView(v)
     setPage(1)
     setSaved(false)
@@ -313,28 +313,30 @@ export function MachineOperations({
       <div className="row-actions">
         <ActionMenu accessibleLabel={'Actions for ' + r.name}>
           {viewProfile}
+          {r.openBreakdown && onRecords ? (
+            <Button size="small" variant="ghost" icon={Wrench} onClick={() => changeView('Breakdowns')}>
+              Review breakdowns
+            </Button>
+          ) : (
+            r.state === r.reported && (
+              <Button
+                size="small"
+                variant="ghost"
+                icon={ArrowRightLeft}
+                onClick={() => setCommand({ row: r, mode: 'Change status' })}
+              >
+                Change status
+              </Button>
+            )
+          )}
           <Button
             size="small"
             variant="ghost"
-            icon={ArrowRightLeft}
-            onClick={() => setCommand({ row: r, mode: 'Change status' })}
+            icon={Ticket}
+            onClick={() => setCommand({ row: r, mode: 'New ticket' })}
           >
-            Change status
-          </Button>
-          <Button size="small" variant="ghost" icon={Ticket} onClick={() => setCommand({ row: r, mode: 'New ticket' })}>
             New ticket
           </Button>
-          {admin && (
-            <Button
-              size="small"
-              variant="ghost"
-              className="mo-decommission"
-              icon={PowerOff}
-              onClick={() => setCommand({ row: r, mode: 'Decommission' })}
-            >
-              Decommission
-            </Button>
-          )}
         </ActionMenu>
       </div>
     )
@@ -353,12 +355,19 @@ export function MachineOperations({
           {r.name}
         </button>
         <span>{r.category}</span>
-        {r.state === 'Unknown' && <span>Registry · {r.status}</span>}
+        {(r.state === 'Unknown' || r.status !== 'Active') && <span>Registry · {r.status}</span>}
         <b className={'mo-status' + (critical ? ' mo-critical' : '')}>
           <i style={{ background: colors[r.state] }} />
-          {r.state} {r.active && '· ' + statusDuration(now - Date.parse(r.active.recorded_at))}
+          {r.state}{' '}
+          {r.state === r.reported &&
+            r.active &&
+            '· ' + statusDuration(now - Date.parse(r.active.recorded_at))}
         </b>
-        {info?.reason && <span>{info.reason}</span>}
+        {r.openBreakdown ? (
+          <span>{r.openBreakdown.description}</span>
+        ) : (
+          info?.reason && <span>{info.reason}</span>
+        )}
         {r.overdue > 0 && <strong className="mo-overdue">{r.overdue} overdue</strong>}
         {info?.expected && <span>Expected · {stamp(info.expected)}</span>}
         {info?.requirements && <span>Check · {info.requirements}</span>}
@@ -395,7 +404,7 @@ export function MachineOperations({
   ] as const
   const drill = (key: string, value: string) => {
     if (key) filter(key, value)
-    changeView(views[1]!)
+    changeView('Machine Board')
   }
   const attention = rows
     .filter((r) => r.isDown || r.overdue)
@@ -451,27 +460,26 @@ export function MachineOperations({
   )
   return (
     <div className="mo">
-      <Tabs
-        ariaLabel="Machine operations"
-        value={view}
-        onChange={changeView}
-        items={views.map((value, i) => ({ value, label: value, icon: icons[i] }))}
-      />
-      <SectionTitle
-        title={overview ? 'Machine summary' : registry ? 'Equipment records' : view}
-        description={sample ? 'Sample data · 5 machines · Read only' : 'Manual reports · Asia/Colombo'}
-        actions={
-          <div className="row-actions">
-            {overview && filterButton}
-            {preview}
-            {write && (
-              <Button icon={Plus} onClick={add}>
-                New machine
-              </Button>
-            )}
-          </div>
-        }
-      />
+      <header className="attendance-heading">
+        <h2>Machines</h2>
+        {sample && <small>Sample data · 5 machines · Read only</small>}
+        <div className="row-actions">
+          {preview}
+          {write && (
+            <Button icon={Plus} onClick={add}>
+              Add New Machine
+            </Button>
+          )}
+        </div>
+      </header>
+      <MasterNavigation secondary label="Machine sections" items={views} value={view} onChange={changeView} />
+      {!registry && (
+        <SectionTitle
+          title={overview ? 'Machine summary' : view}
+          description="Manual reports · Asia/Colombo"
+          actions={overview && filterButton}
+        />
+      )}
       {saved && <p role="status">Machine activity saved.</p>}
       {registry ? (
         children
@@ -581,7 +589,7 @@ export function MachineOperations({
               }
               title={all.length ? 'No matching machines' : 'No machines yet'}
             />
-          ) : view === views[0] ? (
+          ) : view === 'Overview' ? (
             <>
               <Card className="mo-summary">
                 <SectionTitle
@@ -629,7 +637,7 @@ export function MachineOperations({
               <SectionTitle
                 title={'Needs attention (' + attention.length + ')'}
                 actions={
-                  <Button variant="secondary" size="small" onClick={() => changeView(views[1]!)}>
+                  <Button variant="secondary" size="small" onClick={() => changeView('Machine Board')}>
                     Open board
                   </Button>
                 }
@@ -698,7 +706,7 @@ export function MachineOperations({
                 </div>
               )}
             </>
-          ) : view === views[5] ? (
+          ) : view === 'Analytics and Reports' ? (
             <Card className="mo-report">
               <Reports rows={rows} now={now} />
             </Card>

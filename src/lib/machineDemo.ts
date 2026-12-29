@@ -5,13 +5,13 @@ export function machineDemo(now: number) {
   const activity: Activity[] = []
   const machines: Machine[] = []
   const hour = 3600000
-  function add(name: string, kind: string, location: string, state: string) {
+  function add(name: string, kind: string, location: string, state: string, category = 'Production') {
     const id = 'MC-00' + (machines.length + 1)
     machines.push({
       id,
       name,
       kind,
-      category: 'Production',
+      category,
       location,
       operational_state: state,
       status: ['Breakdown', 'Testing', 'Maintenance'].includes(state) ? 'Under Repair' : 'Active',
@@ -44,7 +44,7 @@ export function machineDemo(now: number) {
     record(960, 'Operational', { note: 'Initial inspection passed' })
     return record
   }
-  const press = add('Injection Moulding 01', 'Injection moulding', 'Line A', 'Operational')
+  const press = add('Injection Molding Machine 01', 'Injection Molding Machine', 'Block A', 'Operational')
   press(
     32,
     null,
@@ -58,13 +58,13 @@ export function machineDemo(now: number) {
     },
     'Open',
   )
-  const compressor = add('Air Compressor', 'Compressor', 'Line B', 'Breakdown')
-  compressor(3, 'Breakdown', {
+  const crusher = add('Crusher Machine 01', 'Crusher Machine', 'Block B', 'Breakdown', 'Conversions')
+  crusher(3, 'Breakdown', {
     note: 'Motor stopped during startup',
     reason: 'Motor failure',
     priority: 'Critical',
   })
-  compressor(
+  crusher(
     2,
     null,
     {
@@ -76,11 +76,11 @@ export function machineDemo(now: number) {
     },
     'Open',
   )
-  const hydraulic = add('Hydraulic Press', 'Press', 'Line B', 'Maintenance')
-  const test = add('Cooling Tower', 'Cooling', 'Line C', 'Testing')
-  for (const record of [hydraulic, test]) {
-    const technician = record === hydraulic ? 'Kasun' : 'Nimal'
-    const title = record === hydraulic ? 'Replace bearing' : 'Inspect fan drive'
+  const packing = add('Packing Machine 01', 'Packing Machine', 'Block C', 'Maintenance')
+  const test = add('Assembly Machine 01', 'Assembly Machine', 'Block D', 'Testing')
+  for (const record of [packing, test]) {
+    const technician = record === packing ? 'Kasun' : 'Nimal'
+    const title = record === packing ? 'Replace bearing' : 'Inspect fan drive'
     const task = { title, kind: 'Corrective', priority: 'High', due: day(now - 24 * hour) }
     record(54, 'Breakdown', { note: title, reason: 'Excessive vibration', priority: 'High' })
     record(53, null, { ...task, note: title }, 'Open')
@@ -104,6 +104,12 @@ export function machineDemo(now: number) {
       )
     }
   }
-  add('Granulator', 'Granulator', 'Line A', 'Idle')(8, 'Idle', { note: 'Awaiting production' })
+  add(
+    'Grinder Machine 01',
+    'Grinder Machine',
+    'Block E',
+    'Idle',
+    'Conversions',
+  )(8, 'Idle', { note: 'Awaiting production' })
   return { machines, activity }
 }

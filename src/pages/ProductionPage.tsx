@@ -1,4 +1,5 @@
 import {useMaster} from '../lib/productionMaster'
+import {MasterNavigation} from '../components/MasterNavigation'
 import {MasterSettings} from '../components/ProductionOptions'
 import {ProgressMetric} from '../components/Metrics'
 import {Machines, MachineSelect, ProductPicker} from '../components/MachineMaster'
@@ -158,7 +159,7 @@ export function ProductionPage({company,year,permissions}: {company:string; year
   const asOf = localIsoDate().startsWith(year+'-') ? localIsoDate() : period.to_date
   const toast = useToast()
   const queryClient = useQueryClient()
-  const [master, setMaster] = useState<'products' | 'machines' | 'settings'>('products')
+  const [master, setMaster] = useState<'Products' | 'Machines' | 'Master Settings'>('Products')
   const [category, setCategory] = useState('')
   const [active, setActive] = useState('')
   const [tab, setTab] = useState<ProductionTab>('dashboard')
@@ -213,7 +214,7 @@ export function ProductionPage({company,year,permissions}: {company:string; year
     queryFn: ({ signal }) => api.list<ProductionRun>('/production', { ...period, page, page_size: pageSize, q: search }, signal),
     enabled: tab === 'runs',
   })
-  const catalogue = useMaster<InventoryItem>(company, '/products', tab === 'products' && master === 'products')
+  const catalogue = useMaster<InventoryItem>(company, '/products', tab === 'products' && master === 'Products')
   const filtered = (catalogue.data ?? []).filter(
     (item) =>
       (!category || category === (item.product_category || 'Unclassified')) &&
@@ -312,10 +313,11 @@ export function ProductionPage({company,year,permissions}: {company:string; year
   const openRate = (record?: PieceworkRate) => { setEditingRate(record ?? null); setRateOpen(true) }
   const openRun = (record?: ProductionRun, product?: InventoryItem) => { setEditingRun(record ?? null); setProductionProduct(product ?? null); setRunOpen(true) }
 
-  const machineView = tab === 'products' && master === 'machines'
+  const inMaster = tab === 'products'
+  const machineView = tab === 'products' && master === 'Machines'
   return (
-    <div className={machineView ? 'page-stack machine-workspace' : 'page-stack'}>
-      {machineView ? <PageHeader title="Machine operations" description="Monitor equipment, plan maintenance and review repairs." /> : <PageHeader eyebrow="Manufacturing operations" title="Production & conversion" description="Control the finished-product master, material procurement, conversion labor, piecework rates, and production." actions={production && <div className="row-actions"><Button variant="secondary" icon={Boxes} onClick={() => { setEditingProduct(null); setProductOpen(true) }}>Add New Product</Button><Button icon={Plus} onClick={() => openRun()}>Record production</Button></div>} />}
+    <div className={inMaster ? 'page-stack production-master' : 'page-stack'}>
+      {inMaster ? <PageHeader title="Production & conversion" description="Manage products, machines and production settings." /> : <PageHeader eyebrow="Manufacturing operations" title="Production & conversion" description="Control the finished-product master, material procurement, conversion labor, piecework rates, and production." actions={production && <div className="row-actions"><Button variant="secondary" icon={Boxes} onClick={() => { setEditingProduct(null); setProductOpen(true) }}>Add New Product</Button><Button icon={Plus} onClick={() => openRun()}>Record production</Button></div>} />}
       <Tabs value={tab} onChange={(value) => { setTab(value); setPage(1); setSearch(''); setCategory(''); setActive('') }} ariaLabel="Production sections" items={[
         { value: 'dashboard', label: 'Dashboard', icon: Gauge },
         { value: 'products', label: 'Master', icon: Boxes },
@@ -327,25 +329,16 @@ export function ProductionPage({company,year,permissions}: {company:string; year
       ]} />
 
       {tab === 'dashboard' ? summaryQuery.isLoading ? <LoadingState label="Calculating manufacturing position…" /> : summaryQuery.isError ? <ErrorState error={summaryQuery.error} onRetry={() => void summaryQuery.refetch()} /> : summaryQuery.data ? <ProductionDashboard summary={summaryQuery.data} /> : null : null}
-      {tab === 'products' && (
-        <Tabs
-          ariaLabel="Master"
-          value={master}
-          onChange={(value) => {
-            setMaster(value)
-            setPage(1)
-            setSearch('')
-          }}
-          items={[
-            { value: 'products', label: 'Products', icon: Boxes },
-            { value: 'machines', label: 'Machines', icon: Settings2 },
-            { value: 'settings', label: 'Master Settings', icon: Settings2 },
-          ]}
-        />
-      )}
-      {tab === 'products' && master === 'settings' && <MasterSettings key={company} company={company} write={production} />}
+      {inMaster && <>
+        <header className="attendance-heading">
+          <h2>Master</h2>
+        </header>
+        <MasterNavigation label="Master" items={['Products','Machines','Master Settings'] as const} value={master}
+          onChange={value=>{setMaster(value);setPage(1);setSearch('')}}/>
+      </>}
+      {tab === 'products' && master === 'Master Settings' && <MasterSettings key={company} company={company} write={production} />}
       {machineView && <Machines key={company} company={company} write={production} admin={permissions.includes('system.admin')} />}
-      {tab === 'products' && master === 'products' && (
+      {tab === 'products' && master === 'Products' && (
         <div className="toolbar">
           {['', ...new Set(catalogue.data?.map(p => p.product_category || 'Unclassified'))].slice(0,5).map((c) => (
             <Button
@@ -387,7 +380,7 @@ export function ProductionPage({company,year,permissions}: {company:string; year
           </Select>
         </div>
       )}
-      {tab === 'products' && master==='products' ? <ProductList canWrite={production} query={productsQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => { setEditingProduct(null); setProductOpen(true) }} onEdit={(product) => { setEditingProduct(product); setProductOpen(true) }} onDelete={setDeletingProduct} onProduce={(product) => openRun(undefined, product)} /> : null}
+      {tab === 'products' && master === 'Products' ? <ProductList canWrite={production} query={productsQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => { setEditingProduct(null); setProductOpen(true) }} onEdit={(product) => { setEditingProduct(product); setProductOpen(true) }} onDelete={setDeletingProduct} onProduce={(product) => openRun(undefined, product)} /> : null}
       {tab === 'purchases' ? <PurchaseList canWrite={inventory} query={purchasesQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openPurchase()} onAddRate={() => openBulkRate()} onEdit={openPurchase} onInvoice={(record) => setInvoicePurchaseId(record.id)} onReverse={(record) => setReverseTarget({ type: 'rm-purchases', id: record.id, reference: record.invoice_no ?? record.reference_no ?? record.id })} /> : null}
       {tab === 'bulk-rates' ? <BulkRateList canWrite={inventory} query={bulkRatesQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openBulkRate()} onEdit={openBulkRate} onDeactivate={setDeactivatingBulkRate} /> : null}
       {tab === 'conversions' ? <ConversionList canWrite={inventory} canSetRates={rates} query={conversionsQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openConversion()} onAddType={() => setConversionTypeOpen(true)} onAddRate={() => openRate()} onEdit={openConversion} onReverse={(record) => setReverseTarget({ type: 'conversions', id: record.id, reference: record.reference_no ?? record.id })} /> : null}

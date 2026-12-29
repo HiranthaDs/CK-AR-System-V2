@@ -19,6 +19,7 @@ export const keyOf=(s:string)=>s.trim().replace(/\s+/g,' ').toLowerCase()
 export const useOptions=(company:string)=>useMaster<Option>(company,path)
 const parentOf=(field:Kind)=>field==='machine_type'?'machine_category':field==='product_type'?'product_category':null
 export function eligible(rows:Option[],category:string,kind:string,conversion:boolean){
+  if (conversion ? keyOf(category)!=='conversions' : keyOf(category)!=='production'||keyOf(kind)!=='injection molding machine') return false
   return rows.some(o=>o.active && o.field==='machine_category' && keyOf(o.label)===keyOf(category)) &&
     rows.some(o=>o.active && o.field==='machine_type' && keyOf(o.parent)===keyOf(category) &&
       keyOf(o.label)===keyOf(kind) && (conversion?o.conversion:o.production))
@@ -32,8 +33,10 @@ function OptionEditor({company,field,parent,initial='',record,close,done}:Scope 
   const [production,setProduction]=useState(record?.production??false)
   const [conversion,setConversion]=useState(record?.conversion??(field==='machine_type' && keyOf(parent)==='conversions'))
   const [active,setActive]=useState(record?.active??true)
+  const canRun=keyOf(parent)==='production'&&keyOf(label)==='injection molding machine'
+  const canConvert=keyOf(parent)==='conversions'
   const save=useMutation({
-    mutationFn:()=>api.post<{label:string}>(path,{option_id:record?.id,field,parent,label:label.trim().replace(/\s+/g,' '),active,production,conversion}),
+    mutationFn:()=>api.post<{label:string}>(path,{option_id:record?.id,field,parent,label:label.trim().replace(/\s+/g,' '),active,production:canRun&&production,conversion:canConvert&&conversion}),
     onSuccess:async result=>{
       await cache.invalidateQueries({queryKey:['master',company,path]})
       done(result.label)
@@ -44,9 +47,9 @@ function OptionEditor({company,field,parent,initial='',record,close,done}:Scope 
     <legend>{record?'Edit':'Add new'} {labels[field].toLowerCase()} {parent && ' · '+parent}</legend>
     <Field label="Option name"><Input autoFocus maxLength={100} value={label} onChange={e=>setLabel(e.target.value)} /></Field>
     {field==='machine_type' && <div className="toolbar">
-      <label><input type="checkbox" checked={production} onChange={e=>setProduction(e.target.checked)} /> Production</label>
-      <label><input type="checkbox" checked={conversion} onChange={e=>setConversion(e.target.checked)} /> Conversion</label>
-      {!production&&!conversion&&<small>Available for maintenance only. Select an operation to allow posting.</small>}
+      <label><input type="checkbox" disabled={!canRun} checked={canRun&&production} onChange={e=>setProduction(e.target.checked)} /> Production</label>
+      <label><input type="checkbox" disabled={!canConvert} checked={canConvert&&conversion} onChange={e=>setConversion(e.target.checked)} /> Conversion</label>
+      {!canRun&&!canConvert&&<small>Only Production injection molding machines and Conversions machines can be posted.</small>}
     </div>}
     {record && <label><input type="checkbox" checked={active} onChange={e=>setActive(e.target.checked)} /> Active</label>}
     {save.error && <span role="alert" className="field__error">{save.error.message}</span>}
@@ -55,6 +58,37 @@ function OptionEditor({company,field,parent,initial='',record,close,done}:Scope 
       <Button type="button" size="small" variant="ghost" onClick={close}>Cancel</Button>
     </div>
   </fieldset>
+}
+
+// Manual labels are captured transactionally by the existing machine save trigger.
+export function MachineChoice({field,parent='',value,change,company}:Omit<Scope,'field'|'parent'> & {
+  field:'machine_category'|'machine_type'|'location';parent?:string;value:string;change:(v:string)=>void
+}){
+  const options=useOptions(company)
+  const [manual,setManual]=useState(false)
+  const label=labels[field]
+  const entries=options.data?.filter(o=>o.active&&o.field===field&&keyOf(o.parent)===keyOf(parent))??[]
+  const custom=field!=='machine_type'||!['production','conversions'].includes(keyOf(parent))
+  const selected=entries.find(o=>keyOf(o.label)===keyOf(value))?.label
+  const manualKey='__manual__'
+  return <div className="mo-choice">
+    <Field label={label} required error={options.error?.message}>
+      <Select required disabled={field==='machine_type'&&!parent.trim()} value={manual?manualKey:selected??value}
+        onChange={event=>{
+          const typing=event.target.value===manualKey
+          setManual(typing)
+          change(typing?'':event.target.value)
+        }}>
+        <option value="">Select {label.toLowerCase()}</option>
+        {!manual&&value&&!selected&&<option>{value}</option>}
+        {entries.map(o=><option key={o.id}>{o.label}</option>)}
+        {custom&&<option value={manualKey}>{field==='location'?'Manual':'Type '+label.toLowerCase()}</option>}
+      </Select>
+    </Field>
+    {manual&&<Field label={'Enter '+label.toLowerCase()} required>
+      <Input required maxLength={100} value={value} onChange={e=>change(e.target.value)}/>
+    </Field>}
+  </div>
 }
 
 export function OptionField({company,field,parent='',value,change,error}:Omit<Scope,'parent'> & {
@@ -115,7 +149,7 @@ export function MasterSettings({company,write}:{company:string;write:boolean}){
     {!filtered.length && options.isSuccess && <p>No matching options.</p>}
     {filtered.map(o=><div className="toolbar" key={o.id} style={{paddingBlock:12,borderBottom:'1px solid var(--border, #ccd5df)'}}>
       <div style={{flex:'1 1 220px',overflowWrap:'anywhere'}}><strong>{o.label}</strong> {o.parent && ' · '+o.parent}
-        {field==='machine_type' && <div>{[o.production&&'Production',o.conversion&&'Conversion'].filter(Boolean).join(' · ')||'Maintenance only'}</div>}
+        {field==='machine_type' && <div>{[eligible(rows,o.parent,o.label,false)&&'Production',eligible(rows,o.parent,o.label,true)&&'Conversion'].filter(Boolean).join(' · ')||'Maintenance only'}</div>}
         <div><small>{new Date(o.created_at).toLocaleDateString()} · {o.created_by??'System'}</small></div>
       </div>
       <span>{o.active?'Active':'Inactive'}</span>

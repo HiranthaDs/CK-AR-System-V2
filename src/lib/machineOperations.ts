@@ -114,7 +114,7 @@ export function downtime(intervals: Interval[], now: number) {
 export function summarize(machine: Machine, activity: Activity[], services: Service[], now: number) {
   const log = activity.filter((a) => a.machine_id === machine.id).sort((a, b) => b.revision - a.revision)
   const history = log.filter((a) => a.state)
-  const state = history[0]?.state ?? machine.operational_state ?? 'Unknown'
+  const reported = history[0]?.state ?? machine.operational_state ?? 'Unknown'
   const tickets = [
     ...new Map(
       log
@@ -127,6 +127,15 @@ export function summarize(machine: Machine, activity: Activity[], services: Serv
     .filter(pending)
     .sort((a, b) => (a.details.due || '9999').localeCompare(b.details.due || '9999'))
   const legacy = services.filter((e) => e.machine_id === machine.id)
+  const openBreakdown = legacy.find((event) => event.kind === 'Breakdown' && event.status !== 'Fixed')
+  // A registry hold takes precedence for display, without creating a second
+  // lifecycle interval or changing the underlying inspection workflow.
+  const state =
+    openBreakdown && ['Operational', 'Idle', 'Unknown'].includes(reported)
+      ? 'Breakdown'
+      : reported === 'Operational' && machine.status !== 'Active'
+        ? 'Unknown'
+        : reported
   const repairs: number[] = []
   const spans: Interval[] = []
   for (const event of legacy.filter((e) => e.kind === 'Breakdown')) {
@@ -189,6 +198,8 @@ export function summarize(machine: Machine, activity: Activity[], services: Serv
   return {
     ...machine,
     state,
+    reported,
+    openBreakdown,
     log,
     history,
     tickets,

@@ -137,19 +137,23 @@ it('isolates the five read-only samples from the active company and restores reg
       <Machines company="CK" admin write />
     </QueryClientProvider>,
   )
-  await screen.findByRole('button', { name: 'Registered 1' })
+  await screen.findByRole('button', { name: 'Press A' })
   await user.click(screen.getByText('Preview 5 machines'))
-  expect(screen.getByRole('button', { name: 'Registered 5' })).toBeVisible()
-  expect(screen.queryByText('New machine')).toBeNull()
-  await user.click(screen.getByRole('tab', { name: 'Machine Registry' }))
+  expect(screen.getByRole('button', { name: 'Machine List' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.queryByText('Add New Machine')).toBeNull()
+  await user.click(screen.getByRole('tab', { name: 'Conversions Machine' }))
+  expect(screen.getAllByRole('row')).toHaveLength(3)
+  await user.click(screen.getByRole('tab', { name: 'Production Machine' }))
+  expect(screen.getAllByRole('row')).toHaveLength(4)
+  await user.click(screen.getByRole('tab', { name: 'All Machines' }))
   expect(screen.queryByText('Press A')).toBeNull()
   expect(screen.getAllByRole('row')).toHaveLength(6)
-  await user.click(screen.getByText('Hydraulic Press'))
+  await user.click(screen.getByText('Packing Machine 01'))
   expect(screen.getByRole('dialog')).toHaveTextContent('MC-003')
   expect(list.mock.calls.some(([path]) => path.includes('machine-postings'))).toBe(false)
   await user.keyboard('{Escape}')
   await user.click(screen.getByText('Exit sample'))
-  expect(await screen.findByRole('button', { name: 'Registered 1' })).toBeVisible()
+  expect(await screen.findByRole('button', { name: 'Press A' })).toBeVisible()
   expect(post).not.toHaveBeenCalled()
 })
 
@@ -191,7 +195,7 @@ it('groups machine actions on cards and in the table and hides decommission for 
       </MachineOperations>
     </QueryClientProvider>,
   )
-  await user.click(screen.getByText('Machine Board'))
+  await user.click(screen.getByRole('button', { name: 'Machine Board' }))
   for (const table of [false, true]) {
     if (table) await user.click(screen.getByText('Table view'))
     expect(screen.queryByText('Change status')).toBeNull()
