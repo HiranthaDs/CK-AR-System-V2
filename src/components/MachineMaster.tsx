@@ -1,5 +1,7 @@
 import {
   Plus,
+  Eye,
+  Pencil,
   FlaskConical,
   Clock3,
   Wrench,
@@ -499,12 +501,20 @@ function MachineContent({
                             </td>
                             <td data-label="Actions">
                               <ActionMenu accessibleLabel={'Actions for ' + row.name}>
-                                <Button onClick={() => show('Details', row)}>View profile</Button>
+                                <Button size="small" variant="ghost" icon={Eye} onClick={() => show('Details', row)}>
+                                  View profile
+                                </Button>
                                 {write && (
                                   <>
-                                    <Button onClick={() => show('Machine', row)}>Edit</Button>
-                                    <Button onClick={() => show('Maintenance', row)}>Maintenance</Button>
-                                    <Button onClick={() => show('Breakdown', row)}>Breakdown</Button>
+                                    <Button size="small" variant="ghost" icon={Pencil} onClick={() => show('Machine', row)}>
+                                      Edit
+                                    </Button>
+                                    <Button size="small" variant="ghost" icon={Wrench} onClick={() => show('Maintenance', row)}>
+                                      Maintenance
+                                    </Button>
+                                    <Button size="small" variant="ghost" icon={AlertTriangle} onClick={() => show('Breakdown', row)}>
+                                      Breakdown
+                                    </Button>
                                   </>
                                 )}
                               </ActionMenu>
