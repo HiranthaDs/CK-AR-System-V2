@@ -1205,6 +1205,14 @@ const machineCommand = z.object({
 const priority = z.enum(['Low', 'Normal', 'High', 'Critical'])
 const serviceDate = z.union([z.iso.date(),z.iso.datetime({local:true})])
 const listSpecs = [
+  ['GET','/inventory/watch',['inventory.read'],{
+    source:'inventory_watch',allowed:['item_name'],defaultOrder:'item_name',dateColumn:null,includeStatus:false,
+  }],
+  ['GET','/inventory/ledger',['inventory.read'],{
+    source:'inventory_ledger',allowed:['id'],defaultOrder:'id',dateColumn:'movement_date',includeStatus:false,
+    searchColumn:'item_name',
+    extra:ctx=>ctx.query.has('item_id') ? [f('item_id','eq',requireUuid(ctx.query.get('item_id'),'item_id'))] : [],
+  }],
   ...['Production', 'Conversion'].map((activity) => [
     'GET',
     '/' + activity.toLowerCase() + '-machine-output',
@@ -1858,6 +1866,8 @@ for (const [path, permissions, spec] of detailSpecs)
   add('GET', path, { permissions }, (ctx) => detailHandler(ctx, spec))
 
 const mutations = [
+  ['POST','/inventory/minimum',['inventory.write'],
+    z.object({item_id:z.uuid(), minimum:z.number().nonnegative().lt(1e14)}).strict(),'inventory.minimum','body',200],
   [
     'POST',
     '/production-options',

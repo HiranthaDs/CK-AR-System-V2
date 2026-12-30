@@ -298,13 +298,13 @@ export function ProductCards({
             className={`product-admin-card${product.is_active ? '' : ' product-admin-card--inactive'}`}
             key={product.id}
           >
-            <div className="product-admin-card__image">
+            <button type="button" aria-label={`Open ${product.name}`} className="product-admin-card__image" onClick={() => setDetail(product)}>
               {product.image_url ? (
                 <img src={product.image_url} alt={product.name} loading="lazy" />
               ) : (
                 <PackageOpen size={32} aria-hidden="true" />
               )}
-            </div>
+            </button>
             <div className="product-admin-card__body">
               <div>
                 <span className="eyebrow">

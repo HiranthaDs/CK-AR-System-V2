@@ -213,3 +213,28 @@ it('shows category tabs on an empty catalogue and keeps manual names across depe
   expect(post).toHaveBeenCalledWith('/production-options',expect.objectContaining({parent:'Brackets',field:'product_type',label:'Metal'}))
   expect(name).toHaveValue('Custom name')
 })
+
+it('combines catalogue checks with custom categories and status without granting write access', async () => {
+  const user = userEvent.setup()
+  vi.spyOn(api, 'get').mockResolvedValue({ recent_daily: [] })
+  vi.spyOn(api, 'list').mockImplementation(path => {
+    const items = path === '/products' ? [
+      {id:'1',name:'White hook',product_category:'Custom',product_type:'Hook',is_active:true,selling_price:40},
+      {id:'2',name:'Green hook',product_category:'Custom',product_type:'Hook',is_active:false,selling_price:50,image_url:'hook.png'},
+    ] : []
+    return Promise.resolve({items,total:items.length,page:1,pages:1,page_size:100})
+  })
+  render(<QueryClientProvider client={new QueryClient()}><ToastProvider>
+    <ProductionPage company="ck" year={2026} permissions={['production.read']}/>
+  </ToastProvider></QueryClientProvider>)
+  await user.click(screen.getByRole('tab', {name:'Master'}))
+  await user.click(await screen.findByRole('button',{name:'View Missing photo details'}))
+  await user.click(screen.getByRole('button',{name:'Custom'}))
+  expect(screen.getByText('White hook')).toBeInTheDocument()
+  expect(screen.queryByText('Green hook')).toBeNull()
+  await user.selectOptions(screen.getByLabelText('Product status'),'false')
+  expect(screen.getByText('No products match these filters.')).toBeInTheDocument()
+  await user.click(screen.getByRole('button',{name:'Reset filters'}))
+  expect(screen.getByText('Green hook')).toBeInTheDocument()
+  expect(screen.queryByRole('button',{name:'Add New Product'})).toBeNull()
+})

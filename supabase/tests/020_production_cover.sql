@@ -1,6 +1,7 @@
 begin;
 do $$
 declare
+  sale_id uuid; sale_body jsonb;
   actor uuid := gen_random_uuid();
   company uuid;
   staff uuid;
@@ -64,6 +65,26 @@ begin
   assert exists(select from company_inventory_position where company_id=company and item_id=chip and quantity_on_hand=70 and shared_quantity_on_hand=70);
   assert exists(select from company_inventory_position where company_id=company and item_id=product and quantity_on_hand=50 and shared_quantity_on_hand=50);
   assert not exists(select from company_inventory_position where company_id<>company and item_id in (chip,product,material) and quantity_on_hand<>0);
+  perform public.erp_execute('inventory.minimum',jsonb_build_object('company_id',company,'item_id',product,'minimum',45),'min-'||actor);
+  assert exists(select from inventory_watch where item_id=product and company_id=company and minimum=45 and quantity_on_hand=50);
+  assert not exists(select from inventory_watch where item_id=product and company_id<>company and minimum>0);
+  sale_body:=jsonb_build_object('company_id',company,'sale_date',d,'payment_method','cash','amount_paid',800,
+    'customer_name','QA','items',jsonb_build_array(jsonb_build_object('item_id',product,'quantity',10,'unit_price',80)));
+  sale_id:=(public.erp_execute('sale.post',sale_body,'sale-'||actor)->>'id')::uuid;
+  assert exists(select from inventory_watch where company_id=company and item_id=product and quantity_on_hand=40 and shared_quantity_on_hand=40 and minimum>quantity_on_hand);
+  assert exists(select from inventory_ledger where company_id=company and item_id=product and quantity_delta=-10 and balance=40);
+  begin
+    perform public.erp_execute('sale.post',jsonb_set(sale_body,'{items,0,quantity}','51'),'excess-'||actor);
+    raise exception 'Overselling was allowed';
+  exception when raise_exception then
+    if sqlerrm not ilike '%insufficient%' then raise; end if;
+  end;
+  perform public.erp_execute('sale.reverse',jsonb_build_object('company_id',company,'id',sale_id,'reason','Inventory test'),'return-'||actor);
+  set local role authenticated;
+  assert exists(select from inventory_ledger where item_id=product and company_id=company and quantity_delta=10 and balance=50);
+  assert exists(select from inventory_ledger where item_id=product and company_id=company and quantity_delta=50 and balance=50 and machine is not null);
+  assert exists(select from inventory_watch where item_id=product and company_id=company and minimum=45);
+  reset role;
   perform public.erp_execute('product.reverse',jsonb_build_object('company_id',company,'id',product,'confirmation','reverse'),'off-'||actor);
   assert exists(select from company_inventory_stage_summary where company_id=company and stage='finished' and total_quantity=before_stock+50);
   -- Piecework is based on the worker's allocated kg. Reversing releases the input

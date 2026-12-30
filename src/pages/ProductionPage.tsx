@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useFieldArray, useForm } from 'react-hook-form'
 import {
+  CircleCheck, CircleOff, ImageOff, Tags,
   AlertTriangle,
   Boxes,
   CalendarDays,
@@ -216,8 +217,25 @@ export function ProductionPage({company,year,permissions}: {company:string; year
     enabled: tab === 'runs',
   })
   const catalogue = useMaster<InventoryItem>(company, '/products', tab === 'products' && master === 'Products')
-  const filtered = (catalogue.data ?? []).filter(
+  const [check, setCheck] = useState('')
+  const products = catalogue.data ?? []
+  const checks = [
+    { key: 'photo', label: 'Missing photo', icon: ImageOff, tone: 'purple', matches: (p: InventoryItem) => !p.image_url },
+    { key: 'class', label: 'Unclassified', icon: Tags, tone: 'amber', matches: (p: InventoryItem) => !p.product_category?.trim() || !p.product_type?.trim() },
+    { key: 'price', label: 'Missing price', icon: AlertTriangle, tone: 'red', matches: (p: InventoryItem) => !(Number(p.selling_price) > 0) },
+  ] as const
+  const selectedCheck = checks.find(c => c.key === check)
+  const resetProducts = (status = '', issue = '') => {
+    setActive(status)
+    setCheck(issue)
+    setCategory('')
+    setSearch('')
+    setPage(1)
+  }
+  const hasFilters = Boolean(active || check || category || search)
+  const filtered = products.filter(
     (item) =>
+      (!selectedCheck || selectedCheck.matches(item)) &&
       (!category || keyOf(category) === keyOf(item.product_category || 'Unclassified')) &&
       (!active || String(item.is_active) === active) &&
       [item.name, item.product_category, item.product_type, item.sku].join(' ').toLowerCase().includes(search.trim().toLowerCase()),
@@ -321,7 +339,7 @@ export function ProductionPage({company,year,permissions}: {company:string; year
   return (
     <div className={inMaster ? 'page-stack production-master' : 'page-stack'}>
       {inMaster ? <PageHeader title="Production & conversion" description="Manage products, machines and production settings." /> : <PageHeader eyebrow="Manufacturing operations" title="Production & conversion" description="Control the finished-product master, material procurement, conversion labor, piecework rates, and production." actions={production && <div className="row-actions"><Button variant="secondary" icon={Boxes} onClick={() => { setEditingProduct(null); setProductOpen(true) }}>Add New Product</Button>{tab !== 'runs' && <Button icon={Plus} onClick={() => openRun()}>Record production</Button>}</div>} />}
-      <Tabs value={tab} onChange={(value) => { setTab(value); setPage(1); setSearch(''); setCategory(''); setActive('') }} ariaLabel="Production sections" items={[
+      <Tabs value={tab} onChange={(value) => { setTab(value); setPage(1); setSearch(''); setCategory(''); setActive(''); setCheck('') }} ariaLabel="Production sections" items={[
         { value: 'dashboard', label: 'Dashboard', icon: Gauge },
         { value: 'purchases', label: 'Bulk RM', icon: PackagePlus },
         { value: 'bulk-rates', label: 'Bulk RM rates', icon: Wrench },
@@ -335,55 +353,33 @@ export function ProductionPage({company,year,permissions}: {company:string; year
       {inMaster && <>
         <header className="attendance-heading">
           <h2>Master</h2>
+          {production && master === 'Products' && <Button icon={Plus} onClick={() => { setEditingProduct(null); setProductOpen(true) }}>Add New Product</Button>}
         </header>
         <MasterNavigation label="Master" items={['Products','Machines','Master Settings'] as const} value={master}
           onChange={value=>{setMaster(value);setPage(1);setSearch('')}}/>
       </>}
       {tab === 'products' && master === 'Master Settings' && <MasterSettings key={company} company={company} write={production} />}
       {machineView && <Machines key={company} company={company} write={production} admin={permissions.includes('system.admin')} />}
-      {tab === 'products' && master === 'Products' && (
-        <div className="toolbar">
-          {['', ...productTabs].map((c) => (
-            <Button
-              key={c}
-              variant={category === c ? 'primary' : 'secondary'}
-              onClick={() => {
-                setCategory(c)
-                setPage(1)
-                setSearch('')
-              }}
-            >
-              {c || 'All Products'}
-            </Button>
-          ))}
-          <Select
-            aria-label="Filter product category"
-            value={category}
-            onChange={(ev) => {
-              setCategory(ev.target.value)
-              setPage(1)
-            }}
-          >
-            <option value="">All categories</option>
-            {categories.map((c) => (
-              <option key={c}>{c}</option>
-            ))}
+      {tab === 'products' && master === 'Products' && <>
+        {catalogue.data && <div className="staff-summary attendance-summary">
+          <StatCard label="All products" icon={Boxes} tone="blue" value={products.length} pressed={!hasFilters} onClick={() => resetProducts()} />
+          <StatCard label="Active" icon={CircleCheck} tone="green" value={products.filter(p => p.is_active).length} pressed={active === 'true'} onClick={() => resetProducts('true')} />
+          <StatCard label="Inactive" icon={CircleOff} tone="slate" value={products.filter(p => !p.is_active).length} pressed={active === 'false'} onClick={() => resetProducts('false')} />
+          {checks.map(c => <StatCard key={c.key} label={c.label} icon={c.icon} tone={c.tone} value={products.filter(c.matches).length} pressed={check === c.key} onClick={() => resetProducts('', check === c.key ? '' : c.key)} />)}
+        </div>}
+        <MasterNavigation secondary label="Product categories" items={['All Products', ...categories]}
+          value={category || 'All Products'} onChange={v => { setCategory(v === 'All Products' ? '' : v); setPage(1) }} />
+        <div className="toolbar product-filters">
+          <SearchBox value={search} onChange={v => { setSearch(v); setPage(1) }} placeholder="Search products by name, type or SKU" />
+          <Select aria-label="Product status" value={active} onChange={e => { setActive(e.target.value); setPage(1) }}>
+            <option value="">All statuses</option><option value="true">Active</option><option value="false">Inactive</option>
           </Select>
-          <Select
-            value={active}
-            aria-label="Product status"
-            onChange={(ev) => {
-              setActive(ev.target.value)
-              setPage(1)
-            }}
-          >
-            <option value="">All statuses</option>
-            <option value="true">Active</option>
-            <option value="false">Inactive</option>
-          </Select>
+          {selectedCheck && <Button size="small" variant="secondary" onClick={() => { setCheck(''); setPage(1) }}>{selectedCheck.label} ×</Button>}
+          {hasFilters && <Button size="small" variant="ghost" icon={RotateCcw} onClick={() => resetProducts()}>Reset filters</Button>}
+          <small role="status">{filtered.length} of {products.length} products</small>
         </div>
-      )}
-      {tab === 'products' && master === 'Products' ? <ProductList canWrite={production} query={productsQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => { setEditingProduct(null); setProductOpen(true) }} onEdit={(product) => { setEditingProduct(product); setProductOpen(true) }} onDelete={setDeletingProduct} onProduce={(product) => openRun(undefined, product)} /> : null}
+      </>}
+      {tab === 'products' && master === 'Products' ? <ProductList canWrite={production} query={productsQuery} hasFilters={hasFilters} page={page} setPage={setPage} onAdd={() => { setEditingProduct(null); setProductOpen(true) }} onEdit={(product) => { setEditingProduct(product); setProductOpen(true) }} onDelete={setDeletingProduct} onProduce={(product) => openRun(undefined, product)} /> : null}
       {tab === 'purchases' ? <PurchaseList canWrite={inventory} query={purchasesQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openPurchase()} onAddRate={() => openBulkRate()} onEdit={openPurchase} onInvoice={(record) => setInvoicePurchaseId(record.id)} onReverse={(record) => setReverseTarget({ type: 'rm-purchases', id: record.id, reference: record.invoice_no ?? record.reference_no ?? record.id })} /> : null}
       {tab === 'bulk-rates' ? <BulkRateList canWrite={inventory} query={bulkRatesQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openBulkRate()} onEdit={openBulkRate} onDeactivate={setDeactivatingBulkRate} /> : null}
       {(tab === 'conversions' || tab === 'runs') && <MachineOutput company={company} year={year} conversion={tab === 'conversions'} />}
@@ -425,10 +421,9 @@ function ProductionDashboard({ summary }: { summary: ProductionSummary }) {
   </div>
 }
 
-function ProductList({ canWrite, query, search, setSearch, page, setPage, onAdd, onEdit, onDelete, onProduce }: {
+function ProductList({ canWrite, query, hasFilters, page, setPage, onAdd, onEdit, onDelete, onProduce }: {
   canWrite: boolean; query:{isLoading:boolean;isError:boolean;error:Error|null;refetch:()=>Promise<unknown>;data:Page<InventoryItem>|undefined}
-  search: string
-  setSearch: (value: string) => void
+  hasFilters: boolean
   page: number
   setPage: (value: number) => void
   onAdd: () => void
@@ -438,12 +433,11 @@ function ProductList({ canWrite, query, search, setSearch, page, setPage, onAdd,
 }) {
   const rows = query.data?.items ?? []
   return <Card>
-    <SectionTitle title="Product catalogue" description="Add images, categories, customer descriptions, and selling prices once, then reuse them throughout production, sales, and online orders." actions={canWrite && <Button icon={Plus} onClick={onAdd}>Add New Product</Button>} />
-    <div className="toolbar"><SearchBox value={search} onChange={(value) => { setSearch(value); setPage(1) }} placeholder="Search products by name, type or SKU" /></div>
+    <SectionTitle title="Product catalogue" />
     {query.isLoading ? <LoadingState /> : query.isError ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : rows.length ? <>
       <ProductCards canWrite={canWrite} products={rows} onEdit={onEdit} onDelete={onDelete} onProduce={onProduce} />
       <Pagination page={query.data?.page ?? page} pages={query.data?.pages ?? 0} total={query.data?.total ?? 0} onChange={setPage} />
-    </> : <EmptyState message="No finished products have been saved yet." action={canWrite && <Button icon={Plus} onClick={onAdd}>Create first product</Button>} />}
+    </> : hasFilters ? <EmptyState message="No products match these filters." /> : <EmptyState message="No finished products have been saved yet." action={canWrite && <Button icon={Plus} onClick={onAdd}>Create first product</Button>} />}
   </Card>
 }
 

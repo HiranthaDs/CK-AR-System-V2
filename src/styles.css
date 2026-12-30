@@ -6509,3 +6509,25 @@ tbody tr:hover {
 @container (width < 820px) {
   .employee-log-table td:is([data-label="Notes"],[data-label="Actions"]) { grid-column: 1/-1; }
 }
+
+.production-master .product-filters {
+  margin: 0;
+  align-items: center;
+}
+.production-master .product-filters small {
+  margin-left: auto;
+  color: var(--muted);
+}
+.product-admin-card__image:is(button) {
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  width: 100%;
+  outline-offset: -4px;
+}
+@media (max-width: 600px) {
+  .production-master .product-admin-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+}

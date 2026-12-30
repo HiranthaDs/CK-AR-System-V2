@@ -125,6 +125,9 @@ PATCH /overtime/:overtime_id
 DELETE /overtime/:overtime_id
 GET /open-earnings
 GET /inventory/summary
+GET /inventory/watch
+GET /inventory/ledger
+POST /inventory/minimum
 GET /inventory/bulk
 GET /inventory/chips
 GET /inventory/finished
@@ -432,4 +435,30 @@ it('validates the selected category and assignment flags before saving a suggest
   expect(execute).not.toHaveBeenCalled()
   await save(option)
   expect(execute).toHaveBeenCalledWith('option.save',option,'suggestion-test',expect.objectContaining({companyId:'ck'}))
+})
+
+it('scopes the ledger to the requested item, company and dates and protects stock minimums', async () => {
+  const {route} = matchRoute('GET','/inventory/ledger')
+  const reader = {companyId:'ck', permissions:['inventory.read']}
+  const item_id = '00000000-0000-4000-8000-000000000003'
+  const selectPage = vi.fn().mockResolvedValue({items:[]})
+  await route.handler({
+    principal:reader, gateway:{selectPage}, config:{defaultPageSize:30,maxPageSize:100},
+    query:new URLSearchParams({item_id,from_date:'2026-01-01'}),
+  })
+  expect(selectPage).toHaveBeenCalledWith('inventory_ledger',expect.objectContaining({
+    companyId:'ck', filters:expect.arrayContaining([
+      expect.objectContaining({column:'item_id',value:item_id}),
+      expect.objectContaining({column:'movement_date',value:'2026-01-01'}),
+    ]),
+  }))
+  const write = matchRoute('POST','/inventory/minimum').route
+  expect(()=>authorize(reader,write)).toThrow()
+  const execute = vi.fn().mockResolvedValue({ok:true})
+  const save = minimum => write.handler({body:{item_id,minimum},params:{},headers:{'idempotency-key':'minimum-test'},
+    principal:{companyId:'ck'},gateway:{execute}})
+  await expect(save(-1)).rejects.toMatchObject({status:422})
+  expect(execute).not.toHaveBeenCalled()
+  await save(0)
+  expect(execute).toHaveBeenCalledWith('inventory.minimum',{item_id,minimum:0},'minimum-test',expect.objectContaining({companyId:'ck'}))
 })
