@@ -23,7 +23,13 @@ describe('production Product Master selection', () => {
       bulk_item_count: 0, chip_item_count: 0, bulk_value: 0, chip_value: 0, recent_daily: [],
     })
     const list = vi.spyOn(api, 'list').mockImplementation((path) => {
-      const items = path === '/employees' ? [{
+      const items = path === '/machines' ? [{
+        id: '00000000-0000-4000-8000-000000000004', status: 'Active', category: 'Production',
+        name: 'Injection 01', kind: 'Injection Molding Machine', location: 'Block A',
+      }] : path === '/production-options' ? [
+        { field: 'machine_category', label: 'Production', active: true },
+        { field: 'machine_type', parent: 'Production', label: 'Injection Molding Machine', active: true, production: true },
+      ] : path === '/employees' ? [{
         id: '00000000-0000-4000-8000-000000000001', name: 'Production Worker', employee_no: 'EMP-001',
       }] : path === '/inventory/chips' ? [{
         item_id: '00000000-0000-4000-8000-000000000002', item_name: 'Black chips',
@@ -59,6 +65,24 @@ describe('production Product Master selection', () => {
     expect(sellingPrice).toHaveAttribute('readonly')
     expect(screen.getByLabelText(/Product type/)).toHaveValue('Frame Stand')
     expect(dialog).toBeInTheDocument()
+    const machine = screen.getByRole('combobox', {name: 'Machine'})
+    await user.selectOptions(machine, '00000000-0000-4000-8000-000000000004')
+    await user.selectOptions(screen.getByRole('combobox', {name: 'Shift'}), '')
+    await user.click(screen.getByRole('combobox', {name: 'Operator'}))
+    await user.click(await screen.findByRole('option', {name: /Production Worker/}))
+    await user.click(screen.getByRole('combobox', {name: 'Converted chip'}))
+    await user.click(await screen.findByRole('option', {name: /Black chips/}))
+    const input = screen.getByRole('spinbutton', {name: /Chip input/})
+    await user.clear(input)
+    await user.type(input, '101')
+    await user.type(screen.getByRole('spinbutton', {name: /Output quantity/}), '5')
+    await user.click(screen.getByRole('button', {name: 'Save production'}))
+    expect(await screen.findByText(/Input cannot exceed the available 100 kg/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', {name: 'Cancel'}))
+    await user.click(screen.getByRole('button', {name: 'Record production'}))
+    expect(screen.getByRole('combobox', {name: 'Final product name'})).toHaveValue('')
+    expect(screen.getByRole('combobox', {name: 'Machine'})).toHaveValue('')
+    expect(screen.getByRole('spinbutton', {name: /Chip input/})).toHaveValue(0)
     await waitFor(() => expect(list).toHaveBeenCalledWith('/products', expect.objectContaining({
       page_size: 100,
     }), expect.any(AbortSignal)))

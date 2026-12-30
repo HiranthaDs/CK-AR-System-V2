@@ -101,7 +101,7 @@ const productionSchema = z.object({
   id: z.string().optional(),
   reference_no: z.string().optional(),
   production_date: z.string().min(1),
-  shift: z.enum(['Day', 'Night']).optional(),
+  shift: z.enum(['', 'Day', 'Night']).optional(),
   machine_id: z.string().uuid('Select an active machine.'),
   product_category: z.string().min(1),
   operator_employee_id: z.string().uuid('Select an operator.'),
@@ -284,7 +284,7 @@ export function ProductionPage({company,year,permissions}: {company:string; year
     mutationFn: ({ id, body }: { id?: string; body: Record<string, unknown> }) => id
       ? api.patch<MutationReceipt, Record<string, unknown>>(`/production/${id}`, body)
       : api.post<MutationReceipt, Record<string, unknown>>('/production', body),
-    onSuccess: async () => { setRunOpen(false); setEditingRun(null); await invalidate(); toast.success('Production posted', 'Chip consumption and finished-goods stock are updated.') },
+    onSuccess: async () => { setRunOpen(false); setEditingRun(null); setProductionProduct(null); await invalidate(); toast.success('Production posted', 'Chip consumption and finished-goods stock are updated.') },
     onError: (error) => {void queryClient.invalidateQueries({queryKey:['master',company]});toast.error('Production not saved',error.message)},
   })
   const productMutation = useMutation({
@@ -397,7 +397,7 @@ export function ProductionPage({company,year,permissions}: {company:string; year
       <ConversionTypeDialog open={conversionTypeOpen} record={null} onClose={() => setConversionTypeOpen(false)} />
       <PieceworkRateDialog open={rateOpen} record={editingRate} onClose={() => { setRateOpen(false); setEditingRate(null) }} />
       {productOpen ? <ProductDialog company={company} open record={editingProduct} mutation={productMutation} onClose={() => { setProductOpen(false); setEditingProduct(null) }} /> : null}
-      <ProductionDialog company={company} open={runOpen} record={editingRun} initialProduct={productionProduct} mutation={runMutation} onClose={() => { setRunOpen(false); setEditingRun(null); setProductionProduct(null) }} />
+      {runOpen && <ProductionDialog key={company} company={company} open record={editingRun} initialProduct={productionProduct} mutation={runMutation} onClose={() => { setRunOpen(false); setEditingRun(null); setProductionProduct(null) }} />}
       {deletingProduct && <DeleteProductDialog key={deletingProduct.id} product={deletingProduct} busy={deleteProductMutation.isPending} onCancel={() => setDeletingProduct(null)} onConfirm={() => deleteProductMutation.mutate(deletingProduct)} />}
       <ConfirmDialog open={Boolean(deactivatingBulkRate)} title="Deactivate this Bulk RM rate?" message={`${deactivatingBulkRate?.material_type ?? 'This rate'} will no longer be available for new purchases. Existing purchase and invoice values remain unchanged.`} destructive confirmLabel="Deactivate rate" busy={deactivateBulkRateMutation.isPending} onCancel={() => setDeactivatingBulkRate(null)} onConfirm={() => { if (deactivatingBulkRate) deactivateBulkRateMutation.mutate(deactivatingBulkRate) }} />
       <ConfirmDialog open={Boolean(reverseTarget)} title="Reverse this posted record?" message={`${reverseTarget?.reference ?? 'This record'} will remain in the audit trail. Inventory and financial effects will be offset atomically.`} destructive confirmLabel="Post reversal" busy={reverseMutation.isPending} onCancel={() => setReverseTarget(null)} onConfirm={() => { if (reverseTarget) reverseMutation.mutate(reverseTarget) }} />
@@ -483,13 +483,13 @@ function ConversionDialog({ company, open, record, mutation, onClose }: { compan
   const form = useForm<ConversionValues>({ resolver: zodResolver(conversionSchema), defaultValues: conversionDefaults(record) })
   const fields = useFieldArray({ control: form.control, name: 'workers' })
   const typesQuery = useQuery({
-    queryKey: ['conversion-types', 'conversion-entry'],
+    queryKey: ['conversion-types', 'conversion-entry', company],
     queryFn: ({ signal }) => api.list<ConversionType>('/conversion-types', { page: 1, page_size: 100, status: 'active', descending: false }, signal),
     enabled: open,
     staleTime: 30_000,
   })
   const ratesQuery = useQuery({
-    queryKey: ['piecework-rates', 'conversion-entry'],
+    queryKey: ['piecework-rates', 'conversion-entry', company],
     queryFn: ({ signal }) => api.list<PieceworkRate>('/piecework-rates', { page: 1, page_size: 100, status: 'active', descending: false }, signal),
     enabled: open,
     staleTime: 30_000,
@@ -669,11 +669,20 @@ function ProductionDialog({ company, open, record, initialProduct, mutation, onC
   const [selectedChip, setSelectedChip] = useState<InventoryPosition | undefined>()
   const form = useForm<ProductionValues>({ resolver: zodResolver(productionSchema), values: { id: record?.id, reference_no: record?.reference_no ?? '', production_date: record?.production_date ?? record?.date ?? localIsoDate(), shift: record?.shift === 'Day' || record?.shift === 'Night' ? record.shift : undefined, machine_id: recordValue<string>(record??{},'machine_id')??'', product_category: initialProduct?.product_category??String(record?.finished_item?.product_category??''), operator_employee_id: record?.operator_employee_id ?? '', chip_item_id: record?.chip_item_id ?? '', finished_item_id: record?.finished_item_id ?? initialProduct?.id ?? '', finished_item_name: record?.finished_item_name ?? record?.finished_item?.name ?? initialProduct?.name ?? record?.item_name ?? recordValue<string>(record ?? {}, 'output_item_name') ?? '', product_type: record?.finished_item?.product_type ?? initialProduct?.product_type ?? '', selling_price: numberValue(record?.finished_item?.selling_price ?? initialProduct?.selling_price), input_kg: numberValue(record?.input_kg ?? record?.raw_material_quantity_kg), output_quantity: numberValue(record?.output_quantity ?? record?.quantity ?? record?.qty), working_hours: numberValue(record?.working_hours), overhead_cost: numberValue(record?.overhead_cost), notes: record?.notes ?? '' } })
   const watched = form.watch()
+  const chipAvailable = selectedChip
+    ? numberValue(selectedChip.quantity_on_hand) + (record?.chip_item_id === selectedChip.item_id ? numberValue(record.input_kg) : 0)
+    : undefined
   const estimatedMaterial = selectedChip
     ? numberValue(watched.input_kg) * numberValue(selectedChip.average_unit_cost)
     : numberValue(record?.material_cost)
   const estimatedTotal = estimatedMaterial + numberValue(watched.overhead_cost)
-  const submit = form.handleSubmit((values) => mutation.mutate({ ...(values.id ? { id: values.id } : {}), body: { ...(values.reference_no ? { reference_no: values.reference_no } : {}), production_date: values.production_date, shift: values.shift || null, machine_id: values.machine_id, product_category: values.product_category, operator_employee_id: values.operator_employee_id, chip_item_id: values.chip_item_id, ...(values.finished_item_id ? { finished_item_id: values.finished_item_id } : {}), finished_item_name: values.finished_item_name, product_type: values.product_type, selling_price: values.selling_price, input_kg: values.input_kg, output_quantity: values.output_quantity, working_hours: values.working_hours, overhead_cost: values.overhead_cost, notes: values.notes || null } }))
+  const submit = form.handleSubmit((values) => {
+    if (chipAvailable != null && values.input_kg > chipAvailable) {
+      form.setError('input_kg', { message: 'Input cannot exceed the available ' + quantity(chipAvailable, 6) + ' kg.' })
+      return
+    }
+    mutation.mutate({ ...(values.id ? { id: values.id } : {}), body: { ...(values.reference_no ? { reference_no: values.reference_no } : {}), production_date: values.production_date, shift: values.shift || null, machine_id: values.machine_id, product_category: values.product_category, operator_employee_id: values.operator_employee_id, chip_item_id: values.chip_item_id, ...(values.finished_item_id ? { finished_item_id: values.finished_item_id } : {}), finished_item_name: values.finished_item_name, product_type: values.product_type, selling_price: values.selling_price, input_kg: values.input_kg, output_quantity: values.output_quantity, working_hours: values.working_hours, overhead_cost: values.overhead_cost, notes: values.notes || null } })
+  })
   return (
     <Dialog open={open} onClose={onClose} title={record ? 'Correct production run' : 'Record production run'} description="Existing effects are released and reposted atomically when correcting a run." size="large" closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button icon={Factory} loading={mutation.isPending} onClick={() => void submit()}>Save production</Button></>}>
       <form className="form-grid form-grid--three" onSubmit={(event) => void submit(event)}>
@@ -691,7 +700,7 @@ function ProductionDialog({ company, open, record, initialProduct, mutation, onC
           id={form.watch('finished_item_id')}
           error={form.formState.errors.finished_item_id?.message}
           select={(item) => {
-            form.setValue('finished_item_id', item?.id ?? '', {shouldValidate: !!item})
+            form.setValue('finished_item_id', item?.id ?? '', {shouldValidate: !!item || !!form.getValues('finished_item_id')})
             form.setValue('finished_item_name', item?.name ?? '')
             form.setValue('product_type', item?.product_type ?? '')
             form.setValue('product_category', item?.product_category ?? '')
@@ -701,8 +710,8 @@ function ProductionDialog({ company, open, record, initialProduct, mutation, onC
         <Field label="Selling price" required hint="Auto-filled from the selected Product Master record." error={form.formState.errors.selling_price?.message}><Input type="number" min="0.01" step="0.01" {...form.register('selling_price')} readOnly /></Field>
         <h3 className="field--span-3">Materials and output</h3>
         <RemoteSelect<InventoryPosition> label="Converted chip" endpoint="/inventory/chips" queryKey="production-chip" example={record ? undefined : 'ABS Chip • 0 kg available (example only)'}
-          includeOption={item => !!record || item.item_name?.trim().toLowerCase() !== 'auto abs chip' || numberValue(item.quantity_on_hand) !== 0} value={form.watch('chip_item_id')} onChange={(value) => form.setValue('chip_item_id', value, { shouldValidate: true })} onSelectItem={(item) => { setSelectedChip(item); if (item) form.setValue('input_kg', numberValue(item.quantity_on_hand), { shouldValidate: true }) }} optionValue={(item) => item.item_id} optionLabel={(item) => `${item.item_name} • ${quantity(item.quantity_on_hand)} kg available`} required error={form.formState.errors.chip_item_id?.message} selectedLabel={record?.chip_item?.name} />
-        <Field label="Chip input (kg)" required error={form.formState.errors.input_kg?.message} hint={selectedChip ? `${quantity(selectedChip.quantity_on_hand)} kg currently available; adjust this run quantity if needed.` : undefined}><Input type="number" min="0.000001" max={selectedChip ? numberValue(selectedChip.quantity_on_hand) : undefined} step="0.001" {...form.register('input_kg')} /></Field>
+          includeOption={item => !!record || item.item_name?.trim().toLowerCase() !== 'auto abs chip' || numberValue(item.quantity_on_hand) !== 0} value={form.watch('chip_item_id')} onChange={(value) => form.setValue('chip_item_id', value, { shouldValidate: true })} onSelectItem={(item) => { setSelectedChip(item); if (item) form.setValue('input_kg', record?.chip_item_id === item.item_id ? numberValue(record.input_kg) : numberValue(item.quantity_on_hand), { shouldValidate: true }) }} optionValue={(item) => item.item_id} optionLabel={(item) => `${item.item_name} • ${quantity(item.quantity_on_hand)} kg available`} required error={form.formState.errors.chip_item_id?.message} selectedLabel={record?.chip_item?.name} />
+        <Field label="Chip input (kg)" required error={form.formState.errors.input_kg?.message} hint={chipAvailable != null ? `${quantity(chipAvailable, 6)} kg available for this entry.` : undefined}><Input type="number" min="0.000001" max={chipAvailable} step="0.001" {...form.register('input_kg')} /></Field>
         <Field label="Output quantity" required error={form.formState.errors.output_quantity?.message}><Input type="number" min="0.000001" step="0.001" {...form.register('output_quantity')} /></Field>
         <div className="calculated-field"><span>Estimated total cost</span><strong>{money(estimatedTotal)}</strong><small>Final weighted cost is server-calculated</small></div>
         <div className="calculated-field"><span>Estimated unit cost</span><strong>{money(numberValue(watched.output_quantity) ? estimatedTotal / numberValue(watched.output_quantity) : 0)}</strong><small>Material + overhead</small></div>

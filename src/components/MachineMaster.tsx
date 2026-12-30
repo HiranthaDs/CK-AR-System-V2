@@ -17,7 +17,7 @@ import { useMaster } from '../lib/productionMaster'
 import { flowLabel } from './MachineOutput'
 import { MasterChoice, OptionField, useOptions, eligible, keyOf } from './ProductionOptions'
 import { supabase } from '../lib/supabase'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, getActiveCompanyId } from '../lib/api'
 import { ActionMenu } from './ActionMenu'
@@ -97,6 +97,11 @@ export function MachineSelect({
   const available = machines.data?.filter(
     (m) => m.status === 'Active' && eligible(options.data ?? [], m.category, m.kind, conversion),
   ) ?? []
+  const unavailable = !!value && machines.isSuccess && options.isSuccess &&
+    !machines.isFetching && !options.isFetching && !available.some(machine => machine.id === value)
+  useEffect(() => {
+    if (unavailable) change('')
+  }, [unavailable, change])
   const empty = machines.data && options.data && !available.length
   return (
     <Field label="Machine" required error={machines.error?.message ?? options.error?.message ?? (empty ? undefined : error)}
@@ -128,6 +133,10 @@ export function ProductPicker({
   const products = catalogue.data?.filter((p) => p.is_active && p.product_category) ??
     []
   const current = products.find((p) => p.id === id)
+  const unavailable = !!id && catalogue.isSuccess && !catalogue.isFetching && !current
+  useEffect(() => {
+    if (unavailable) select()
+  }, [unavailable, select])
   const [category, setCategory] = useState('')
   const [kind, setKind] = useState('')
   const group = products.filter((p) => p.product_category === (current?.product_category || category))

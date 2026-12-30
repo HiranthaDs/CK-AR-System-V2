@@ -79,6 +79,32 @@ begin
   payload:=jsonb_build_object('company_id',company,'name','Test '||actor,'product_category','Custom',
     'product_type','Manual '||actor,'selling_price',78.50,'is_active',true);
   fixture_product:=(public.erp_execute('product.upsert',payload,'product-'||actor)->>'id')::uuid;
+  -- Type-only edits must learn the new option and reject an inactive choice.
+  perform public.erp_execute('product.upsert',payload||jsonb_build_object(
+    'id',fixture_product,'product_type','Edited '||actor),'edit-type-'||actor);
+  assert exists(select from production_options where company_id=company and field='product_type'
+    and parent='Custom' and label='Edited '||actor), 'Edited product type missing from suggestions';
+  update production_options set active=false where company_id=company and field='product_type'
+    and parent='Custom' and label='Manual '||actor;
+  begin
+    perform public.erp_execute('product.upsert',payload||jsonb_build_object('id',fixture_product),'disabled-'||actor);
+    raise exception 'Inactive product type accepted';
+  exception when raise_exception then
+    if sqlerrm not like 'Inactive option%' then raise; end if;
+  end;
+  update production_options set active=true where company_id=company and field='product_type'
+    and parent='Custom' and label='Manual '||actor;
+  perform public.erp_execute('product.upsert',payload||jsonb_build_object('id',fixture_product),'reset-type-'||actor);
+  -- Changing category, type and size must never conflict with an intermediate
+  -- configuration (the other product occupies the new type at the old size).
+  perform public.erp_execute('product.upsert',payload||jsonb_build_object(
+    'name','Other '||actor,'product_type','Edited '||actor),'other-product-'||actor);
+  perform public.erp_execute('product.upsert',payload||jsonb_build_object(
+    'id',fixture_product,'product_category','Frame Stand','size_inches',24,
+    'product_type','Edited '||actor),'reclassify-'||actor);
+  assert exists(select from inventory_items where id=fixture_product and product_category='Frame Stand'
+    and size_inches=24 and product_type='Edited '||actor);
+  perform public.erp_execute('product.upsert',payload||jsonb_build_object('id',fixture_product),'reset-category-'||actor);
   perform public.erp_execute('product.delete',jsonb_build_object('company_id',company,'id',fixture_product,
     'confirmation','delete'),'reverse-'||actor);
   assert exists(select from inventory_items where id=fixture_product and not is_active);

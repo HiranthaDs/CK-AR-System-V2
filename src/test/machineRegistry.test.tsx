@@ -138,3 +138,10 @@ it('records a repaired breakdown with both Colombo timestamps, repairer and cost
     }),
   )
 })
+
+it('clears a stored machine ID if a breakdown removes it from eligible options', async () => {
+  const change = vi.fn()
+  setup(<MachineSelect company="CK" conversion value="4" change={change} />)
+  await waitFor(() => expect(change).toHaveBeenCalledWith(''))
+  expect(screen.queryByRole('option', { name: /Mixer Machine/ })).toBeNull()
+})
