@@ -50,9 +50,11 @@ async function invalidateConversionSetup(queryClient: ReturnType<typeof useQuery
 export function ConversionTypeDialog({
   open,
   record,
+  onCreated,
   onClose,
 }: {
   open: boolean
+  onCreated?: (item: ConversionType) => void
   record?: ConversionType | null | undefined
   onClose: () => void
 }) {
@@ -77,8 +79,12 @@ export function ConversionTypeDialog({
     mutationFn: ({ id, body }: { id?: string; body: Record<string, unknown> }) => id
       ? api.patch<MutationReceipt, Record<string, unknown>>(`/conversion-types/${id}`, body)
       : api.post<MutationReceipt, Record<string, unknown>>('/conversion-types', body),
-    onSuccess: async () => {
+    onSuccess: async (receipt, {body}) => {
       await invalidateConversionSetup(queryClient)
+      if (!record && receipt.id && body.status === 'active') {
+        onCreated?.({id: receipt.id, name: String(body.name), status: 'active',
+          default_chip_name: typeof body.default_chip_name === 'string' ? body.default_chip_name : null})
+      }
       toast.success('Conversion type saved', 'The type is ready to use in bulk-to-chip entries.')
       onClose()
     },

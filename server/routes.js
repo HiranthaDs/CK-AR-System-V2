@@ -1468,7 +1468,7 @@ const listSpecs = [
       dateColumn: null,
       searchColumn: 'item_name',
       includeStatus: false,
-      extra: stageExtra,
+      extra: (ctx) => [...stageExtra(ctx), ...stockFilters(ctx)],
     },
   ],
   [
@@ -1694,7 +1694,7 @@ const listSpecs = [
       dateColumn: null,
       searchColumn: 'item_name',
       includeStatus: false,
-      extra: stageExtra,
+      extra: (ctx) => [...stageExtra(ctx), ...stockFilters(ctx)],
     },
   ],
   [
@@ -2240,6 +2240,14 @@ function stageExtra(ctx) {
   return stage ? [f('stage', 'eq', safePattern(stage, /^(bulk|chip|finished)$/, 'stage'))] : []
 }
 
+function stockFilters(ctx) {
+  const stock = ctx.query.get('stock')
+  if (!stock) return []
+  safePattern(stock, /^(owned|shared)_(in|out)$/, 'stock')
+  const column = stock.startsWith('shared_') ? 'shared_quantity_on_hand' : 'quantity_on_hand'
+  return [f(column, stock.endsWith('_in') ? 'gt' : 'lte', 0)]
+}
+
 function inventoryStageSpec(stage) {
   return {
     source: 'company_inventory_position',
@@ -2250,6 +2258,7 @@ function inventoryStageSpec(stage) {
     includeStatus: false,
     extra: (ctx) => [
       f('stage', 'eq', stage),
+      ...stockFilters(ctx),
       ...(booleanQuery(ctx.query, 'produced_only', false) ? [f('last_movement_at', 'not.is', 'null')] : []),
       ...(booleanQuery(ctx.query, 'available_only', false) ? [f('quantity_on_hand', 'gt', 0)] : []),
     ],

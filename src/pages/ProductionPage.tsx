@@ -248,6 +248,7 @@ export function ProductionPage({company,year,permissions}: {company:string; year
       queryClient.invalidateQueries({ queryKey: ['master'] }),
       queryClient.invalidateQueries({ queryKey: ['products'] }),
       queryClient.invalidateQueries({ queryKey: ['inventory'] }),
+      queryClient.invalidateQueries({ queryKey: ['report', 'inventory'] }),
       queryClient.invalidateQueries({ queryKey: ['lookup'] }),
       queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
       queryClient.invalidateQueries({ queryKey: ['open-earnings'] }),
@@ -322,12 +323,12 @@ export function ProductionPage({company,year,permissions}: {company:string; year
       {inMaster ? <PageHeader title="Production & conversion" description="Manage products, machines and production settings." /> : <PageHeader eyebrow="Manufacturing operations" title="Production & conversion" description="Control the finished-product master, material procurement, conversion labor, piecework rates, and production." actions={production && <div className="row-actions"><Button variant="secondary" icon={Boxes} onClick={() => { setEditingProduct(null); setProductOpen(true) }}>Add New Product</Button>{tab !== 'runs' && <Button icon={Plus} onClick={() => openRun()}>Record production</Button>}</div>} />}
       <Tabs value={tab} onChange={(value) => { setTab(value); setPage(1); setSearch(''); setCategory(''); setActive('') }} ariaLabel="Production sections" items={[
         { value: 'dashboard', label: 'Dashboard', icon: Gauge },
-        { value: 'products', label: 'Master', icon: Boxes },
         { value: 'purchases', label: 'Bulk RM', icon: PackagePlus },
         { value: 'bulk-rates', label: 'Bulk RM rates', icon: Wrench },
         { value: 'conversions', label: 'Conversions', icon: Recycle },
         { value: 'rates', label: 'Rate master', icon: Settings2 },
         { value: 'runs', label: 'Production runs', icon: Factory },
+        { value: 'products', label: 'Master', icon: Boxes },
       ]} />
 
       {tab === 'dashboard' ? summaryQuery.isLoading ? <LoadingState label="Calculating manufacturing position…" /> : summaryQuery.isError ? <ErrorState error={summaryQuery.error} onRetry={() => void summaryQuery.refetch()} /> : summaryQuery.data ? <ProductionDashboard summary={summaryQuery.data} /> : null : null}
@@ -478,19 +479,29 @@ function RunList({ canWrite, query, search, setSearch, page, setPage, onAdd, onE
   return <Card><SectionTitle title="Master production log" description="Posted chip consumption and finished-goods output with immutable costing snapshots." actions={canWrite && <Button icon={Plus} onClick={onAdd}>Record production</Button>} /><div className="toolbar"><SearchBox value={search} onChange={(value) => { setSearch(value); setPage(1) }} placeholder="Product, machine, operator, or reference" /></div>{query.isLoading ? <LoadingState /> : query.isError ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : rows.length ? <><TableWrap><table><thead><tr><th>Date / reference</th><th>Machine / operator</th><th>Output</th><th className="numeric">Quantity</th><th>Chip input</th><th className="numeric">Total cost</th><th className="numeric">Unit cost</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{rows.map((row) => { const output = numberValue(row.output_quantity ?? row.quantity ?? row.qty); const total = numberValue(row.total_cost); return <tr key={row.id}><td><strong className="mono">{row.reference_no ?? '—'}</strong><span className="table-subtext">{shortDate(row.production_date ?? row.date)}</span></td><td><strong>{row.machine ?? 'No machine'}</strong><span className="table-subtext">{row.operator_name ?? recordValue<string>(row, 'employee_name') ?? '—'} · {row.shift ?? 'No shift'}</span></td><td><strong>{row.finished_item_name ?? row.finished_item?.name ?? row.item_name ?? recordValue<string>(row, 'output_item_name') ?? 'Finished item'}</strong><span className="table-subtext">{row.finished_item?.product_type || 'No type'} · {money(row.finished_item?.selling_price)} selling</span></td><td className="numeric">{quantity(output)}</td><td>{row.chip_name ?? row.raw_material_name ?? recordValue<string>(row, 'input_item_name') ?? 'Chip'}<span className="table-subtext">{quantity(row.input_kg ?? row.raw_material_quantity_kg)} kg</span></td><td className="numeric">{money(total)}</td><td className="numeric">{money(row.unit_cost ?? (output ? total / output : 0))}</td><td><Badge tone={row.status === 'reversed' ? 'danger' : 'success'}>{titleCase(row.status ?? 'posted')}</Badge></td><td>{canWrite && <ActionMenu><Button variant="ghost" size="small" icon={Pencil} disabled={row.status === 'reversed'} onClick={() => onEdit(row)}>Edit</Button><Button variant="ghost" size="small" icon={RotateCcw} disabled={row.status === 'reversed'} onClick={() => onReverse(row)}>Reverse</Button></ActionMenu>}</td></tr> })}</tbody></table></TableWrap><Pagination page={query.data?.page ?? page} pages={query.data?.pages ?? 0} total={query.data?.total ?? 0} onChange={setPage} /></> : <EmptyState message="No production runs match the current search." />}</Card>
 }
 
+async function activeConversionOptions<T>(path: string, signal: AbortSignal) {
+  const items: T[] = []
+  for (let page = 1; ; page++) {
+    const result = await api.list<T>(path, { page, page_size: 100, status: 'active', descending: false }, signal)
+    items.push(...result.items)
+    if (!result.items.length || page >= result.pages) return items
+  }
+}
+
 function ConversionDialog({ company, open, record, mutation, onClose }: { company:string; open: boolean; record: Conversion | null; mutation: ReturnType<typeof useMutation<MutationReceipt, Error, ConversionMutationInput>>; onClose: () => void }) {
+  const [addingType,setAddingType] = useState(false)
   const [selectedBulk, setSelectedBulk] = useState<InventoryPosition | undefined>()
   const form = useForm<ConversionValues>({ resolver: zodResolver(conversionSchema), defaultValues: conversionDefaults(record) })
   const fields = useFieldArray({ control: form.control, name: 'workers' })
   const typesQuery = useQuery({
     queryKey: ['conversion-types', 'conversion-entry', company],
-    queryFn: ({ signal }) => api.list<ConversionType>('/conversion-types', { page: 1, page_size: 100, status: 'active', descending: false }, signal),
+    queryFn: ({ signal }) => activeConversionOptions<ConversionType>('/conversion-types', signal),
     enabled: open,
     staleTime: 30_000,
   })
   const ratesQuery = useQuery({
     queryKey: ['piecework-rates', 'conversion-entry', company],
-    queryFn: ({ signal }) => api.list<PieceworkRate>('/piecework-rates', { page: 1, page_size: 100, status: 'active', descending: false }, signal),
+    queryFn: ({ signal }) => activeConversionOptions<PieceworkRate>('/piecework-rates', signal),
     enabled: open,
     staleTime: 30_000,
   })
@@ -501,10 +512,10 @@ function ConversionDialog({ company, open, record, mutation, onClose }: { compan
     }
   }, [open, record?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const watched = form.watch()
-  const types = typesQuery.data?.items ?? []
+  const types = typesQuery.data ?? []
   const selectedTypeId = watched.conversion_type_id ?? ''
   const selectedType = types.find((item) => item.id === selectedTypeId)
-  const effectiveRates = (ratesQuery.data?.items ?? []).filter((rate) => (
+  const effectiveRates = (ratesQuery.data ?? []).filter((rate) => (
     rate.status === 'active'
     && rate.effective_from <= watched.conversion_date
     && (!rate.effective_to || rate.effective_to >= watched.conversion_date)
@@ -530,14 +541,14 @@ function ConversionDialog({ company, open, record, mutation, onClose }: { compan
       form.setValue(`workers.${index}.rate_per_kg`, numberValue(rate.rate_per_kg), { shouldValidate: true })
     }
   }
-  const chooseType = (value: string) => {
+  const chooseType = (value: string, created?: ConversionType) => {
     if (value === '__manual__') {
       form.setValue('conversion_type_id', '')
       form.setValue('chip_type', '', { shouldValidate: true })
       form.setValue('chip_name', '', { shouldValidate: true })
       return
     }
-    const type = types.find((item) => item.id === value)
+    const type = created ?? types.find((item) => item.id === value)
     form.setValue('conversion_type_id', value, { shouldValidate: true })
     if (!type) return
     form.setValue('chip_type', type.name, { shouldValidate: true })
@@ -556,7 +567,7 @@ function ConversionDialog({ company, open, record, mutation, onClose }: { compan
     })
   }
   useEffect(() => {
-    if (!selectedBulk || !types.length) return
+    if (!selectedBulk || !types.length || form.getValues('conversion_type_id')) return
     const matchingType = conversionTypeForBulkMaterial(types, selectedBulk.item_name)
     if (matchingType && matchingType.id !== form.getValues('conversion_type_id')) chooseType(matchingType.id)
   }, [selectedBulk?.item_id, typesQuery.data]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -585,6 +596,7 @@ function ConversionDialog({ company, open, record, mutation, onClose }: { compan
       })) },
     })
   })
+  if (addingType) return <ConversionTypeDialog open record={null} onCreated={item=>chooseType(item.id,item)} onClose={()=>setAddingType(false)}/>
   return (
     <Dialog open={open} onClose={onClose} title={record ? 'Correct bulk-to-chip conversion' : 'Post bulk-to-chip conversion'} description={record ? 'The original record and its accounting trail remain intact as a reversal; this saves a linked corrected replacement.' : 'Choose saved setup values for fast entry, or select Manual to type one-off data.'} size="wide" closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={onClose} disabled={mutation.isPending}>Cancel</Button><Button icon={Recycle} loading={mutation.isPending} onClick={() => void submit()}>{record ? 'Save correction' : 'Post conversion & earnings'}</Button></>}>
       <form className="form-stack" onSubmit={(event) => void submit(event)}>
@@ -609,13 +621,14 @@ function ConversionDialog({ company, open, record, mutation, onClose }: { compan
             required
             error={form.formState.errors.source_item_id?.message}
           />
-          <Field label="Conversion type" required hint={typesQuery.isError ? 'Saved types could not be loaded. Choose Manual to continue.' : undefined}>
+          <div className="mo-choice"><Field label="Conversion type" required hint={typesQuery.isError ? 'Saved types could not be loaded. Choose Manual to continue.' : undefined}>
             <Select aria-label="Conversion type" value={selectedTypeId || '__manual__'} onChange={(event) => chooseType(event.target.value)}>
               <option value="__manual__">Manual — type your own</option>
               {typesQuery.isLoading ? <option value="" disabled>Loading saved types…</option> : null}
               {types.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </Select>
           </Field>
+          <Button type="button" size="small" variant="ghost" icon={Plus} onClick={()=>setAddingType(true)}>Add new conversion type</Button></div>
           <MachineSelect company={company} conversion value={form.watch('machine_id')} error={form.formState.errors.machine_id?.message} change={id=>form.setValue('machine_id',id,{shouldValidate:true})}/>
           <Field label="Conversion date"  required><Input type="date" {...form.register('conversion_date')} /></Field>
           <Field label="Input kg" required error={form.formState.errors.input_kg?.message} hint={availableInputKg != null ? `${quantity(availableInputKg)} kg available for this entry; a lower quantity is allowed.` : undefined}><Input aria-label="Input kg" type="number" min="0.000001" max={availableInputKg} step="0.001" {...form.register('input_kg')} /></Field>

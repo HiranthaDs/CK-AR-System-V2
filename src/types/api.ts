@@ -182,6 +182,9 @@ export interface InventorySummary {
 }
 
 export interface InventoryStageSummary {
+  line_count?: number
+  in_stock?: number
+  shared_in_stock?: number
   item_count: number
   total_quantity: Numeric
   shared_total_quantity: Numeric

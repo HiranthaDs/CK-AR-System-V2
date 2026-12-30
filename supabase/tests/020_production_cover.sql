@@ -10,7 +10,7 @@ declare
   saved uuid;
   preview jsonb; posted jsonb; worker uuid;
   fixture_machine uuid;
-  material uuid; batch uuid;
+  rate_id uuid; purchase_id uuid; material uuid; batch uuid; chip uuid; product uuid; press uuid; before_stock numeric;
 begin
   select id into strict company from public.companies where code='CK';
   insert into auth.users(id,email,raw_user_meta_data) values(actor,'target-test-'||actor||'@example.invalid','{}');
@@ -30,10 +30,14 @@ begin
   profile := jsonb_build_object('company_id',company,'name','Target fixture','joined_date',d,
     'pay_model','monthly','monthly_rate',60000,'ot_rate',350,'status','active','employment_type','Permanent','shift','Day');
   staff:=(public.erp_execute('employee.upsert',profile||jsonb_build_object('monthly_incentive',50000),'staff-'||actor)->>'id')::uuid;
-  material:=private.resolve_inventory_item(null,'Bulk '||actor,'bulk',actor);
-  update public.inventory_balances set quantity_on_hand=200,inventory_value=2000 where item_id=material;
-  insert into public.company_inventory_balances(company_id,item_id,quantity_on_hand,inventory_value)
-    values(company,material,200,2000) on conflict(company_id,item_id) do update set quantity_on_hand=200,inventory_value=2000;
+  rate_id:=(public.erp_execute('bulk_rm_rate.upsert',jsonb_build_object('company_id',company,
+    'material_type','Bulk '||actor,'effective_from',d,'rate_per_kg',10),'rate-'||actor)->>'id')::uuid;
+  purchase_id:=(public.erp_execute('rm_purchase.post',jsonb_build_object('company_id',company,
+    'purchase_date',d,'payment_method','credit','items',jsonb_build_array(jsonb_build_object(
+    'bulk_rm_rate_id',rate_id,'quantity_kg',200,'rate_per_kg',10))),'purchase-'||actor)->>'id')::uuid;
+  select item_id into strict material from raw_material_purchases where consignment_id=purchase_id;
+  assert exists(select from company_inventory_position where company_id=company and item_id=material
+    and quantity_on_hand=200 and shared_quantity_on_hand=200 and inventory_value=2000);
   fixture_machine:=(public.erp_execute('machine.save',jsonb_build_object(
     'company_id',company,'name','','kind','Crusher Machine','category','Conversions',
     'location','Block A','status','Active'),'crusher-'||actor)->>'id')::uuid;
@@ -45,6 +49,33 @@ begin
   if not exists(select 1 from public.conversions where id=batch and machine_id=fixture_machine and labor_cost=1500)
     or not exists(select 1 from public.employee_open_earnings where employee_id=staff and daily_target_kg=100 and quantity=83 and amount=1500)
     then raise exception 'Daily pay or production target mismatch'; end if;
+  -- Consume the actual conversion output in a run before claiming the worker's earnings.
+  select output_item_id into strict chip from conversions where id=batch;
+  assert exists(select from company_inventory_position where company_id=company and item_id=material and quantity_on_hand=100 and shared_quantity_on_hand=100);
+  assert exists(select from company_inventory_position where company_id=company and item_id=chip and quantity_on_hand=90 and shared_quantity_on_hand=90);
+  press:=(public.erp_execute('machine.save',jsonb_build_object('company_id',company,'name','','kind','Injection Molding Machine',
+    'category','Production','location','Block A','status','Active'),'press-'||actor)->>'id')::uuid;
+  product:=(public.erp_execute('product.upsert',jsonb_build_object('company_id',company,'name','Clip '||actor,
+    'product_category','Head Clip','product_type','QA '||actor,'selling_price',80),'clip-'||actor)->>'id')::uuid;
+  select coalesce(sum(total_quantity),0) into before_stock from company_inventory_stage_summary where company_id=company and stage='finished';
+  perform public.erp_execute('production.post',jsonb_build_object('company_id',company,'machine_id',press,'production_date',d,
+    'operator_employee_id',staff,'chip_item_id',chip,'finished_item_id',product,'product_category','Head Clip',
+    'product_type','QA '||actor,'selling_price',80,'input_kg',20,'output_quantity',50,'overhead_cost',0,'working_hours',2),'run-'||actor);
+  assert exists(select from company_inventory_position where company_id=company and item_id=chip and quantity_on_hand=70 and shared_quantity_on_hand=70);
+  assert exists(select from company_inventory_position where company_id=company and item_id=product and quantity_on_hand=50 and shared_quantity_on_hand=50);
+  assert not exists(select from company_inventory_position where company_id<>company and item_id in (chip,product,material) and quantity_on_hand<>0);
+  perform public.erp_execute('product.reverse',jsonb_build_object('company_id',company,'id',product,'confirmation','reverse'),'off-'||actor);
+  assert exists(select from company_inventory_stage_summary where company_id=company and stage='finished' and total_quantity=before_stock+50);
+  -- Piecework is based on the worker's allocated kg. Reversing releases the input
+  -- and removes the unclaimed earning without affecting the daily-pay batch.
+  batch:=(public.erp_execute('conversion.post',jsonb_build_object('machine_id',fixture_machine,'company_id',company,'conversion_date',d,
+    'source_item_id',material,'chip_name','Chip '||actor,'chip_type','Grinding','input_kg',100,'output_kg',90,
+    'workers',jsonb_build_array(jsonb_build_object('employee_id',staff,'task','Grinding','quantity_kg',80,
+      'rate_per_kg',12.50))),'piece-'||actor)->>'id')::uuid;
+  assert exists(select from employee_open_earnings where employee_id=staff and quantity=80 and amount=1000);
+  perform public.erp_execute('conversion.reverse',jsonb_build_object('company_id',company,'id',batch,'reason','Test reversal'),'undo-batch-'||actor);
+  assert not exists(select from employee_open_earnings where employee_id=staff and amount=1000);
+  assert exists(select from company_inventory_position where company_id=company and item_id=material and quantity_on_hand=100 and shared_quantity_on_hand=100);
   work:=jsonb_build_object('company_id',company,'employee_id',staff,'work_date',d,'scheduled_shift','day',
     'attendance_choice','present','is_absent',false,'in_time','08:00','out_time','17:00','target_hours',8,'target_percent',100,
     'production_total',1500,'production_cover',1500);

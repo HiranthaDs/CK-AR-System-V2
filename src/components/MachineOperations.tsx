@@ -1,9 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Plus,
   Eye,
   Pencil,
   ArrowRightLeft,
+  ChevronLeft,
+  ChevronRight,
   SlidersHorizontal,
   CircleCheck,
   AlertTriangle,
@@ -281,6 +283,28 @@ export function MachineOperations({
   const calendar = view === 'Maintenance Calendar'
   const registry = records.some((section) => section === view)
   const board = view === 'Machine Board'
+  const lanes = useRef<HTMLDivElement>(null)
+  const [edges, setEdges] = useState({left:false, right:false})
+  useEffect(()=>{
+    const panel = lanes.current
+    if (!panel) return
+    const update = () => {
+      const left = panel.scrollLeft > 1
+      const right = panel.scrollLeft + panel.clientWidth < panel.scrollWidth - 1
+      setEdges(old=>old.left===left && old.right===right ? old : {left,right})
+    }
+    update()
+    const resize = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null
+    resize?.observe(panel)
+    panel.addEventListener('scroll',update)
+    return ()=>{resize?.disconnect();panel.removeEventListener('scroll',update)}
+  },[board,table,activity.isLoading,filters.state,rows.length])
+  const scrollLane = (direction: number) => {
+    const panel = lanes.current
+    if (!panel) return
+    const step = (panel.querySelector('section')?.offsetWidth ?? panel.clientWidth) + 12
+    panel.scrollBy({ left: direction * step, behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+  }
   const filter = (key: string, value: string) => {
     setFilters({ ...filters, [key]: value })
     setPage(1)
@@ -687,7 +711,13 @@ export function MachineOperations({
                   {pager}
                 </>
               ) : (
-                <div className="mo-board" tabIndex={0}>
+                <div className="mo-board-shell">
+                  <div className="mo-board-nav">
+                    <strong>{rows.length} machines</strong>
+                    <Button size="small" variant="secondary" aria-label="Previous status column" disabled={!edges.left} onClick={()=>scrollLane(-1)}><ChevronLeft size={18}/></Button>
+                    <Button size="small" variant="secondary" aria-label="Next status column" disabled={!edges.right} onClick={()=>scrollLane(1)}><ChevronRight size={18}/></Button>
+                  </div>
+                <div className="mo-board" role="region" aria-label="Machine status columns" ref={lanes} tabIndex={0}>
                   {states
                     .filter((s, i) => (filters.state ? s === filters.state : i < 5 || count(s)))
                     .map((s) => (
@@ -703,6 +733,7 @@ export function MachineOperations({
                         )}
                       </section>
                     ))}
+                </div>
                 </div>
               )}
             </>

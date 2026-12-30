@@ -45,7 +45,7 @@ function OptionEditor({company,field,parent,initial='',record,close,done}:Scope 
   return <fieldset style={{minWidth:0,display:'grid',gap:10,border:'1px solid var(--border, #ccd5df)',borderRadius:10}}
     disabled={save.isPending} onKeyDown={e=>{if(e.key==='Enter' && e.target instanceof HTMLInputElement)e.preventDefault()}}>
     <legend>{record?'Edit':'Add new'} {labels[field].toLowerCase()} {parent && ' · '+parent}</legend>
-    <Field label="Option name"><Input autoFocus maxLength={100} value={label} onChange={e=>setLabel(e.target.value)} /></Field>
+    <Field label="Option name"><Input autoFocus disabled={field==='machine_category'} maxLength={100} value={label} onChange={e=>setLabel(e.target.value)} /></Field>
     {field==='machine_type' && <div className="toolbar">
       <label><input type="checkbox" disabled={!canRun} checked={canRun&&production} onChange={e=>setProduction(e.target.checked)} /> Production</label>
       <label><input type="checkbox" disabled={!canConvert} checked={canConvert&&conversion} onChange={e=>setConversion(e.target.checked)} /> Conversion</label>
@@ -81,10 +81,11 @@ export function MasterChoice({field,parent='',value,change,company,error}:Omit<S
 }){
   const options=useOptions(company)
   const [manual,setManual]=useState(false)
+  const [adding,setAdding]=useState(false)
   const label=labels[field]
-  const entries=options.data?.filter(o=>o.active&&o.field===field&&keyOf(o.parent)===keyOf(parent))??[]
+  const entries=options.data?.filter(o=>o.active&&o.field===field&&keyOf(o.parent)===keyOf(parent)&&(field!=='machine_category'||['production','conversions'].includes(keyOf(o.label))))??[]
   entries.sort((a,b)=>rank(a.label)-rank(b.label) || a.label.localeCompare(b.label,undefined,{numeric:true}))
-  const custom=field!=='machine_type'||!['production','conversions'].includes(keyOf(parent))
+  const custom=field!=='machine_category' && field!=='machine_type'
   const selected=entries.find(o=>keyOf(o.label)===keyOf(value))?.label
   const manualKey='__manual__'
   return <div className="mo-choice">
@@ -101,6 +102,10 @@ export function MasterChoice({field,parent='',value,change,company,error}:Omit<S
         {custom&&<option value={manualKey}>{field==='location'?'Manual':'Type '+label.toLowerCase()}</option>}
       </Select>
     </Field>
+    {field==='machine_type' && parent && (adding
+      ? <OptionEditor field={field} company={company} parent={parent} close={()=>setAdding(false)}
+          done={label=>{change(label);setAdding(false)}}/>
+      : <Button type="button" size="small" variant="ghost" icon={Plus} onClick={()=>setAdding(true)}>Add new machine type</Button>)}
     {manual&&<Field label={'Enter '+label.toLowerCase()} required>
       <Input required maxLength={100} value={value} onChange={e=>change(e.target.value)}/>
     </Field>}
@@ -155,7 +160,7 @@ export function MasterSettings({company,write}:{company:string;write:boolean}){
         {rows.filter(o=>o.field===dependency&&o.active).map(o=><option key={o.id}>{o.label}</option>)}
       </Select>}
       <Input aria-label="Search options" placeholder="Search options" value={search} onChange={e=>setSearch(e.target.value)}/>
-      {write && <Button type="button" icon={Plus} disabled={!!dependency&&!parent} onClick={()=>setEditor('new')}>Add new</Button>}
+      {write && field!=='machine_category' && <Button type="button" icon={Plus} disabled={!!dependency&&!parent} onClick={()=>setEditor('new')}>Add new</Button>}
     </div>
     {options.error && <p role="alert">{options.error.message}</p>}
     {options.isLoading && <p>Loading options…</p>}

@@ -400,3 +400,21 @@ it.each([
     ]),
   }))
 })
+
+it.each([
+  ['shared_in','shared_quantity_on_hand','gt'],
+  ['owned_out','quantity_on_hand','lte'],
+])('filters %s before inventory pagination', async (stock,column,operator) => {
+  const { route } = matchRoute('GET', '/inventory/chips')
+  const selectPage = vi.fn().mockResolvedValue({ items: [] })
+  await route.handler({
+    principal: {companyId:'ck'}, gateway:{selectPage}, config:{defaultPageSize:30,maxPageSize:100},
+    query:new URLSearchParams({stock}),
+  })
+  expect(selectPage).toHaveBeenCalledWith('company_inventory_position',expect.objectContaining({
+    companyId:'ck', filters:expect.arrayContaining([
+      expect.objectContaining({column:'stage',value:'chip'}),
+      expect.objectContaining({column,operator,value:0}),
+    ]),
+  }))
+})

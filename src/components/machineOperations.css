@@ -170,12 +170,26 @@
   height: 8px;
   margin-block: 5px 10px;
 }
+.mo-board-shell {
+  min-width: 0;
+}
+.mo-board-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.mo-board-nav strong {
+  margin-right: auto;
+}
 .mo-board {
   display: flex;
   gap: 12px;
   padding-bottom: 12px;
   align-items: stretch;
-  overflow-x: auto;
+  overflow: auto;
+  max-height: clamp(300px, 64dvh, 820px);
+  scroll-padding-top: 52px;
   scroll-snap-type: x proximity;
 }
 .mo-board section {
@@ -189,7 +203,13 @@
 }
 .mo-board h3 {
   font-size: 0.9rem;
-  margin: 0.35rem 0 0.9rem;
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  margin: -10px -10px 10px;
+  padding: 12px 10px;
+  background: var(--surface-soft);
+  border-bottom: 1px solid var(--line);
 }
 .mo-machine {
   display: grid;

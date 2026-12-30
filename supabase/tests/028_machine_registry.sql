@@ -43,10 +43,13 @@ begin
  assert not exists(select from production_options where company_id=other and field='location' and label='Workshop 7');
  perform public.erp_execute('machine.save',base||'{"category":"Conversions","kind":"Other"}',gen_random_uuid()::text);
  assert exists(select from machines where company_id=c and name='Other 01');
- perform public.erp_execute('machine.save',base||'{"category":"Utilities","kind":"Fan","location":"  Workshop   7  "}',gen_random_uuid()::text);
+ perform pg_temp.reject_command('machine.save',base||'{"category":"Utilities","kind":"Fan"}','Select Production or Conversions');
+ perform pg_temp.reject_command('option.save',jsonb_build_object('company_id',c,'field','machine_category','label','Misc'),'Select Production or Conversions');
+ perform public.erp_execute('option.save',jsonb_build_object('company_id',c,'field','machine_type','parent','Conversions','label','New mill','conversion',true),gen_random_uuid()::text);
+ perform public.erp_execute('machine.save',base||'{"category":"Conversions","kind":"New mill","location":"  Workshop   7  "}',gen_random_uuid()::text);
  assert (select count(*)=1 from production_options where company_id=c and field='location' and private.option_key(label)='workshop 7');
- assert exists(select from production_options where company_id=c and field='machine_type' and parent='Utilities' and label='Fan');
- -- Registry breakdowns also work when the board has a confirmed operational baseline.
+ assert private.machine_eligible(c,'Conversions','New mill',false);
+ assert not private.machine_eligible(other,'Conversions','New mill',false);
  perform public.erp_execute('machine.transition',jsonb_build_object('company_id',c,'machine_id',mid,'revision',0,'target','Operational','note','Initial check'),gen_random_uuid()::text);
  cmd:=jsonb_build_object('company_id',c,'machine_id',mid,'kind','Breakdown','started','2026-12-01 09:15','description','Jam','cost',0,'status','Open');
  cmd:=cmd||jsonb_build_object('event_id',public.erp_execute('service.save',cmd,gen_random_uuid()::text)->>'id');

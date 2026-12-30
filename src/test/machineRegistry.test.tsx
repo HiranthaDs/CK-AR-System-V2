@@ -145,3 +145,19 @@ it('clears a stored machine ID if a breakdown removes it from eligible options',
   await waitFor(() => expect(change).toHaveBeenCalledWith(''))
   expect(screen.queryByRole('option', { name: /Mixer Machine/ })).toBeNull()
 })
+
+it('keeps categories fixed and saves new types under the chosen category',async()=>{
+  const post = vi.spyOn(api,'post').mockResolvedValue({label:'New mill'})
+  const user = setup(<Machines company="CK" admin write />)
+  await user.click(await screen.findByText('Add New Machine'))
+  const category = screen.getByRole('combobox',{name:'Machine category'})
+  expect(within(category).getAllByRole('option').map(o=>o.textContent)).toEqual(['Select machine category','Production','Conversions'])
+  await user.selectOptions(category,'Conversions')
+  await user.click(screen.getByRole('button',{name:'Add new machine type'}))
+  await user.type(screen.getByLabelText('Option name'),'New mill')
+  await user.click(screen.getByRole('button',{name:'Save & use'}))
+  expect(post).toHaveBeenCalledWith('/production-options',expect.objectContaining({
+    field:'machine_type',parent:'Conversions',label:'New mill',conversion:true,production:false,
+  }))
+  await waitFor(()=>expect(screen.getByRole('textbox',{name:/Machine name/})).toHaveValue('New mill 01'))
+})

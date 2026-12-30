@@ -9,7 +9,10 @@ import { InventoryPage } from '../pages/InventoryPage'
 vi.mock('../layout/AppShell', () => ({
   useAppContext: () => ({
     me: {
+      active_company_id: 'ck',
       active_company_code: 'CK',
+      companies: [{company_id:'ar',code:'AR',permission_codes:['inventory.read']},
+        {company_id:'hidden',code:'Hidden',permission_codes:[]}],
       active_company_name: 'CK Plastics',
     },
   }),
@@ -70,6 +73,26 @@ describe('inventory summary drill-downs', () => {
       page_size: 25,
       descending: false,
       stage: 'finished',
-    }, expect.any(AbortSignal)))
+    }, expect.any(AbortSignal), 'ck'))
   })
+})
+
+it('separates warehouse availability from the selected company stock',async()=>{
+  const user = userEvent.setup()
+  const stage = {item_count:1, total_quantity:0, shared_total_quantity:7, total_value:0, in_stock:0,shared_in_stock:1}
+  vi.spyOn(api,'get').mockResolvedValue({bulk:stage,chips:stage,finished:stage,total_value:0})
+  const list=vi.spyOn(api,'list').mockResolvedValue({items:[{
+    item_id:'a',item_name:'Chip A',stage:'finished',quantity_on_hand:0,shared_quantity_on_hand:7,is_active:true,
+  }],total:1,page:1,pages:1,page_size:30})
+  render(<QueryClientProvider client={new QueryClient()}><InventoryPage/></QueryClientProvider>)
+  expect(screen.queryByRole('button',{name:'Hidden'})).toBeNull()
+  await user.click(screen.getByRole('button',{name:'AR'}))
+  expect(await screen.findByText('AR stock value')).toBeInTheDocument()
+  await user.selectOptions(screen.getByLabelText('Availability'),'out')
+  expect(list).toHaveBeenCalledWith('/inventory/finished',expect.objectContaining({stock:'owned_out'}),expect.any(AbortSignal),'ar')
+  expect(await screen.findByText('Out of stock',{selector: 'span'})).toBeInTheDocument()
+  await user.click(screen.getByRole('button',{name:'Shared warehouse'}))
+  await user.selectOptions(screen.getByLabelText('Availability'),'in')
+  expect(await screen.findByText('Available')).toBeInTheDocument()
+  expect(list).toHaveBeenCalledWith('/inventory/finished',expect.objectContaining({stock:'shared_in'}),expect.any(AbortSignal),'ck')
 })

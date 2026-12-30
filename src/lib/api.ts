@@ -12,6 +12,7 @@ export interface ApiRequestOptions<TBody = unknown> {
   idempotencyKey?: string | undefined
   requestId?: string | undefined
   retryAuth?: boolean | undefined
+  readCompanyId?: string | undefined
 }
 
 export interface ApiProblem {
@@ -146,6 +147,7 @@ export async function apiRequest<TResponse, TBody = unknown>(
   const requestId = options.requestId ?? makeRequestId()
   const idempotencyKey = method === 'GET' ? undefined : (options.idempotencyKey ?? makeRequestId())
 
+  const company = method === 'GET' ? options.readCompanyId ?? activeCompanyId : activeCompanyId
   const execute = async (refresh: boolean) => {
     const token = refresh ? await refreshedAccessToken() : await currentAccessToken()
     if (!token) throw new ApiError('Your in-memory session has ended. Please sign in again.', 401)
@@ -159,7 +161,7 @@ export async function apiRequest<TResponse, TBody = unknown>(
     })
     if (options.body !== undefined) headers.set('Content-Type', 'application/json')
     if (idempotencyKey) headers.set('Idempotency-Key', idempotencyKey)
-    if (activeCompanyId) headers.set('X-Company-ID', activeCompanyId)
+    if (company) headers.set('X-Company-ID', company)
 
     const init: RequestInit = {
       method,
@@ -253,10 +255,10 @@ export async function publicApiRequest<TResponse, TBody = unknown>(
 }
 
 export const api = {
-  get: <T>(path: string, query?: ApiQuery, signal?: AbortSignal) =>
-    apiRequest<T>(path, { query, signal }),
-  list: <T>(path: string, query?: ApiQuery, signal?: AbortSignal) =>
-    apiRequest<Page<T>>(path, { query, signal }),
+  get: <T>(path: string, query?: ApiQuery, signal?: AbortSignal, readCompanyId?: string) =>
+    apiRequest<T>(path, { query, signal, readCompanyId }),
+  list: <T>(path: string, query?: ApiQuery, signal?: AbortSignal, readCompanyId?: string) =>
+    apiRequest<Page<T>>(path, { query, signal, readCompanyId }),
   post: <T, B = unknown>(path: string, body: B, idempotencyKey?: string) =>
     apiRequest<T, B>(path, { method: 'POST', body, idempotencyKey }),
   patch: <T, B = unknown>(path: string, body: B, idempotencyKey?: string) =>

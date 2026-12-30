@@ -67,3 +67,12 @@ describe('company-aware API requests', () => {
     )
   })
 })
+
+it('scopes an inventory read to another authorized company without changing subsequent writes', async () => {
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(Response.json({})))
+  setActiveCompanyId('ck')
+  await api.list('/inventory/chips', {}, undefined, 'ar')
+  await api.post('/production', {})
+  expect(fetchMock.mock.calls.map(([,init])=>new Headers(init?.headers).get('X-Company-ID'))).toEqual(['ar','ck'])
+  expect(getActiveCompanyId()).toBe('ck')
+})
