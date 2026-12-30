@@ -164,8 +164,10 @@ export function PublicCatalogPage() {
         <div className="catalog-products">
           <div className="catalog-controls">
             <label className="catalog-search"><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search products" aria-label="Search products" /></label>
-            <div className="catalog-categories" aria-label="Product categories">{categories.map((item) => <button type="button" className={category === item ? 'active' : ''} key={item} onClick={() => setCategory(item)}>{item}</button>)}</div>
+            <div className="catalog-categories" aria-label="Product categories">{categories.map((item) => <button type="button" aria-pressed={category === item} className={category === item ? 'active' : ''} key={item} onClick={() => setCategory(item)}>{item}</button>)}</div>
           </div>
+          {(search || category !== 'All') && <div className="toolbar"><span role="status">{visible.length} matching products</span>
+            <button type="button" className="button button--secondary button--small" onClick={()=>{setSearch('');setCategory('All')}}>Reset filters</button></div>}
           {catalogQuery.isLoading ? <LoadingState label="Loading products…" /> : catalogQuery.isError ? <ErrorState error={catalogQuery.error} onRetry={() => void catalogQuery.refetch()} /> : visible.length ? <div className="catalog-product-grid">{visible.map((product) => {
             const quantity = cart[product.id] ?? 0
             return <article className="catalog-product-card" key={product.id}>

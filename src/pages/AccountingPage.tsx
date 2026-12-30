@@ -149,10 +149,14 @@ async function loadAccountBalances(year: number, signal: AbortSignal): Promise<A
 }
 
 export function AccountingPage() {
-  const { year } = useAppContext()
+  const { year, me } = useAppContext()
+  const admin = me.permission_codes.includes('system.admin')
+  const reports = admin || me.permission_codes.includes('reports.read')
+  const canWrite = admin || me.permission_codes.includes('finance.write')
+  const finance = admin || me.permission_codes.includes('finance.read') || canWrite
   const toast = useToast()
   const queryClient = useQueryClient()
-  const [tab, setTab] = useState<AccountingTab>('overview')
+  const [tab, setTab] = useState<AccountingTab>(finance ? 'overview' : 'reports')
   const [ledgerPage, setLedgerPage] = useState(1)
   const [journalPage, setJournalPage] = useState(1)
   const [search, setSearch] = useState('')
@@ -168,11 +172,12 @@ export function AccountingPage() {
   const effectiveMonthFilter = monthFilter.startsWith(`${year}-`) ? monthFilter : ''
 
   const balancesQuery = useQuery({
-    queryKey: ['account-balances', year],
+    queryKey: ['account-balances', me.active_company_id, year],
+    enabled: finance,
     queryFn: ({ signal }) => loadAccountBalances(year, signal),
   })
   const ledgerQuery = useQuery({
-    queryKey: ['ledger', year, ledgerPage, search, moduleFilter, categoryFilter, effectiveMonthFilter],
+    queryKey: ['ledger', me.active_company_id, year, ledgerPage, search, moduleFilter, categoryFilter, effectiveMonthFilter],
     queryFn: ({ signal }) => api.list<LedgerRow>('/ledger', {
       year,
       page: ledgerPage,
@@ -185,12 +190,12 @@ export function AccountingPage() {
     enabled: tab === 'ledger',
   })
   const journalsQuery = useQuery({
-    queryKey: ['journals', year, journalPage],
+    queryKey: ['journals', me.active_company_id, year, journalPage],
     queryFn: ({ signal }) => api.list<Journal>('/journals', { from_date: `${year}-01-01`, to_date: `${year}-12-31`, page: journalPage, page_size: 25 }, signal),
     enabled: tab === 'journal',
   })
   const reportQuery = useQuery({
-    queryKey: ['report', 'financial-summary', year],
+    queryKey: ['report', 'financial-summary', me.active_company_id, year],
     queryFn: ({ signal }) => api.get<ReportPayload>('/reports/financial-summary', { year }, signal),
     enabled: tab === 'reports' || tab === 'studio' || studioDisclaimerOpen,
   })
@@ -277,12 +282,12 @@ export function AccountingPage() {
         </InlineNotice>
       ) : null}
       <Tabs value={tab} onChange={changeTab} ariaLabel="Accounting sections" items={[
-        { value: 'overview', label: 'Overview', icon: Scale },
-        { value: 'quick', label: 'Quick entry', icon: ReceiptText },
-        { value: 'journal', label: 'Journals', icon: ListPlus },
-        { value: 'ledger', label: 'Master ledger', icon: BookOpenCheck },
-        { value: 'reports', label: 'Statements', icon: FileBarChart },
-        { value: 'studio', label: 'PDF Studio', icon: FilePenLine },
+        ...(finance ? [{ value: 'overview' as const, label: 'Overview', icon: Scale }] : []),
+        ...(canWrite ? [{ value: 'quick' as const, label: 'Quick entry', icon: ReceiptText }] : []),
+        ...(finance ? [{ value: 'journal' as const, label: 'Journals', icon: ListPlus }] : []),
+        ...(finance ? [{ value: 'ledger' as const, label: 'Master ledger', icon: BookOpenCheck }] : []),
+        ...(reports ? [{ value: 'reports' as const, label: 'Statements', icon: FileBarChart }] : []),
+        ...(reports && finance ? [{ value: 'studio' as const, label: 'PDF Studio', icon: FilePenLine }] : []),
       ]} />
 
       {tab === 'overview' ? <AccountingOverview loading={balancesQuery.isLoading} error={balances.length ? null : balancesQuery.error} refreshError={balancesQuery.isRefetchError ? balancesQuery.error : null} balances={balances} totals={totals} retry={() => void balancesQuery.refetch()} /> : null}
@@ -299,6 +304,7 @@ export function AccountingPage() {
           query={journalsQuery}
           page={journalPage}
           setPage={setJournalPage}
+          canWrite={canWrite}
           onReverse={setReverseTarget}
         />
       ) : null}
@@ -383,24 +389,47 @@ function AccountingOverview({ loading, error, refreshError, balances, totals, re
   totals: { assets: number; liabilities: number; equity: number; revenue: number; expenses: number; debit: number; credit: number }
   retry: () => void
 }) {
+  const [category, setCategory] = useState('')
+  const [term, setTerm] = useState('')
+  const matches = balances.filter(row => {
+    const kind = String(row.category ?? '').trim().toLowerCase()
+    return (!category || (category === 'result' ? ['revenue','expense'].includes(kind) : category === kind))
+      && [row.account_name,row.account_code].join(' ').toLowerCase().includes(term.toLowerCase().trim())
+  })
+  const filter = (kind: string) => ({
+    pressed: category === kind,
+    onClick: () => setCategory(category === kind ? '' : kind),
+  })
   if (loading) return <LoadingState label="Reconciling account balances…" />
   if (error) return <ErrorState error={error} onRetry={retry} />
+  if (!balances.length) return <EmptyState message="No account balances for the selected year." />
   const difference = roundCurrency(totals.debit - totals.credit)
   return (
     <div className="page-stack">
       {refreshError ? <InlineNotice tone="warning" title="Latest refresh failed">The last successfully loaded balances remain visible. Retry before relying on this snapshot for a financial decision.</InlineNotice> : null}
       {Math.abs(difference) >= 0.005 ? <InlineNotice tone="danger" title="Trial balance mismatch">Debits and credits differ by {money(Math.abs(difference))}. Review the ledger before issuing reports.</InlineNotice> : <InlineNotice tone="success" title="Trial balance verified">Posted debit and credit totals are balanced.</InlineNotice>}
       <div className="stats-grid stats-grid--four">
-        <StatCard label="Assets" value={money(totals.assets)} icon={Landmark} tone="blue" />
-        <StatCard label="Liabilities" value={money(totals.liabilities)} icon={WalletCards} tone="amber" />
-        <StatCard label="Equity" value={money(totals.equity)} icon={Scale} tone="purple" />
-        <StatCard label="Net result" value={money(roundCurrency(totals.revenue - totals.expenses))} icon={totals.revenue >= totals.expenses ? TrendingUp : TrendingDown} tone={totals.revenue >= totals.expenses ? 'green' : 'red'} />
+        <StatCard {...filter('asset')} label="Assets" value={money(totals.assets)} icon={Landmark} tone="blue" />
+        <StatCard {...filter('liability')} label="Liabilities" value={money(totals.liabilities)} icon={WalletCards} tone="amber" />
+        <StatCard {...filter('equity')} label="Equity" value={money(totals.equity)} icon={Scale} tone="purple" />
+        <StatCard {...filter('result')} label="Net result" value={money(roundCurrency(totals.revenue - totals.expenses))} icon={totals.revenue >= totals.expenses ? TrendingUp : TrendingDown} tone={totals.revenue >= totals.expenses ? 'green' : 'red'} />
       </div>
       <Card>
-        <SectionTitle title="Account balances" description="Balances are classified by the chart of accounts, not browser-side name matching." />
+        <SectionTitle title="Account balances" description="Select a summary card to filter accounts. Trial balance covers all accounts." />
+        <div className="toolbar">
+          <SearchBox value={term} onChange={setTerm} placeholder="Search account name or code" />
+          <Select aria-label="Account category" value={category} onChange={e=>setCategory(e.target.value)}>
+            <option value="">All categories</option>
+            {['asset','liability','equity','revenue','expense'].map(k=><option key={k} value={k}>{titleCase(k)}</option>)}
+            <option value="result">Revenue and expenses</option>
+          </Select>
+          {(category || term) && <Button size="small" variant="ghost" onClick={()=>{setCategory('');setTerm('')}}>Reset filters</Button>}
+          <small>{matches.length} of {balances.length} accounts</small>
+        </div>
         {balances.length ? <TableWrap><table><thead><tr><th>Code</th><th>Account</th><th>Category</th><th className="numeric">Debit</th><th className="numeric">Credit</th><th className="numeric">Balance</th></tr></thead><tbody>
-          {balances.map((row, index) => <tr key={row.account_id ?? row.account_code ?? index}><td className="mono">{row.account_code ?? '—'}</td><td><strong>{row.account_name ?? 'Unassigned'}</strong></td><td><Badge>{titleCase(row.category)}</Badge></td><td className="numeric">{money(row.debit_total ?? row.debit ?? 0)}</td><td className="numeric">{money(row.credit_total ?? row.credit ?? 0)}</td><td className="numeric"><strong>{money(row.balance ?? 0)}</strong></td></tr>)}
-        </tbody><tfoot><tr><td colSpan={3}>Trial balance</td><td className="numeric">{money(totals.debit)}</td><td className="numeric">{money(totals.credit)}</td><td className="numeric">{money(difference)}</td></tr></tfoot></table></TableWrap> : <EmptyState message="Post a journal to begin the fiscal ledger." />}
+          {!matches.length && <tr><td colSpan={6}>No matching accounts.</td></tr>}
+          {matches.map((row, index) => <tr key={row.account_id ?? row.account_code ?? index}><td className="mono">{row.account_code ?? '—'}</td><td><strong>{row.account_name ?? 'Unassigned'}</strong></td><td><Badge>{titleCase(row.category)}</Badge></td><td className="numeric">{money(row.debit_total ?? row.debit ?? 0)}</td><td className="numeric">{money(row.credit_total ?? row.credit ?? 0)}</td><td className="numeric"><strong>{money(row.balance ?? 0)}</strong></td></tr>)}
+        </tbody><tfoot><tr><td colSpan={3}>{category || term ? 'Trial balance · all accounts' : 'Trial balance'}</td><td className="numeric">{money(totals.debit)}</td><td className="numeric">{money(totals.credit)}</td><td className="numeric">{money(difference)}</td></tr></tfoot></table></TableWrap> : <EmptyState message="Post a journal to begin the fiscal ledger." />}
       </Card>
     </div>
   )
@@ -502,7 +531,7 @@ function AccountingFieldControl({ help, children }: { help: string; children: Re
   return <div className="accounting-field-control">{children}<details className="field-info"><summary aria-label="Open field guidance"><CircleHelp size={15} aria-hidden="true" /> Info</summary><div className="field-info__popover" role="note"><section><strong>How to use this field</strong><p>{help}</p></section></div></details></div>
 }
 
-function JournalWorkspace({ year, accounts, accountsLoading, accountsError, retryAccounts, mutation, query, page, setPage, onReverse }: {
+function JournalWorkspace({ canWrite, year, accounts, accountsLoading, accountsError, retryAccounts, mutation, query, page, setPage, onReverse }: {
   year: number
   accounts: AccountBalance[]
   accountsLoading: boolean
@@ -512,6 +541,7 @@ function JournalWorkspace({ year, accounts, accountsLoading, accountsError, retr
   query: ReturnType<typeof useQuery<Page<Journal>>>
   page: number
   setPage: (page: number) => void
+  canWrite: boolean
   onReverse: (journal: Journal) => void
 }) {
   const [open, setOpen] = useState(false)
@@ -569,10 +599,10 @@ function JournalWorkspace({ year, accounts, accountsLoading, accountsError, retr
   return (
     <div className="page-stack">
       <Card>
-        <SectionTitle title="Posted journals" description="Corrections use traceable reversals; posted financial records are never silently overwritten." actions={<Button icon={Plus} disabled={accountSelectionUnavailable} onClick={() => setOpen(true)}>New journal</Button>} />
-        {accountsLoading ? <InlineNotice title="Loading chart of accounts">Journal history remains available while posting accounts are prepared.</InlineNotice> : null}
-        {accountsError ? <InlineNotice tone="danger" title="Posting accounts are unavailable">Manual posting is disabled until the chart of accounts reloads. <Button type="button" variant="secondary" size="small" onClick={retryAccounts}>Try again</Button></InlineNotice> : null}
-        {!accountsLoading && !accountsError && allAccounts.length < 2 ? <InlineNotice tone="danger" title="Chart of accounts is not ready">At least two ledger accounts must be configured.</InlineNotice> : null}
+        <SectionTitle title="Posted journals" description="Corrections use traceable reversals; posted financial records are never silently overwritten." actions={canWrite && <Button icon={Plus} disabled={accountSelectionUnavailable} onClick={() => setOpen(true)}>New journal</Button>} />
+        {canWrite && accountsLoading ? <InlineNotice title="Loading chart of accounts">Journal history remains available while posting accounts are prepared.</InlineNotice> : null}
+        {canWrite && accountsError ? <InlineNotice tone="danger" title="Posting accounts are unavailable">Manual posting is disabled until the chart of accounts reloads. <Button type="button" variant="secondary" size="small" onClick={retryAccounts}>Try again</Button></InlineNotice> : null}
+        {canWrite && !accountsLoading && !accountsError && allAccounts.length < 2 ? <InlineNotice tone="danger" title="Chart of accounts is not ready">At least two ledger accounts must be configured.</InlineNotice> : null}
         {query.isRefetchError && journals.length ? <InlineNotice tone="warning" title="Latest journal refresh failed">Showing the last successfully loaded journal page.</InlineNotice> : null}
         {query.isLoading ? <LoadingState /> : query.isError && !query.data ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : journals.length ? <>
           <TableWrap><table><thead><tr><th>Date / reference</th><th>Memo</th><th>Source</th><th className="numeric">Debit</th><th className="numeric">Credit</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>
@@ -581,11 +611,11 @@ function JournalWorkspace({ year, accounts, accountsLoading, accountsError, retr
               const debitTotal = journal.total_debit ?? lines.reduce((sum, line) => sum + numberValue(line.debit), 0)
               const creditTotal = journal.total_credit ?? lines.reduce((sum, line) => sum + numberValue(line.credit), 0)
               const reversible = !journal.status || journal.status === 'posted'
-              return <tr key={journal.id}><td><strong className="mono">{journal.reference_no ?? 'Pending ref'}</strong><span className="table-subtext">{shortDate(journal.journal_date ?? journal.entry_date ?? journal.date)}</span></td><td>{journal.memo ?? '—'}</td><td><Badge>{titleCase(journal.source_module ?? journal.source_type ?? 'manual')}</Badge></td><td className="numeric">{money(debitTotal)}</td><td className="numeric">{money(creditTotal)}</td><td><Badge tone={journal.status === 'reversed' ? 'danger' : 'success'}>{titleCase(journal.status ?? 'posted')}</Badge></td><td><Button variant="ghost" size="small" icon={RotateCcw} disabled={!reversible} onClick={() => onReverse(journal)}>Reverse</Button></td></tr>
+              return <tr key={journal.id}><td><strong className="mono">{journal.reference_no ?? 'Pending ref'}</strong><span className="table-subtext">{shortDate(journal.journal_date ?? journal.entry_date ?? journal.date)}</span></td><td>{journal.memo ?? '—'}</td><td><Badge>{titleCase(journal.source_module ?? journal.source_type ?? 'manual')}</Badge></td><td className="numeric">{money(debitTotal)}</td><td className="numeric">{money(creditTotal)}</td><td><Badge tone={journal.status === 'reversed' ? 'danger' : 'success'}>{titleCase(journal.status ?? 'posted')}</Badge></td><td>{canWrite && <Button variant="ghost" size="small" icon={RotateCcw} disabled={!reversible} onClick={() => onReverse(journal)}>Reverse</Button>}</td></tr>
             })}
           </tbody></table></TableWrap>
           <Pagination page={query.data?.page ?? page} pages={query.data?.pages ?? 0} total={query.data?.total ?? 0} onChange={setPage} />
-        </> : <EmptyState message="No journals have been posted for this fiscal year." action={<Button icon={Plus} disabled={accountSelectionUnavailable} onClick={() => setOpen(true)}>Post first journal</Button>} />}
+        </> : <EmptyState message="No journals have been posted for this fiscal year." action={canWrite && <Button icon={Plus} disabled={accountSelectionUnavailable} onClick={() => setOpen(true)}>Post first journal</Button>} />}
       </Card>
 
       <Dialog open={open} onClose={close} title="Universal journal" description="Use any ledger account, review the warning, and post a balanced entry." size="wide" closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={close} disabled={mutation.isPending}>Cancel</Button><Button loading={mutation.isPending} onClick={() => void submit()} icon={BookOpenCheck}>Review &amp; save</Button></>}>

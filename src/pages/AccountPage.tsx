@@ -29,6 +29,7 @@ export function AccountPage() {
   const auth = useAuth()
   const toast = useToast()
   const { me } = useAppContext()
+  const [showPassword,setShowPassword] = useState(false)
   const [otpSent, setOtpSent] = useState(false)
   const [sendingOtp, setSendingOtp] = useState(false)
   const form = useForm<PasswordValues>({
@@ -60,12 +61,13 @@ export function AccountPage() {
     try {
       await auth.updatePassword(values.password, values.otp)
       form.reset()
+      setShowPassword(false)
       setOtpSent(false)
       toast.success('Password changed', 'Your new password was verified and your secure session was renewed.')
     } catch (error) {
       toast.error(
         'Password was not changed',
-        error instanceof Error ? error.message : 'Confirm your current password and try again.',
+        error instanceof Error ? error.message : 'Check the verification code and try again.',
       )
     }
   })
@@ -75,7 +77,7 @@ export function AccountPage() {
       <PageHeader
         eyebrow="Personal account"
         title="Account & security"
-        description="Manage the password for your individual CK SYS sign-in. This page is available to every signed-in user."
+        description="Manage the password for your individual sign-in. This page is available to every signed-in user."
       />
 
       <div className="account-grid">
@@ -94,8 +96,8 @@ export function AccountPage() {
             title="Change password"
             description="Verify this change with a one-time code sent to your account email."
           />
-          <InlineNotice tone="success" title="Verified password update">
-            Supabase Auth sends the email code and processes the password update. CK SYS never stores your code or password.
+          <InlineNotice title={otpSent ? "Step 2 of 2 · Enter the code and new password" : "Step 1 of 2 · Verify your email"}>
+            Use at least 10 characters with uppercase, lowercase, a number and a symbol.
           </InlineNotice>
           {!otpSent ? (
             <div className="form-stack account-password-form">
@@ -127,7 +129,7 @@ export function AccountPage() {
               <div className="form-grid form-grid--two">
                 <Field label="New password" required error={form.formState.errors.password?.message}>
                   <Input
-                    type="password"
+                    type={showPassword ? "text" : "password"}
                     autoComplete="new-password"
                     aria-label="New password"
                     {...form.register('password')}
@@ -135,13 +137,14 @@ export function AccountPage() {
                 </Field>
                 <Field label="Confirm new password" required error={form.formState.errors.confirm?.message}>
                   <Input
-                    type="password"
+                    type={showPassword ? "text" : "password"}
                     autoComplete="new-password"
                     aria-label="Confirm new password"
                     {...form.register('confirm')}
                   />
                 </Field>
               </div>
+              <label className="work-check"><input type="checkbox" checked={showPassword} onChange={e=>setShowPassword(e.target.checked)} />Show passwords</label>
               <FormActions>
                 <Button type="button" variant="secondary" loading={sendingOtp} onClick={() => void sendOtp()}>
                   Resend code

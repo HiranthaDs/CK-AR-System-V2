@@ -464,6 +464,15 @@ export function SettingsPage() {
         description="Manage company setup, controlled user access, and high-risk system operations."
       />
 
+      <nav aria-label="Settings sections" className="attendance-nav settings-links no-print">
+        <a href="#company-details">Company</a>
+        {me.is_super_admin && <a href="#user-access">User access</a>}
+        <a href="#setup-guide">Guide</a>
+        <a href="#setup-products">Products</a>
+        <a href="#setup-conversions">Conversions</a>
+        {me.permission_codes.includes('system.admin') && <a href="#setup-api">Catalogue API</a>}
+        {me.is_super_admin && <a href="#setup-danger">Danger zone</a>}
+      </nav>
       <Card className="settings-overview">
         <div className="settings-overview__icon"><ShieldCheck size={24} aria-hidden="true" /></div>
         <div>
@@ -475,7 +484,7 @@ export function SettingsPage() {
         </div>
       </Card>
 
-      <Card>
+      <Card id="company-details">
         <SectionTitle
           title="Company invoice details"
           description={`These details and the company mark populate ${me.active_company_name} invoices automatically.`}
@@ -491,7 +500,7 @@ export function SettingsPage() {
       </Card>
 
       {me.is_super_admin ? (
-        <Card className="user-access-card">
+        <Card id="user-access" className="user-access-card">
           <SectionTitle
             title="Login accounts & access"
             description={`Create users and review access shown for ${me.active_company_name}. Group super administrators always receive both CK and AR.`}
@@ -541,7 +550,7 @@ export function SettingsPage() {
         </Card>
       ) : null}
 
-      <Card className="settings-guide-launcher">
+      <Card id="setup-guide" className="settings-guide-launcher">
         <div className="settings-overview__icon"><BookOpen size={24} aria-hidden="true" /></div>
         <div className="settings-guide-launcher__copy">
           <h2>Start here: system workflow</h2>
@@ -553,7 +562,7 @@ export function SettingsPage() {
         </Button>
       </Card>
 
-      <Card className="product-settings-card">
+      <Card id="setup-products" className="product-settings-card">
         <SectionTitle
           title="Products & customer catalogue"
           description="Manage customer-ready product details here or from Production. Stock quantities and costs are never shown on the public link."
@@ -567,7 +576,7 @@ export function SettingsPage() {
         {productsQuery.isLoading ? <LoadingState label="Loading products…" /> : productsQuery.isError ? <ErrorState error={productsQuery.error} onRetry={() => void productsQuery.refetch()} /> : productsQuery.data?.items.length ? <ProductCards products={productsQuery.data.items} onEdit={(product) => { setEditingProduct(product); setProductOpen(true) }} onDelete={setDeletingProduct} /> : <EmptyState message="No products have been added yet." action={<Button icon={Plus} onClick={() => setProductOpen(true)}>Add first product</Button>} />}
       </Card>
 
-      <Card className="conversion-settings">
+      <Card id="setup-conversions" className="conversion-settings">
         <SectionTitle
           title="Conversion types & rates"
           description="Create the dropdown values used by Production & conversion. Manual entry remains available for one-off work."
@@ -588,27 +597,7 @@ export function SettingsPage() {
         </div>
       </Card>
 
-      {me.is_super_admin ? <Card className="danger-zone">
-        <SectionTitle
-          title="Danger zone"
-          description={`Use this only to permanently reset ${me.active_company_name} business records. Accounts and audit history are never deleted by this action.`}
-        />
-        <InlineNotice tone="danger" title="Permanent live-data deletion">
-          Confirm your legal, tax, payroll, and backup retention obligations before continuing.
-          This operation cannot be undone from CK SYS.
-        </InlineNotice>
-        <div className="danger-zone__action">
-          <div>
-            <strong>Delete {me.active_company_code} business data</strong>
-            <span>Keep every login account, the full activity log, and the other company&apos;s records, but remove this company&apos;s operational data and every saved conversion rate.</span>
-          </div>
-          <Button variant="danger" icon={Trash2} onClick={() => setDialogOpen(true)}>
-            Delete all data
-          </Button>
-        </div>
-      </Card> : null}
-
-      {me.permission_codes.includes('system.admin') ? <Card className="catalog-api-settings">
+      {me.permission_codes.includes('system.admin') ? <Card id="setup-api" className="catalog-api-settings">
         <SectionTitle
           title="Future & partner websites · Live Catalog API"
           description="Connect any static website directly to the same Supabase catalogue. Changes made in this admin portal appear automatically without maintaining another database or website backend."
@@ -644,6 +633,26 @@ export function SettingsPage() {
             {catalogCredential?.status === 'active' ? <Button variant="danger" icon={Trash2} disabled={rotateCatalogKeyMutation.isPending} onClick={() => setCatalogAction({ companyId: me.active_company_id, action: 'revoke' })}>Disable website API</Button> : null}
           </div>
         </div>}
+      </Card> : null}
+
+      {me.is_super_admin ? <Card id="setup-danger" className="danger-zone">
+        <SectionTitle
+          title="Danger zone"
+          description={`Use this only to permanently reset ${me.active_company_name} business records. Accounts and audit history are never deleted by this action.`}
+        />
+        <InlineNotice tone="danger" title="Permanent live-data deletion">
+          Confirm your legal, tax, payroll, and backup retention obligations before continuing.
+          This operation cannot be undone from CK SYS.
+        </InlineNotice>
+        <div className="danger-zone__action">
+          <div>
+            <strong>Delete {me.active_company_code} business data</strong>
+            <span>Keep every login account, the full activity log, and the other company&apos;s records, but remove this company&apos;s operational data and every saved conversion rate.</span>
+          </div>
+          <Button variant="danger" icon={Trash2} onClick={() => setDialogOpen(true)}>
+            Delete all data
+          </Button>
+        </div>
       </Card> : null}
 
       <Dialog

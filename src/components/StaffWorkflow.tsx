@@ -665,7 +665,13 @@ export function EmployeeProfileDialog({
              {rights.edit&&<Button variant="secondary" onClick={()=>rights.edit?.(employee)}>Edit Profile</Button>}
              {rights.leave&&employee.status==='active'&&<Button onClick={()=>{setSection('Leave');setAdding(true)}}>Add Leave</Button>}
              {rights.work&&<Button variant="secondary" onClick={()=>rights.log(employee)}>View Daily Log</Button>}
-             <label>Month <Input type="month" value={month} onChange={ev=>{if(ev.target.value)setMonth(ev.target.value)}}/></label>
+             {employee.status === 'active' && rights.advance && (
+               <Button variant="secondary" onClick={() => rights.advance?.(employee)}>Issue advance</Button>
+             )}
+             {employee.status === 'active' && rights.preparePayroll && (
+               <Button variant="secondary" onClick={() => rights.preparePayroll?.(employee, month)}>Prepare payroll</Button>
+             )}
+             <label>Month <Input type="month" min={rights.year+'-01'} max={rights.year+'-12'} value={month} onChange={ev=>{if(ev.target.validity.valid && ev.target.value)setMonth(ev.target.value)}}/></label>
            </div>
            <nav className="people-tabs" aria-label="Employee profile sections">
            {profileSections.map(tab=>{

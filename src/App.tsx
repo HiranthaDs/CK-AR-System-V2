@@ -3,8 +3,8 @@ import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-do
 import { companyBrand } from './lib/brand'
 import { useAuth } from './auth/AuthProvider'
 import { LoadingState } from './components/UI'
-import { AppShell } from './layout/AppShell'
-import { canUseNavigation, useAppContext } from './layout/AppShell'
+import { AppShell, useAppContext } from './layout/AppShell'
+import { canUseNavigation } from './layout/navigation'
 import { companyPath, getCompanyPortal } from './lib/companyPortal'
 
 const LoginPage = lazy(() => import('./auth/LoginPage').then((module) => ({ default: module.LoginPage })))

@@ -128,7 +128,7 @@ export function ActivityPage() {
             icon={Printer}
             disabled={!entries.length}
             onClick={() => { if (reportRef.current) printElement(`${me.active_company_code} activity audit report`, reportRef.current.innerHTML) }}
-          >Print / save PDF</Button>
+          >Print this page / save PDF</Button>
           <Button
             icon={Download}
             disabled={!entries.length}
@@ -137,7 +137,7 @@ export function ActivityPage() {
         </div>}
       />
 
-      <div className="stats-grid stats-grid--four">
+      {query.data && <div className="stats-grid stats-grid--four">
         <StatCard label="Matching events" value={query.data?.total ?? 0} hint="Across all result pages" icon={Activity} tone="blue" />
         <StatCard label="Actors on this page" value={actorCount} hint="Unique user identities" icon={UserRound} tone="purple" />
         <StatCard label="Delete / reversal events" value={riskCount} hint="On this result page" icon={AlertTriangle} tone="red" />
@@ -148,7 +148,7 @@ export function ActivityPage() {
           icon={Clock3}
           tone="slate"
         />
-      </div>
+      </div>}
 
       <Card className="audit-filter-card no-print">
         <SectionTitle
@@ -163,7 +163,7 @@ export function ActivityPage() {
           >Reset filters</Button>}
         />
         <div className="audit-filter-grid">
-          <Field label="Operation"><SearchBox value={filters.search} onChange={(value) => updateFilter('search', value)} placeholder="Sale, payroll, production…" label="Search operation" /></Field>
+          <div className="field"><span className="field__label">Operation</span><SearchBox value={filters.search} onChange={(value) => updateFilter('search', value)} placeholder="Sale, payroll, production…" label="Search operation" /></div>
           <Field label="User"><Input value={filters.actor} onChange={(event) => updateFilter('actor', event.target.value)} placeholder="Display name snapshot" /></Field>
           <Field label="Action"><Select value={filters.action} onChange={(event) => updateFilter('action', event.target.value as AuditAction)}>
             <option value="">All actions</option>

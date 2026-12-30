@@ -21,6 +21,8 @@ const focusableSelector = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(',')
 
+const dialogs = new Set<HTMLElement>()
+
 export function Dialog({
   open,
   title,
@@ -42,10 +44,13 @@ export function Dialog({
     const focusables = panel ? Array.from(panel.querySelectorAll<HTMLElement>(focusableSelector)) : []
     ;(focusables[0] ?? panel)?.focus()
 
+    if (panel) dialogs.add(panel)
     document.body.classList.add('dialog-open')
     return () => {
-      document.body.classList.remove('dialog-open')
-      previouslyFocused?.focus()
+      const top = Array.from(dialogs).at(-1) === panel
+      if (panel) dialogs.delete(panel)
+      if (!dialogs.size) document.body.classList.remove('dialog-open')
+      if (top) previouslyFocused?.focus()
     }
   }, [open])
 
@@ -54,6 +59,7 @@ export function Dialog({
     const panel = panelRef.current
 
     const handleKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || Array.from(dialogs).at(-1) !== panel) return
       if (event.key === 'Escape' && !closeDisabled) onClose()
       if (event.key !== 'Tab' || !panel) return
       const available = Array.from(panel.querySelectorAll<HTMLElement>(focusableSelector))

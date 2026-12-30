@@ -31,6 +31,8 @@ export type ProfileRights = {
   otPay: boolean
   leave: boolean
   edit?: ((employee: Employee) => void) | undefined
+  advance?: ((employee: Employee) => void) | undefined
+  preparePayroll?: ((employee: Employee, month: string) => void) | undefined
   log: (employee: Employee) => void
   sheet: (payroll: Payroll) => void
   close: () => void
@@ -663,11 +665,12 @@ export function EmployeePeriod({
           {rights.production && (
             <>
               <h3>Production and conversions · {month}</h3>
+              <p>Conversions show the employee’s assigned weight. Production shows finished pieces.</p>
               {activities.error?.message ||
                 (activities.isLoading ? (
                   <LoadingState />
                 ) : activities.data?.length ? (
-                  <ProfileRows head={['Date', 'Reference', 'Task', 'Output', 'Entry']}>
+                  <ProfileRows head={['Date', 'Reference', 'Task', 'Output / assigned kg', 'Entry']}>
                     {activities.data.map((item) => (
                       <tr key={item.id}>
                         <td>{shortDate(item.work_date)}</td>

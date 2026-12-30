@@ -1,3 +1,4 @@
+import './inventory.css'
 import { allocationError } from '../../shared/conversionAllocations.js'
 import {useMaster} from '../lib/productionMaster'
 import {MasterNavigation} from '../components/MasterNavigation'
@@ -14,7 +15,7 @@ import {
   AlertTriangle,
   Boxes,
   CalendarDays,
-  ChevronDown,
+  ChevronDown, ChevronRight,
   CircleHelp,
   Factory,
   Gauge,
@@ -168,6 +169,14 @@ export function ProductionPage({company,year,permissions}: {company:string; year
   const [category, setCategory] = useState('')
   const [active, setActive] = useState('')
   const [tab, setTab] = useState<ProductionTab>('dashboard')
+  function changeSection(value: ProductionTab) {
+    setTab(value)
+    setPage(1)
+    setSearch('')
+    setCategory('')
+    setActive('')
+    setCheck('')
+  }
   const [page, setPage] = useState(1)
   const [search, setSearch] = useState('')
   const [purchaseOpen, setPurchaseOpen] = useState(false)
@@ -345,7 +354,7 @@ export function ProductionPage({company,year,permissions}: {company:string; year
   return (
     <div className={inMaster ? 'page-stack production-master' : 'page-stack'}>
       {inMaster ? <PageHeader title="Production & conversion" description="Manage products, machines and production settings." /> : <PageHeader eyebrow="Manufacturing operations" title="Production & conversion" description="Control the finished-product master, material procurement, conversion labor, piecework rates, and production." actions={production && <div className="row-actions"><Button variant="secondary" icon={Boxes} onClick={() => { setEditingProduct(null); setProductOpen(true) }}>Add New Product</Button>{tab !== 'runs' && <Button icon={Plus} onClick={() => openRun()}>Record production</Button>}</div>} />}
-      <Tabs value={tab} onChange={(value) => { setTab(value); setPage(1); setSearch(''); setCategory(''); setActive(''); setCheck('') }} ariaLabel="Production sections" items={[
+      <Tabs value={tab} onChange={changeSection} ariaLabel="Production sections" items={[
         { value: 'dashboard', label: 'Dashboard', icon: Gauge },
         { value: 'purchases', label: 'Bulk RM', icon: PackagePlus },
         { value: 'bulk-rates', label: 'Bulk RM rates', icon: Wrench },
@@ -355,7 +364,7 @@ export function ProductionPage({company,year,permissions}: {company:string; year
         { value: 'products', label: 'Master', icon: Boxes },
       ]} />
 
-      {tab === 'dashboard' ? summaryQuery.isLoading ? <LoadingState label="Calculating manufacturing position…" /> : summaryQuery.isError ? <ErrorState error={summaryQuery.error} onRetry={() => void summaryQuery.refetch()} /> : summaryQuery.data ? <ProductionDashboard summary={summaryQuery.data} /> : null : null}
+      {tab === 'dashboard' ? summaryQuery.isLoading ? <LoadingState label="Calculating manufacturing position…" /> : summaryQuery.isError ? <ErrorState error={summaryQuery.error} onRetry={() => void summaryQuery.refetch()} /> : summaryQuery.data ? <ProductionDashboard summary={summaryQuery.data} navigate={changeSection} /> : null : null}
       {inMaster && <>
         <header className="attendance-heading">
           <h2>Master</h2>
@@ -408,7 +417,7 @@ export function ProductionPage({company,year,permissions}: {company:string; year
   )
 }
 
-function ProductionDashboard({ summary }: { summary: ProductionSummary }) {
+function ProductionDashboard({ summary, navigate }: { summary: ProductionSummary; navigate: (tab: ProductionTab) => void }) {
   const chart = summary.recent_daily.map((row) => ({
     date: row.production_date.slice(5),
     output: numberValue(row.output_quantity),
@@ -420,6 +429,12 @@ function ProductionDashboard({ summary }: { summary: ProductionSummary }) {
       <StatCard label="Month production" value={`${quantity(summary.month_output_quantity)} units`} hint={`${summary.month_runs} posted runs`} icon={CalendarDays} tone="purple" />
       <StatCard label="Live material value" value={money(numberValue(summary.bulk_value) + numberValue(summary.chip_value))} icon={Boxes} tone="amber" />
     </div>
+    <nav className="stock-flow" aria-label="Production workflow">
+      <button onClick={() => navigate('purchases')}><small>01 · Receive</small><strong>Bulk RM</strong><ChevronRight size={17} /></button>
+      <button onClick={() => navigate('conversions')}><small>02 · Bulk to chips</small><strong>Conversions</strong><ChevronRight size={17} /></button>
+      <button onClick={() => navigate('runs')}><small>03 · Chips to products</small><strong>Production runs</strong><ChevronRight size={17} /></button>
+      <button onClick={() => navigate('products')}><small>Products & machines</small><strong>Master</strong><ChevronRight size={17} /></button>
+    </nav>
     <div className="dashboard-grid">
       <Card className="chart-card"><SectionTitle title="Recent production" description="Finished units by production date" />{chart.length ? <div className="chart-frame"><ResponsiveContainer width="100%" height="100%"><BarChart data={chart}><CartesianGrid vertical={false} strokeDasharray="3 3" /><XAxis dataKey="date" /><YAxis /><Tooltip /><Bar dataKey="output" name="Output" fill="#2563eb" radius={[6, 6, 0, 0]} /></BarChart></ResponsiveContainer></div> : <EmptyState message="Production trends appear after runs are posted." />}</Card>
       <Card><SectionTitle title="Current pipeline" description="Database-calculated totals across the complete catalogue" /><dl className="metric-list"><div><dt>Bulk materials</dt><dd>{summary.bulk_item_count}</dd></div><div><dt>Bulk value</dt><dd>{money(summary.bulk_value)}</dd></div><div><dt>Chip materials</dt><dd>{summary.chip_item_count}</dd></div><div><dt>Chip value</dt><dd>{money(summary.chip_value)}</dd></div></dl></Card>

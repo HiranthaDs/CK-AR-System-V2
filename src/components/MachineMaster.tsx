@@ -39,6 +39,7 @@ import {
 import { Dialog } from './Dialog'
 import type { InventoryItem } from '../types/api'
 
+import { MachineCommand, type Command } from './MachineCommand'
 import { MachineOperations, type MachineRecordSection } from './MachineOperations'
 import {
   machineRef,
@@ -237,7 +238,11 @@ function MachineContent({
   const [asOf] = useState(Date.now)
   const rows = demo?.machines ?? machines.data ?? []
   const events = demo ? [] : (services.data ?? [])
-  const m = dialog?.m
+  const [command, setCommand] = useState<Command>()
+  const [registryStatus, setRegistryStatus] = useState('Active')
+  const m = dialog?.mode === 'Details' ? rows.find(row => row.id === dialog.m?.id) ?? dialog.m : dialog?.m
+  const selected = m && dialog?.mode === 'Details' && write && activity.isSuccess
+    ? summarize(m, activity.data, events, asOf) : undefined
   const e = dialog?.e
   const mode = dialog?.mode
   const [group, setGroup] = useState('')
@@ -269,6 +274,7 @@ function MachineContent({
     setModel(m?.model || '')
     setLocation(m?.location || '')
     setStatus(e?.status || 'Open')
+    setRegistryStatus(m?.status ?? 'Active')
     setDialog({ mode, m, e })
   }
   function input(label: string, name: string, value?: string | number, type = 'text', required = false) {
@@ -698,10 +704,12 @@ function MachineContent({
           )}
         </Card>
       </MachineOperations>
-      {dialog && (
+      {command ? (
+        <MachineCommand command={command} company={company} admin={admin} close={() => setCommand(undefined)} />
+      ) : dialog && (
         <Dialog
           open
-          size={mode === 'Details' ? 'large' : 'medium'}
+          size={mode === 'Details' ? 'wide' : mode === 'Machine' ? 'large' : 'medium'}
           title={
             mode === 'Details'
               ? m!.name
@@ -713,168 +721,197 @@ function MachineContent({
           onClose={() => setDialog(undefined)}
         >
           {mode === 'Details' ? (
-            <History
-              sample={demo?.activity}
-              company={company}
-              machine={m!}
-              events={events.filter((row) => row.machine_id === m!.id)}
-            />
+            <>
+              {selected && selected.state !== 'Decommissioned' && (
+                <div className="row-actions mo-profile-actions">
+                  {selected.openBreakdown ? (
+                    <Button onClick={() => show('Breakdown', m, selected.openBreakdown)}>Update breakdown</Button>
+                  ) : selected.state === selected.reported && (
+                    <Button onClick={() => setCommand({ row: selected, mode: 'Change status' })}>Change status</Button>
+                  )}
+                  <Button variant="secondary" onClick={() => setCommand({ row: selected, mode: 'New ticket' })}>New ticket</Button>
+                  <Button variant="secondary" onClick={() => show('Maintenance', m)}>Record service</Button>
+                  <Button variant="secondary" onClick={() => show('Machine', m)}>Edit machine</Button>
+                </div>
+              )}
+              <History
+                sample={demo?.activity}
+                company={company}
+                machine={m!}
+                events={events.filter((row) => row.machine_id === m!.id)}
+              />
+            </>
           ) : (
-            <form
-              className="form-grid form-grid--two"
-              onSubmit={(ev) => {
-                ev.preventDefault()
-                void save(new FormData(ev.currentTarget))
-              }}
-            >
-              {mode === 'Machine' ? (
-                <>
-                  <MasterChoice
-                    company={company}
-                    field="machine_category"
-                    value={group}
-                    change={(v) => {
-                      setGroup(v)
-                      if (!m) setCustomName(false)
-                      setKind('')
-                    }}
-                  />
-                  <MasterChoice
-                    key={group}
-                    company={company}
-                    field="machine_type"
-                    parent={group}
-                    value={kind}
-                    change={(v) => {
-                      setKind(v)
-                      if (!m) setCustomName(false)
-                    }}
-                  />
-                  <div className="mo-choice">
-                    <Field label="Machine name" required hint="Automatic numbering is confirmed on save.">
-                      <Input
-                        required
-                        maxLength={100}
-                        name="name"
-                        value={customName ? typedName : suggestedName}
-                        onChange={(ev) => {
-                          setCustomName(true)
-                          setTypedName(ev.target.value)
-                        }}
-                      />
-                    </Field>
-                    {!m && customName && suggestedName && (
-                      <Button type="button" size="small" variant="ghost" onClick={() => setCustomName(false)}>
-                        Use suggested name
-                      </Button>
-                    )}
-                  </div>
-                  <MasterChoice company={company} field="location" value={location} change={setLocation} />
-                  <Field
-                    label="Status"
-                    required
-                    hint={
-                      m?.operational_state &&
-                      ['Breakdown', 'Maintenance', 'Testing'].includes(m.operational_state)
-                        ? 'Complete the board repair and inspection before activation.'
-                        : undefined
-                    }
-                  >
-                    <Select required name="status" defaultValue={m?.status || 'Active'}>
-                      {['Active', 'Inactive', 'Under Repair'].map((value) => (
-                        <option
-                          key={value}
-                          disabled={
-                            m?.operational_state === 'Decommissioned'
-                              ? value !== 'Inactive'
-                              : value === 'Active' &&
-                                !!m &&
-                                (['Breakdown', 'Maintenance', 'Testing'].includes(
-                                  m.operational_state || '',
-                                ) ||
-                                  events.some(
-                                    (e) =>
-                                      e.machine_id === m.id && e.kind === 'Breakdown' && e.status !== 'Fixed',
-                                  ))
-                          }
-                        >
-                          {value}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                  <MasterChoice company={company} field="model" value={model} change={setModel} />
-                  {input('Capacity and unit', 'capacity', m?.capacity)}
-                  <Field label="Photo (up to 5 MB)">
-                    <Input type="file" name="photo" accept="image/png,image/jpeg,image/webp" />
-                  </Field>
-                  {input('Notes', 'notes', m?.notes)}
-                </>
-              ) : (
-                <>
-                  <Field label="Machine" required>
-                    <Select required name="machine_id" defaultValue={m?.id}>
-                      <option value="">Select machine</option>
-                      {rows
-                        .filter((row) => !m || m.id === row.id)
-                        .map((row) => (
-                          <option key={row.id} value={row.id}>
-                            {row.name} - {row.location}
-                          </option>
-                        ))}
-                    </Select>
-                  </Field>
-                  {mode === 'Breakdown' && (
+            <div className={mode === 'Machine' ? 'mo-editor' : undefined}>
+              <form
+                className="form-grid form-grid--two"
+                onSubmit={(ev) => {
+                  ev.preventDefault()
+                  void save(new FormData(ev.currentTarget))
+                }}
+              >
+                {mode === 'Machine' ? (
+                  <>
+                    <MasterChoice
+                      company={company}
+                      field="machine_category"
+                      value={group}
+                      change={(v) => {
+                        setGroup(v)
+                        if (!m) setCustomName(false)
+                        setKind('')
+                      }}
+                    />
+                    <MasterChoice
+                      key={group}
+                      company={company}
+                      field="machine_type"
+                      parent={group}
+                      value={kind}
+                      change={(v) => {
+                        setKind(v)
+                        if (!m) setCustomName(false)
+                      }}
+                    />
+                    <div className="mo-choice">
+                      <Field label="Machine name" required hint="Automatic numbering is confirmed on save.">
+                        <Input
+                          required
+                          maxLength={100}
+                          name="name"
+                          value={customName ? typedName : suggestedName}
+                          onChange={(ev) => {
+                            setCustomName(true)
+                            setTypedName(ev.target.value)
+                          }}
+                        />
+                      </Field>
+                      {!m && customName && suggestedName && (
+                        <Button type="button" size="small" variant="ghost" onClick={() => setCustomName(false)}>
+                          Use suggested name
+                        </Button>
+                      )}
+                    </div>
+                    <MasterChoice company={company} field="location" value={location} change={setLocation} />
                     <Field
                       label="Status"
                       required
-                      hint="Open repairs hold an active machine out of production until the last breakdown is fixed."
+                      hint={
+                        m?.operational_state &&
+                        ['Breakdown', 'Maintenance', 'Testing'].includes(m.operational_state)
+                          ? 'Complete the board repair and inspection before activation.'
+                          : undefined
+                      }
                     >
-                      <Select required value={status} onChange={(ev) => setStatus(ev.target.value)}>
-                        {choices(['Open', 'In Progress', 'Fixed'])}
+                      <Select required name="status" value={registryStatus} onChange={event => setRegistryStatus(event.target.value)}>
+                        {['Active', 'Inactive', 'Under Repair'].map((value) => (
+                          <option
+                            key={value}
+                            disabled={
+                              m?.operational_state === 'Decommissioned'
+                                ? value !== 'Inactive'
+                                : value === 'Active' &&
+                                  !!m &&
+                                  (['Breakdown', 'Maintenance', 'Testing'].includes(
+                                    m.operational_state || '',
+                                  ) ||
+                                    events.some(
+                                      (e) =>
+                                        e.machine_id === m.id && e.kind === 'Breakdown' && e.status !== 'Fixed',
+                                    ))
+                            }
+                          >
+                            {value}
+                          </option>
+                        ))}
                       </Select>
                     </Field>
-                  )}
-                  {input(
-                    mode === 'Maintenance' ? 'Last service' : 'Breakdown time (Colombo)',
-                    'started',
-                    e?.started?.slice(0, mode === 'Maintenance' ? 10 : 16),
-                    mode === 'Maintenance' ? 'date' : 'datetime-local',
-                    true,
-                  )}
-                  {(mode === 'Maintenance' || status === 'Fixed') &&
-                    input(
-                      mode === 'Maintenance' ? 'Next service' : 'Completion time (Colombo)',
-                      'completed',
-                      e?.completed?.slice(0, mode === 'Maintenance' ? 10 : 16),
+                    <MasterChoice company={company} field="model" value={model} change={setModel} />
+                    {input('Capacity and unit', 'capacity', m?.capacity)}
+                    <Field label="Photo (up to 5 MB)">
+                      <Input type="file" name="photo" accept="image/png,image/jpeg,image/webp" />
+                    </Field>
+                    {input('Notes', 'notes', m?.notes)}
+                  </>
+                ) : (
+                  <>
+                    <Field label="Machine" required>
+                      <Select required name="machine_id" defaultValue={m?.id}>
+                        <option value="">Select machine</option>
+                        {rows
+                          .filter((row) => !m || m.id === row.id)
+                          .map((row) => (
+                            <option key={row.id} value={row.id}>
+                              {row.name} - {row.location}
+                            </option>
+                          ))}
+                      </Select>
+                    </Field>
+                    {mode === 'Breakdown' && (
+                      <Field
+                        label="Status"
+                        required
+                        hint="Open repairs hold an active machine out of production until the last breakdown is fixed."
+                      >
+                        <Select required value={status} onChange={(ev) => setStatus(ev.target.value)}>
+                          {choices(['Open', 'In Progress', 'Fixed'])}
+                        </Select>
+                      </Field>
+                    )}
+                    {input(
+                      mode === 'Maintenance' ? 'Last service' : 'Breakdown time (Colombo)',
+                      'started',
+                      e?.started?.slice(0, mode === 'Maintenance' ? 10 : 16),
                       mode === 'Maintenance' ? 'date' : 'datetime-local',
                       true,
                     )}
-                  {input(
-                    mode === 'Maintenance' ? 'Serviced by' : 'Repaired by',
-                    'provider',
-                    e?.provider,
-                    'text',
-                    mode === 'Maintenance' || status === 'Fixed',
-                  )}
-                  {input(
-                    mode === 'Maintenance' ? 'Work performed' : 'Breakdown reason',
-                    'description',
-                    e?.description,
-                    'text',
-                    true,
-                  )}
-                  {input('Cost (LKR)', 'cost', e?.cost || 0, 'number', true)}
-                </>
+                    {(mode === 'Maintenance' || status === 'Fixed') &&
+                      input(
+                        mode === 'Maintenance' ? 'Next service' : 'Completion time (Colombo)',
+                        'completed',
+                        e?.completed?.slice(0, mode === 'Maintenance' ? 10 : 16),
+                        mode === 'Maintenance' ? 'date' : 'datetime-local',
+                        true,
+                      )}
+                    {input(
+                      mode === 'Maintenance' ? 'Serviced by' : 'Repaired by',
+                      'provider',
+                      e?.provider,
+                      'text',
+                      mode === 'Maintenance' || status === 'Fixed',
+                    )}
+                    {input(
+                      mode === 'Maintenance' ? 'Work performed' : 'Breakdown reason',
+                      'description',
+                      e?.description,
+                      'text',
+                      true,
+                    )}
+                    {input('Cost (LKR)', 'cost', e?.cost || 0, 'number', true)}
+                  </>
+                )}
+                {error && <p role="alert">{error}</p>}
+                <Button type="button" variant="secondary" disabled={busy} onClick={() => setDialog(undefined)}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={busy}>
+                  Save {mode}
+                </Button>
+              </form>
+              {mode === 'Machine' && (
+                <aside className="mo-draft" aria-label="Machine preview">
+                  <small>Machine preview · Unsaved</small>
+                  <strong>{(customName ? typedName : suggestedName) || 'Machine name'}</strong>
+                  <span>{[group, kind, model].filter(Boolean).join(' · ') || 'Choose a category and type'}</span>
+                  <span>{location || 'Location pending'} · {registryStatus}</span>
+                  <small>{!kind || !options.data ? 'Select a type to check run eligibility.'
+                    : registryStatus !== 'Active' || m?.operational_state === 'Idle' ? 'Unavailable for new work'
+                    : eligible(options.data, group, kind, false) ? 'Eligible for production runs'
+                    : eligible(options.data, group, kind, true) ? 'Eligible for conversions'
+                    : 'Maintenance only'}</small>
+                </aside>
               )}
-              {error && <p role="alert">{error}</p>}
-              <Button type="button" variant="secondary" disabled={busy} onClick={() => setDialog(undefined)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={busy}>
-                Save {mode}
-              </Button>
-            </form>
+            </div>
           )}
         </Dialog>
       )}
@@ -894,6 +931,7 @@ function History({
 }) {
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
+  const invalidRange = Boolean(from && to && from > to)
   const postings = useMaster<Posting>(company, '/machine-postings?machine_id=' + machine.id, !sample)
   const [activity, setActivity] = useState('')
   const journal = useMaster<Activity>(company, '/machine-activity', !sample)
@@ -1072,45 +1110,54 @@ function History({
         />
         <div className="toolbar">
           <Field label="From">
-            <Input type="date" onChange={(ev) => setFrom(ev.target.value)} />
+            <Input type="date" max={to || undefined} value={from} onChange={(ev) => setFrom(ev.target.value)} />
           </Field>
           <Field label="To">
-            <Input type="date" onChange={(ev) => setTo(ev.target.value)} />
+            <Input type="date" min={from || undefined} value={to} onChange={(ev) => setTo(ev.target.value)} />
           </Field>
+          {(from || to) && (
+            <Button size="small" variant="ghost" onClick={() => { setFrom(''); setTo('') }}>Reset dates</Button>
+          )}
         </div>
-        <p>Filtered expenses · {money(total)}</p>
-        {totals.map(text => <p key={text}><strong>{text}</strong></p>)}
-        {!sample && postings.error?.message}
-        {timeline
-          .filter((a) => a.details.document)
-          .map((a) => (
-            <p key={a.id}>
-              <a href={a.details.document} target="_blank" rel="noreferrer">
-                Document · {stamp(a.recorded_at)} · {a.details.note}
-              </a>
-            </p>
-          ))}
-        {(sample || (postings.data && journal.data)) && (
-          <div className="row-actions">
-            <Button icon={Download} onClick={() => void report(false)}>
-              Download PDF
-            </Button>
-            <Button variant="secondary" icon={Printer} onClick={() => void report(true)}>
-              Print
-            </Button>
-          </div>
+        {invalidRange ? (
+          <p role="alert">Choose an end date on or after the start date.</p>
+        ) : (
+          <>
+            <p>Filtered expenses · {money(total)}</p>
+            {totals.map(text => <p key={text}><strong>{text}</strong></p>)}
+            {!sample && postings.error?.message}
+            {timeline
+              .filter((a) => a.details.document)
+              .map((a) => (
+                <p key={a.id}>
+                  <a href={a.details.document} target="_blank" rel="noreferrer">
+                    Document · {stamp(a.recorded_at)} · {a.details.note}
+                  </a>
+                </p>
+              ))}
+            {(sample || (postings.data && journal.data)) && (
+              <div className="row-actions">
+                <Button icon={Download} onClick={() => void report(false)}>
+                  Download PDF
+                </Button>
+                <Button variant="secondary" icon={Printer} onClick={() => void report(true)}>
+                  Print
+                </Button>
+              </div>
+            )}
+            <h3>Activity timeline</h3>
+            {!rows.length && <EmptyState message="No activity matches these dates and filters." />}
+            {rows.map(([date, kind, details, provider, next, state, value], i) => (
+              <article key={i} className="machine-history-item">
+                <strong>
+                  {kind} · {date?.replace('T', ' ').slice(0, 16)}
+                </strong>
+                <p>{details}</p>
+                <small>{[provider, next, state, value].filter(Boolean).join(' · ')}</small>
+              </article>
+            ))}
+          </>
         )}
-        <h3>Activity timeline</h3>
-        {!rows.length && <EmptyState message="No activity matches these dates and filters." />}
-        {rows.map(([date, kind, details, provider, next, state, value], i) => (
-          <article key={i} className="machine-history-item">
-            <strong>
-              {kind} · {date?.replace('T', ' ').slice(0, 16)}
-            </strong>
-            <p>{details}</p>
-            <small>{[provider, next, state, value].filter(Boolean).join(' · ')}</small>
-          </article>
-        ))}
       </div>
     </>
   )

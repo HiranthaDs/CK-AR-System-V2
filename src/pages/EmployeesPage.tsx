@@ -593,7 +593,7 @@ export function EmployeesPage() {
   const fingerprintManagement = useQuery({
     queryKey: ['fingerprint-device-management', me.active_company_id],
     queryFn: ({ signal }) => api.get<FingerprintDeviceManagement>('/attendance/device-management', undefined, signal),
-    enabled: tab === 'employees' && me.is_super_admin && !!fingerprintDevice,
+    enabled: tab === 'employees' && !!me.is_super_admin && !!fingerprintDevice,
     refetchInterval: 30_000,
   })
   const syncFingerprint = useMutation({
@@ -1078,7 +1078,7 @@ export function EmployeesPage() {
           fingerprintJobs={fingerprintJobs.data?.items ?? []}
           fingerprintConfigured={!!fingerprintDevice}
           fingerprintLoading={fingerprintJobs.isPending && !!fingerprintDevice}
-          fingerprintError={fingerprintJobs.isError}
+          fingerprintError={fingerprintJobs.isError || fingerprintManagement.isError || (fingerprintManagement.isSuccess && !fingerprintManagement.data.employeeSync)}
           fingerprintSubmitting={syncFingerprint.isPending ? syncFingerprint.variables?.id : undefined}
           fingerprintAssignments={fingerprintAssignments.data?.items}
           fingerprintManagement={fingerprintManagement.data}
@@ -1270,6 +1270,19 @@ export function EmployeesPage() {
           audit:admin||me.permission_codes.includes('audit.read'),production:admin||me.permission_codes.includes('production.read'),
           leave:canWriteWork&&attendanceSettings.isSuccess&&!!attendanceSettings.data&&attendanceSettings.data.mode!=='off',
           edit:canManageEmployees?(row)=>{setEmployeeProfile(null);setEditingEmployee(row);setReactivatingEmployee(false);setEmployeeOpen(true)}:undefined,
+          advance: canWritePayroll ? row => {
+            setEmployeeProfile(null)
+            setAdvancePrefillEmployee(row)
+            setAdvanceDate(undefined)
+            setAdvanceAmount(undefined)
+            setAdvanceOpen(true)
+          } : undefined,
+          preparePayroll: canWritePayroll ? (employee, month) => {
+            setEmployeeProfile(null)
+            setPayrollPrefill({ employee, month })
+            setEditingPayroll(null)
+            setPayrollOpen(true)
+          } : undefined,
           log:row=>{setEmployeeProfile(null);setDailyLogEmployee(row)},
           sheet:row=>{setEmployeeProfile(null);setProfilePayroll(row)},close:()=>setEmployeeProfile(null),
         }}
@@ -1589,12 +1602,12 @@ function EmployeeList({
                   const inProgress = sync && ['checking', 'creating'].includes(sync.status)
                   const synced = sync?.status === 'verified' && uid != null
                   const inactiveLinked = row.status === 'inactive' && uid != null
-                  const inactiveAccount = fingerprintManagement?.employeeSync.inactiveDeviceUsers?.find(item => item.employee_id === row.id && item.uid === uid)
+                  const inactiveAccount = fingerprintManagement?.employeeSync?.inactiveDeviceUsers?.find(item => item.employee_id === row.id && item.uid === uid)
                   const deviceRemoved = inactiveAccount?.present === false
                   const deviceDisabled = inactiveAccount?.enabled === false
-                  const activeDeviceDisabled = row.status === 'active' && fingerprintManagement?.employeeSync.enrollment?.find(item => item.uid === uid)?.enabled === false
-                  const deviceMissing = row.status === 'active' && !!fingerprintManagement?.employeeSync.inventoryCheckedAt &&
-                    !!fingerprintManagement.employeeSync.missingDeviceUsers.includes(row.id)
+                  const activeDeviceDisabled = row.status === 'active' && fingerprintManagement?.employeeSync?.enrollment?.find(item => item.uid === uid)?.enabled === false
+                  const deviceMissing = row.status === 'active' && !!fingerprintManagement?.employeeSync?.inventoryCheckedAt &&
+                    !!fingerprintManagement.employeeSync.missingDeviceUsers?.includes(row.id)
                   const syncLabel = !fingerprintConfigured ? 'Not configured' : fingerprintError ? 'Status unavailable' : fingerprintLoading ? 'Checking…' : inactiveLinked ? deviceRemoved ? 'Removed from machine' : deviceDisabled ? 'Disabled on machine' : 'Review machine account' : row.status === 'inactive' ? 'Inactive in ERP' : activeDeviceDisabled ? 'Enable at machine' : deviceMissing ? 'Missing on machine' : synced ? 'Synced'  : sync?.status === 'failed' ? 'Sync failed' : inProgress ? 'Syncing…' : sync?.status === 'queued' ? 'Queued' : assignment ? 'Linked · unverified' : 'Not synced'
                   return (
                   <tr key={row.id}>

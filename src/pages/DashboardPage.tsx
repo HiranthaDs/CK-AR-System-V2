@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useAppContext } from '../layout/AppShell'
+import { canUseNavigation, navItems } from '../layout/navigation'
 import { api } from '../lib/api'
 import { money, numberValue, quantity, shortDate } from '../lib/format'
 import type { DashboardSummary, JsonRecord } from '../types/api'
@@ -38,7 +39,7 @@ function inventoryItemCount(rows: JsonRecord[]) {
 export function DashboardPage() {
   const { year, me, basePath } = useAppContext()
   const query = useQuery({
-    queryKey: ['dashboard', year],
+    queryKey: ['dashboard', me.active_company_id, year],
     queryFn: ({ signal }) => api.get<DashboardSummary>('/dashboard', { year }, signal),
   })
 
@@ -62,18 +63,18 @@ export function DashboardPage() {
   ]
   const workspaces = [
     { to: '/production', icon: Factory, title: 'Manufacturing', description: 'Purchases, conversions, piecework, and production' },
-    { to: '/inventory', icon: PackageCheck, title: 'Inventory', description: 'Live position, valuation, and stock adjustments' },
+    { to: '/inventory', icon: PackageCheck, title: 'Inventory', description: 'Stock levels, company ownership and movements' },
     { to: '/sales', icon: ShoppingCart, title: 'Sales', description: 'Invoices, receipts, and outstanding balances' },
     { to: '/employees', icon: Users, title: 'Staff & payroll', description: 'Employees, daily work, earnings, and settlements' },
     { to: '/accounting', icon: Scale, title: 'Accounting', description: 'Journals, account balances, ledger, and statements' },
-  ]
+  ].filter(item => navItems.some(nav => nav.to === item.to && canUseNavigation(me,nav.permissions)))
 
   return (
     <div className="page-stack">
       <PageHeader
         eyebrow={`${data.year} command centre`}
         title={`Good ${new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 17 ? 'afternoon' : 'evening'}, ${firstName}`}
-        description={`Live server-calculated position · refreshed ${shortDate(data.generated_at)}`}
+        description={`${me.active_company_name} · updated ${shortDate(data.generated_at)}`}
       />
 
       <section className="stats-grid stats-grid--four" aria-label="Financial summary">
@@ -92,7 +93,7 @@ export function DashboardPage() {
               return (
                 <div className="pipeline-item" key={label}>
                   <StageIcon size={20} aria-hidden="true" />
-                  <div><span>{label}</span><strong>{quantity(inventoryQuantity(values))}</strong><small>{money(inventoryValue(values))} · {quantity(inventoryItemCount(values), 0)} items</small></div>
+                  <div><span>{label}</span><strong>{quantity(inventoryQuantity(values))} {label === 'Finished goods' ? 'units' : 'kg'}</strong><small>{money(inventoryValue(values))} · {quantity(inventoryItemCount(values), 0)} items</small></div>
                 </div>
               )
             })}
@@ -111,7 +112,7 @@ export function DashboardPage() {
       </div>
 
       <Card>
-        <SectionTitle title={`${data.year} posted activity`} description="Counts are calculated in the Node API from Supabase records." />
+        <SectionTitle title={`${data.year} posted activity`} description="Posted transactions for the selected fiscal year." />
         <div className="operation-counts">
           {Object.entries(operations).map(([key, value]) => (
             <div key={key}><span>{key.replaceAll('_', ' ')}</span><strong>{quantity(value, 0)}</strong></div>
@@ -120,7 +121,7 @@ export function DashboardPage() {
       </Card>
 
       <section>
-        <SectionTitle title="Workspaces" description="Every signed-in user can open and update each workspace." />
+        <SectionTitle title="Workspaces" description="Open a workspace available to your account." />
         <div className="workspace-grid">
           {workspaces.map(({ to, icon: Icon, title, description }) => (
             <Link to={`${basePath}${to}`} className="workspace-card" key={to}>

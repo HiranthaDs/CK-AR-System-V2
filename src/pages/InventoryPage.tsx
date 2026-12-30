@@ -630,7 +630,8 @@ export function InventoryPage() {
                     <option value="low">Low stock</option>
                     <option value="out">Out of stock</option>
                   </Select>
-                  <small>{results.length} items</small>
+                  {(search || filter) && <Button size="small" variant="ghost" onClick={() => change(tab)}>Reset filters</Button>}
+                  <small aria-live="polite">{results.length} items</small>
                 </div>
                 {tab === 'report' && results.length > 0 && (
                   <div className="inventory-detail-summary">

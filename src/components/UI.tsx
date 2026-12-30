@@ -3,6 +3,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Inbox,
+  Search,
+  X,
   LoaderCircle,
   RefreshCw,
   type LucideIcon,
@@ -129,8 +131,31 @@ export function Tabs<T extends string>({
   items: Array<{ value: T; label: string; icon?: LucideIcon | undefined; count?: number | undefined }>
   ariaLabel: string
 }) {
+  const strip = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const bar = strip.current
+    const active = bar?.querySelector<HTMLElement>('[aria-selected="true"]')
+    if (!bar || !active || bar.scrollWidth <= bar.clientWidth) return
+    const rect = active.getBoundingClientRect()
+    const bounds = bar.getBoundingClientRect()
+    if (rect.left < bounds.left || rect.right > bounds.right)
+      bar.scrollLeft += rect.left - bounds.left - (bounds.width - rect.width) / 2
+  }, [value])
   return (
-    <div className="tabs" role="tablist" aria-label={ariaLabel}>
+    <div ref={strip} className="tabs" role="tablist" aria-label={ariaLabel}
+      onKeyDown={event => {
+        const keys = ['ArrowLeft','ArrowRight','Home','End']
+        if (!keys.includes(event.key) || !items.length) return
+        event.preventDefault()
+        const current = items.findIndex(item => item.value === value)
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length-1
+          : (current + (event.key === 'ArrowRight' ? 1 : -1) + items.length) % items.length
+        const item = items[next]
+        if (item) {
+          event.currentTarget.querySelectorAll<HTMLButtonElement>('[role=tab]')[next]?.focus()
+          onChange(item.value)
+        }
+      }}>
       {items.map((item) => {
         const Icon = item.icon
         return (
@@ -138,6 +163,7 @@ export function Tabs<T extends string>({
             key={item.value}
             type="button"
             role="tab"
+            tabIndex={value === item.value ? 0 : -1}
             aria-selected={item.value === value}
             className={clsx('tabs__item', item.value === value && 'tabs__item--active')}
             onClick={() => onChange(item.value)}
@@ -194,11 +220,23 @@ export function SearchBox({ value, onChange, placeholder = 'Search…', label = 
   placeholder?: string | undefined
   label?: string | undefined
 }) {
+  const input = useRef<HTMLInputElement>(null)
   return (
-    <label className="search-box">
-      <span className="sr-only">{label}</span>
-      <input value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} />
-    </label>
+    <div className="search-box">
+      <Search size={16} aria-hidden="true" />
+      <input ref={input} aria-label={label} value={value} placeholder={placeholder}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && value) {
+            event.preventDefault()
+            event.stopPropagation()
+            onChange('')
+          }
+        }}
+        onChange={(event) => onChange(event.target.value)} />
+      {value && <button type="button" aria-label={'Clear ' + placeholder} onClick={() => { onChange(''); input.current?.focus() }}>
+        <X size={16} aria-hidden="true" />
+      </button>}
+    </div>
   )
 }
 
@@ -257,6 +295,13 @@ export function Pagination({ page, pages, total, onChange }: { page: number; pag
     <nav className="pagination" aria-label="Pagination">
       <span>{total} records · Page {page} of {pages}</span>
       <div>
+        {pages > 3 && <input title="Enter a page number and press Enter" className="page-jump" key={page} aria-label="Go to page" type="number" min={1} max={pages} defaultValue={page}
+          onKeyDown={event => {
+            if (event.key !== 'Enter') return
+            event.preventDefault()
+            const next = event.currentTarget.valueAsNumber
+            if (Number.isInteger(next) && next >= 1 && next <= pages) onChange(next)
+          }} />}
         <Button variant="secondary" size="small" onClick={() => onChange(page - 1)} disabled={page <= 1} aria-label="Previous page"><ChevronLeft size={16} /></Button>
         <Button variant="secondary" size="small" onClick={() => onChange(page + 1)} disabled={page >= pages} aria-label="Next page"><ChevronRight size={16} /></Button>
       </div>

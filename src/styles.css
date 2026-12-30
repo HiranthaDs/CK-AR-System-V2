@@ -6531,3 +6531,60 @@ tbody tr:hover {
     gap: 12px;
   }
 }
+
+/* Common workspace controls, following the Attendance register. */
+.skip-workspace { position: fixed; top: -100px; left: 16px; z-index: 200; padding: 12px; background: white; color: var(--primary); }
+.skip-workspace:focus { top: 12px; }
+.search-box > svg { position: absolute; left: 12px; color: var(--subtle); pointer-events: none; }
+.search-box > input { padding-inline: 36px; min-width: 0; }
+.search-box > button {
+  position: absolute; right: 3px; width: 34px; height: 34px; cursor: pointer;
+  display: grid; place-items: center; color: var(--muted); border: 0; background: transparent; border-radius: 7px;
+}
+.search-box > button:hover, .settings-links a:hover { color: var(--primary); background: #edf3ff; }
+.page-jump { width: 68px; border: 1px solid var(--line); padding: 6px; border-radius: 7px; color: var(--ink); }
+.page-content .tabs__item--active, .dialog .tabs__item--active { color: var(--primary); }
+.stat-card--interactive[aria-pressed="true"] { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+.settings-links a { text-decoration: none; color: var(--ink); padding: 9px 12px; font-size: .8rem; font-weight: 700; border-radius: 9px; }
+.settings-links a[href="#setup-danger"] { color: #b42318; margin-left:auto; }
+.settings-page > [id] { scroll-margin-top: 145px; }
+.settings-page > [id]:target { outline: 2px solid var(--primary); outline-offset: 3px; }
+@media screen {
+  .page-content .page-stack > .tabs, .page-content .staff-subtabs .tabs, .mo-profile .tabs, .settings-links {
+    flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; scroll-padding-inline: 8px;
+    overscroll-behavior-inline: contain; min-width: 0; max-width: 100%;
+  }
+  .page-stack > .tabs .tabs__item, .mo-profile .tabs__item, .settings-links a { flex: 1 0 auto; white-space: nowrap; text-align: center; }
+  .page-content .stats-grid > .stat-card { min-width: 0; padding: 16px; gap: 11px; }
+  .page-content .stats-grid .stat-card__content strong { font-size: clamp(1.05rem,1.35vw,1.35rem); overflow-wrap: anywhere; }
+  .page-stack > .page-header { align-items: center; }
+  .page-content .page-header h1 { font-size: clamp(1.4rem,2.2vw,2rem); }
+  .page-content .page-header p { max-width: 70ch; }
+  .page-content .page-header .eyebrow { color: var(--muted); font-size: .68rem; }
+  .page-content .table-wrap tbody tr:focus-within { background: #eff5ff; }
+  .page-content :where(a,button,input,select,textarea):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+}
+@media screen and (max-width: 700px) {
+  .page-stack > .tabs .tabs__item, .mo-profile .tabs__item { min-height: 44px; padding-inline: 12px; }
+  .page-content .stats-grid--four { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; }
+  .page-content .stats-grid > .stat-card { padding: 12px; gap: 5px; align-items: start; }
+  .page-content .stats-grid > .stat-card .stat-card__icon { display: none; }
+  .page-content .stats-grid .stat-card__content strong { font-size: 1rem; }
+  .page-content .pagination { flex-wrap: wrap; gap: 10px; }
+  .page-content .pagination button, .page-jump { min-height: 40px; }
+  .page-content .page-header__actions .row-actions { width: 100%; flex-wrap: wrap; }
+  .page-content .page-header__actions .row-actions > .button { flex: 1 1 auto; }
+}
+.stock-page { container-type: inline-size; }
+.settings-page > .settings-links { display: flex; }
+@media screen and (max-width: 700px) {
+  .page-content .section-title { flex-wrap: wrap; gap: 10px; }
+  .page-content .section-title > div { min-width: 0; max-width: 100%; }
+  .page-content .section-title > div:first-child { flex: 1 1 100%; }
+  .page-content .section-title .row-actions { flex-wrap: wrap; }
+  .page-content :is(.stock-page,.production-master) .attendance-summary .stat-card {
+    min-height: 0; padding: 11px; gap: 5px;
+  }
+  .page-content :is(.stock-page,.production-master) .attendance-summary .stat-card__icon { display: none; }
+  .page-content .attendance-summary .stat-card__content > strong { overflow-wrap: anywhere; }
+}

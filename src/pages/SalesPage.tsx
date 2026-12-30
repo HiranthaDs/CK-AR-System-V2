@@ -128,12 +128,15 @@ function statusTone(status: string | null | undefined) {
 }
 
 export function SalesPage() {
-  const { year } = useAppContext()
+  const { year, me } = useAppContext()
+  const admin = me.permission_codes.includes('system.admin')
+  const canWrite = admin || me.permission_codes.includes('sales.write')
+  const reports = admin || me.permission_codes.includes('reports.read')
   const toast = useToast()
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
   const requestedTab = searchParams.get('tab')
-  const tab: SalesTab = requestedTab && salesTabs.includes(requestedTab as SalesTab) ? requestedTab as SalesTab : 'invoices'
+  const tab: SalesTab = requestedTab && (requestedTab !== 'report' || reports) && salesTabs.includes(requestedTab as SalesTab) ? requestedTab as SalesTab : 'invoices'
   const setTab = (value: SalesTab) => setSearchParams((current) => {
     const next = new URLSearchParams(current)
     next.set('tab', value)
@@ -156,27 +159,27 @@ export function SalesPage() {
 
   const dateQuery = { from_date: `${year}-01-01`, to_date: `${year}-12-31` }
   const salesQuery = useQuery({
-    queryKey: ['sales', year, page, search],
+    queryKey: ['sales', me.active_company_id, year, page, search],
     queryFn: ({ signal }) => api.list<Sale>('/sales', { ...dateQuery, page, page_size: pageSize, q: search }, signal),
     enabled: tab === 'invoices',
   })
   const outstandingQuery = useQuery({
-    queryKey: ['sales-outstanding', year, page, search],
+    queryKey: ['sales-outstanding', me.active_company_id, year, page, search],
     queryFn: ({ signal }) => api.list<Sale>('/sales-outstanding', { ...dateQuery, page, page_size: pageSize, q: search }, signal),
     enabled: tab === 'outstanding',
   })
   const reportQuery = useQuery({
-    queryKey: ['report', 'sales', year, page, search],
+    queryKey: ['report', 'sales', me.active_company_id, year, page, search],
     queryFn: ({ signal }) => api.list<Sale>('/reports/sales', { ...dateQuery, page, page_size: pageSize, q: search }, signal),
     enabled: tab === 'report',
   })
   const quotationsQuery = useQuery({
-    queryKey: ['quotations', year, page, search],
+    queryKey: ['quotations', me.active_company_id, year, page, search],
     queryFn: ({ signal }) => api.list<Quotation>('/quotations', { ...dateQuery, page, page_size: pageSize, q: search }, signal),
     enabled: tab === 'quotations',
   })
   const ordersQuery = useQuery({
-    queryKey: ['customer-orders', year, page, search],
+    queryKey: ['customer-orders', me.active_company_id, year, page, search],
     queryFn: ({ signal }) => api.list<CustomerOrder>('/customer-orders', { ...dateQuery, page, page_size: pageSize, q: search }, signal),
     enabled: tab === 'orders',
   })
@@ -280,7 +283,7 @@ export function SalesPage() {
   })
 
   const pageData = tab === 'outstanding' ? outstandingQuery.data : tab === 'report' ? reportQuery.data : tab === 'quotations' || tab === 'orders' ? undefined : salesQuery.data
-  const visibleRows = pageData?.items ?? []
+  const visibleRows = (pageData?.items ?? []).filter(sale => sale.status !== 'reversed')
   const visibleRevenue = visibleRows.reduce((sum, sale) => sum + numberValue(sale.total_amount), 0)
   const visiblePaid = visibleRows.reduce((sum, sale) => sum + numberValue(sale.paid_amount), 0)
   const visibleDue = visibleRows.reduce((sum, sale) => sum + numberValue(sale.balance_due), 0)
@@ -299,29 +302,29 @@ export function SalesPage() {
 
   return (
     <div className="page-stack">
-      <PageHeader eyebrow={`${year} sales`} title="Sales & receivables" description="Receive customer orders, create quotations and invoices, settle balances, and inspect receivables." actions={<div className="row-actions"><Button variant="secondary" icon={ExternalLink} onClick={() => window.open('/catalog', '_blank', 'noopener,noreferrer')}>Customer catalogue</Button><Button variant="secondary" icon={FileText} onClick={() => { setEditingQuotation(null); setQuotationOpen(true) }}>New quotation</Button><Button icon={Plus} onClick={() => { setEditingSale(null); setSaleOpen(true) }}>New invoice</Button></div>} />
-      {tab !== 'quotations' && tab !== 'orders' ? <div className="stats-grid stats-grid--four">
-        <StatCard label="Visible invoices" value={pageData?.total ?? 0} icon={ReceiptText} tone="blue" />
-        <StatCard label="Visible sales" value={money(visibleRevenue)} icon={ShoppingCart} tone="green" />
-        <StatCard label="Visible receipts" value={money(visiblePaid)} icon={Banknote} tone="purple" />
-        <StatCard label="Visible balance" value={money(visibleDue)} icon={WalletCards} tone="amber" />
-      </div> : null}
+      <PageHeader eyebrow={`${year} sales`} title="Sales & receivables" description="Receive customer orders, create quotations and invoices, settle balances, and inspect receivables." actions={<div className="row-actions"><Button variant="secondary" icon={ExternalLink} onClick={() => window.open('/catalog', '_blank', 'noopener,noreferrer')}>Customer catalogue</Button>{canWrite && <><Button variant="secondary" icon={FileText} onClick={() => { setEditingQuotation(null); setQuotationOpen(true) }}>New quotation</Button><Button icon={Plus} onClick={() => { setEditingSale(null); setSaleOpen(true) }}>New invoice</Button></>}</div>} />
       <Tabs value={tab} onChange={changeTab} ariaLabel="Sales sections" items={[
         { value: 'orders', label: 'Orders', icon: ClipboardList },
         { value: 'invoices', label: 'Invoices', icon: ReceiptText },
         { value: 'quotations', label: 'Quotations', icon: FileText },
         { value: 'outstanding', label: 'Outstanding', icon: WalletCards },
-        { value: 'report', label: 'Sales report', icon: FileBarChart },
+        ...(reports ? [{ value: 'report' as const, label: 'Sales report', icon: FileBarChart }] : []),
       ]} />
 
-      {tab === 'orders' ? <CustomerOrdersList query={ordersQuery} page={page} setPage={setPage} search={search} setSearch={setSearch} onOpen={setSelectedOrder} onPrint={(order) => void printOrder(order)} printingOrderId={printingOrderId} /> : tab === 'quotations' ? <QuotationList query={quotationsQuery} page={page} setPage={setPage} search={search} setSearch={setSearch} editingId={editQuotationMutation.isPending ? editQuotationMutation.variables : undefined} onAdd={() => { setEditingQuotation(null); setQuotationOpen(true) }} onPreview={(quotation) => setQuotationActionId(quotation.id)} onEdit={(quotation) => editQuotationMutation.mutate(quotation.id)} onCancel={setCancelQuotation} /> : <Card className={tab === 'report' ? 'print-area' : undefined}>
+      {tab !== 'quotations' && tab !== 'orders' && pageData ? <div className="stats-grid stats-grid--four">
+        <StatCard label="Matching invoices" hint="All pages, including reversals" value={pageData?.total ?? 0} icon={ReceiptText} tone="blue" />
+        <StatCard label="Sales" hint="This page" value={money(visibleRevenue)} icon={ShoppingCart} tone="green" />
+        <StatCard label="Receipts" hint="This page" value={money(visiblePaid)} icon={Banknote} tone="purple" />
+        <StatCard label="Balance" hint="This page" value={money(visibleDue)} icon={WalletCards} tone="amber" />
+      </div> : null}
+      {tab === 'orders' ? <CustomerOrdersList query={ordersQuery} page={page} setPage={setPage} search={search} setSearch={setSearch} onOpen={setSelectedOrder} onPrint={(order) => void printOrder(order)} printingOrderId={printingOrderId} /> : tab === 'quotations' ? <QuotationList canWrite={canWrite} query={quotationsQuery} page={page} setPage={setPage} search={search} setSearch={setSearch} editingId={editQuotationMutation.isPending ? editQuotationMutation.variables : undefined} onAdd={() => { setEditingQuotation(null); setQuotationOpen(true) }} onPreview={(quotation) => setQuotationActionId(quotation.id)} onEdit={(quotation) => editQuotationMutation.mutate(quotation.id)} onCancel={setCancelQuotation} /> : <Card className={tab === 'report' ? 'print-area' : undefined}>
         <SectionTitle
           title={tab === 'outstanding' ? 'Outstanding invoices' : tab === 'report' ? 'Sales report' : 'Posted invoices'}
-          description="Search is executed by the API and results remain server-paginated."
-          actions={tab === 'report' ? <Button variant="secondary" onClick={() => window.print()}>Print / save PDF</Button> : <Button icon={Plus} onClick={() => { setEditingSale(null); setSaleOpen(true) }}>New invoice</Button>}
+          description="Search by invoice number. Page totals exclude reversed invoices."
+          actions={tab === 'report' ? <Button variant="secondary" onClick={() => window.print()}>Print this page / save PDF</Button> : undefined}
         />
         <div className="toolbar no-print"><SearchBox value={search} onChange={(value) => { setSearch(value); setPage(1) }} placeholder="Search invoice number" /></div>
-        <SalesTable
+        <SalesTable canWrite={canWrite}
           query={tab === 'outstanding' ? outstandingQuery : tab === 'report' ? reportQuery : salesQuery}
           page={page}
           setPage={setPage}
@@ -337,8 +340,8 @@ export function SalesPage() {
       <QuotationDialog open={quotationOpen} record={editingQuotation} mutation={quotationMutation} onClose={() => { setQuotationOpen(false); setEditingQuotation(null) }} />
       <QuotationActionsDialog quotationId={quotationActionId} onClose={() => setQuotationActionId(null)} />
       <InvoiceActionsDialog saleId={invoiceActionId} onClose={() => setInvoiceActionId(null)} />
-      <PaymentDialog sale={paymentSale} mutation={paymentMutation} onReverse={(payment) => { if (paymentSale) setReversePayment({ sale: paymentSale, payment }) }} onClose={() => setPaymentSale(null)} />
-      <CustomerOrderDialog key={selectedOrder?.id ?? 'closed-order'} order={selectedOrder} mutation={orderStatusMutation} printing={printingOrderId === selectedOrder?.id} onPrint={(order) => void printOrder(order)} onClose={() => setSelectedOrder(null)} />
+      <PaymentDialog canWrite={canWrite} sale={paymentSale} mutation={paymentMutation} onReverse={(payment) => { if (paymentSale) setReversePayment({ sale: paymentSale, payment }) }} onClose={() => setPaymentSale(null)} />
+      <CustomerOrderDialog canWrite={canWrite} key={selectedOrder?.id ?? 'closed-order'} order={selectedOrder} mutation={orderStatusMutation} printing={printingOrderId === selectedOrder?.id} onPrint={(order) => void printOrder(order)} onClose={() => setSelectedOrder(null)} />
       <ConfirmDialog open={Boolean(reverseSale)} title="Reverse this invoice?" message={`${reverseSale?.invoice_no ?? 'This invoice'} will remain in the audit trail. Only this invoice's stock, revenue, COGS, and receipts will be offset atomically; other invoices remain unchanged.`} destructive confirmLabel="Post reversal" busy={reverseSaleMutation.isPending} onCancel={() => setReverseSale(null)} onConfirm={() => { if (reverseSale) reverseSaleMutation.mutate(reverseSale) }} />
       <ConfirmDialog open={Boolean(reversePayment)} title="Reverse this receipt?" message={`${reversePayment?.payment.reference_no ?? 'This receipt'} will remain visible. Only this receipt's accounting effect and its parent invoice balance will be updated; other receipts and invoices remain unchanged.`} destructive confirmLabel="Reverse receipt" busy={reversePaymentMutation.isPending} onCancel={() => setReversePayment(null)} onConfirm={() => { if (reversePayment) reversePaymentMutation.mutate(reversePayment) }} />
       <ConfirmDialog open={Boolean(cancelQuotation)} title="Cancel this quotation?" message={`${cancelQuotation?.quotation_no ?? 'This quotation'} will remain visible in quotation history and can no longer be edited. No other quotation, invoice, stock, or accounting record will be changed.`} destructive confirmLabel="Cancel quotation" busy={cancelQuotationMutation.isPending} onCancel={() => setCancelQuotation(null)} onConfirm={() => { if (cancelQuotation) cancelQuotationMutation.mutate(cancelQuotation) }} />
@@ -368,7 +371,7 @@ function CustomerOrdersList({ query, page, setPage, search, setSearch, onOpen, o
 }) {
   const rows = query.data?.items ?? []
   return <Card>
-    <SectionTitle title="Customer orders" description="Orders submitted from the shareable catalogue appear here immediately. Product prices are snapshotted when the customer sends the order." actions={<Button variant="secondary" icon={ExternalLink} onClick={() => window.open('/catalog', '_blank', 'noopener,noreferrer')}>Open customer catalogue</Button>} />
+    <SectionTitle title="Customer orders" description="Prices are recorded when the customer submits the order." />
     <InlineNotice tone="success" title="No stock information is shared">Customers see active product details and selling prices only. Confirm availability before moving an order to Confirmed.</InlineNotice>
     <div className="toolbar"><SearchBox value={search} onChange={(value) => { setSearch(value); setPage(1) }} placeholder="Search customer name" /></div>
     {query.isLoading ? <LoadingState label="Loading customer orders…" /> : query.isError ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : rows.length ? <>
@@ -385,7 +388,8 @@ function CustomerOrdersList({ query, page, setPage, search, setSearch, onOpen, o
   </Card>
 }
 
-function CustomerOrderDialog({ order, mutation, printing, onPrint, onClose }: {
+function CustomerOrderDialog({ canWrite, order, mutation, printing, onPrint, onClose }: {
+  canWrite: boolean
   order: CustomerOrder | null
   mutation: ReturnType<typeof useMutation<MutationReceipt, Error, { order: CustomerOrder; status: CustomerOrderStatus }>>
   printing: boolean
@@ -394,12 +398,12 @@ function CustomerOrderDialog({ order, mutation, printing, onPrint, onClose }: {
 }) {
   const [status, setStatus] = useState<CustomerOrderStatus>(order?.status ?? 'pending')
   const lines = order?.customer_order_items ?? []
-  return <Dialog open={Boolean(order)} title={order ? `Order ${order.order_no}` : 'Customer order'} description="Review the request, print the shipping document, and keep the status current." size="wide" onClose={onClose} closeDisabled={mutation.isPending || printing} footer={<><Button variant="secondary" onClick={onClose} disabled={printing}>Close</Button><Button variant="secondary" icon={Printer} loading={printing} disabled={!order || mutation.isPending} onClick={() => { if (order) onPrint(order) }}>Print shipping PDF</Button><Button icon={ClipboardList} loading={mutation.isPending} disabled={!order || printing || status === order.status} onClick={() => { if (order) mutation.mutate({ order, status }) }}>Update status</Button></>}>
+  return <Dialog open={Boolean(order)} title={order ? `Order ${order.order_no}` : 'Customer order'} description="Review the request, print the shipping document, and keep the status current." size="wide" onClose={onClose} closeDisabled={mutation.isPending || printing} footer={<><Button variant="secondary" onClick={onClose} disabled={printing}>Close</Button><Button variant="secondary" icon={Printer} loading={printing} disabled={!order || mutation.isPending} onClick={() => { if (order) onPrint(order) }}>Print shipping PDF</Button>{canWrite && <><Button icon={ClipboardList} loading={mutation.isPending} disabled={!order || printing || status === order.status} onClick={() => { if (order) mutation.mutate({ order, status }) }}>Update status</Button></>}</>}>
     {order ? <div className="order-review">
       <div className="order-review__summary">
         <section><span>Customer</span><strong>{order.customer_name}</strong><small>{order.customer_phone}</small><small>{order.customer_email || 'No email provided'}</small></section>
         <section><span>Delivery address</span><strong>{order.customer_address || 'Not provided'}</strong><small>{order.notes || 'No order notes'}</small></section>
-        <Field label="Order status"><Select value={status} onChange={(event) => setStatus(event.target.value as CustomerOrderStatus)}>{customerOrderStatuses.map((value) => <option value={value} key={value}>{titleCase(value)}</option>)}</Select></Field>
+        <Field label="Order status"><Select disabled={!canWrite} value={status} onChange={(event) => setStatus(event.target.value as CustomerOrderStatus)}>{customerOrderStatuses.map((value) => <option value={value} key={value}>{titleCase(value)}</option>)}</Select></Field>
       </div>
       <TableWrap><table><thead><tr><th>Product</th><th>Category</th><th className="numeric">Quantity</th><th className="numeric">Unit price</th><th className="numeric">Amount</th></tr></thead><tbody>{lines.map((line) => <tr key={line.id}><td><div className="order-product-cell">{line.product_image_url ? <img src={line.product_image_url} alt="" /> : null}<span><strong>{line.product_name}</strong><small>{line.product_description || 'No description'}</small></span></div></td><td>{line.product_category}</td><td className="numeric">{quantity(line.quantity)}</td><td className="numeric">{money(line.unit_price)}</td><td className="numeric"><strong>{money(line.line_total)}</strong></td></tr>)}</tbody></table></TableWrap>
       <div className="form-total"><span>Order total</span><strong>{money(order.total_amount)}</strong></div>
@@ -407,7 +411,8 @@ function CustomerOrderDialog({ order, mutation, printing, onPrint, onClose }: {
   </Dialog>
 }
 
-function QuotationList({ query, page, setPage, search, setSearch, editingId, onAdd, onPreview, onEdit, onCancel }: {
+function QuotationList({ canWrite, query, page, setPage, search, setSearch, editingId, onAdd, onPreview, onEdit, onCancel }: {
+  canWrite: boolean
   query: ReturnType<typeof useQuery<Page<Quotation>>>
   page: number
   setPage: (page: number) => void
@@ -421,7 +426,7 @@ function QuotationList({ query, page, setPage, search, setSearch, editingId, onA
 }) {
   const rows = query.data?.items ?? []
   return <Card>
-    <SectionTitle title="Posted quotations" description="Build reusable product quotations without reducing stock or posting accounting entries." actions={<Button icon={Plus} onClick={onAdd}>New quotation</Button>} />
+    <SectionTitle title="Posted quotations" description="Build reusable product quotations without reducing stock or posting accounting entries."  />
     <div className="toolbar"><SearchBox value={search} onChange={(value) => { setSearch(value); setPage(1) }} placeholder="Search quotation number" /></div>
     {query.isLoading ? <LoadingState /> : query.isError ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : rows.length ? <>
       <TableWrap><table><thead><tr><th>Date / quotation</th><th>Customer</th><th>Valid until</th><th className="numeric">Items</th><th className="numeric">Total</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{rows.map((quotation) => <tr key={quotation.id}>
@@ -431,10 +436,10 @@ function QuotationList({ query, page, setPage, search, setSearch, editingId, onA
         <td className="numeric">{quotation.quotation_items?.length ?? 0}</td>
         <td className="numeric"><strong>{money(quotation.total_amount)}</strong></td>
         <td><Badge tone={quotation.status === 'accepted' ? 'success' : quotation.status === 'rejected' || quotation.status === 'cancelled' || quotation.status === 'expired' ? 'danger' : quotation.status === 'sent' ? 'warning' : 'neutral'}>{titleCase(quotation.status)}</Badge></td>
-        <td><ActionMenu><Button size="small" variant="ghost" icon={FileText} onClick={() => onPreview(quotation)}>PDF</Button><Button size="small" variant="ghost" icon={Pencil} loading={editingId === quotation.id} disabled={quotation.status === 'cancelled' || Boolean(editingId && editingId !== quotation.id)} onClick={() => onEdit(quotation)}>Edit</Button><Button size="small" variant="ghost" icon={RotateCcw} disabled={quotation.status === 'cancelled'} onClick={() => onCancel(quotation)}>Cancel</Button></ActionMenu></td>
+        <td><ActionMenu><Button size="small" variant="ghost" icon={FileText} onClick={() => onPreview(quotation)}>PDF</Button>{canWrite && <><Button size="small" variant="ghost" icon={Pencil} loading={editingId === quotation.id} disabled={quotation.status === 'cancelled' || Boolean(editingId && editingId !== quotation.id)} onClick={() => onEdit(quotation)}>Edit</Button><Button size="small" variant="ghost" icon={RotateCcw} disabled={quotation.status === 'cancelled'} onClick={() => onCancel(quotation)}>Cancel</Button></>}</ActionMenu></td>
       </tr>)}</tbody></table></TableWrap>
       <Pagination page={query.data?.page ?? page} pages={query.data?.pages ?? 0} total={query.data?.total ?? 0} onChange={setPage} />
-    </> : <EmptyState message="No quotations match the selected period and search." action={<Button icon={Plus} onClick={onAdd}>Create first quotation</Button>} />}
+    </> : <EmptyState message="No quotations match the selected period and search." action={canWrite && <Button icon={Plus} onClick={onAdd}>Create first quotation</Button>} />}
   </Card>
 }
 
@@ -576,7 +581,8 @@ function QuotationActionsDialog({ quotationId, onClose }: { quotationId: string 
   </Dialog>
 }
 
-function SalesTable({ query, page, setPage, editingSaleId, onInvoice, onEdit, onPayment, onReverse }: {
+function SalesTable({ canWrite, query, page, setPage, editingSaleId, onInvoice, onEdit, onPayment, onReverse }: {
+  canWrite: boolean
   query: ReturnType<typeof useQuery<Page<Sale>>>
   page: number
   setPage: (page: number) => void
@@ -597,7 +603,7 @@ function SalesTable({ query, page, setPage, editingSaleId, onInvoice, onEdit, on
         <td><strong>{sale.customer_name}</strong><span className="table-subtext">{sale.customer_phone || 'No phone'}</span></td>
         <td className="numeric">{saleLines(sale).length}</td><td className="numeric">{money(sale.total_amount)}</td><td className="numeric">{money(sale.paid_amount)}</td><td className="numeric"><strong>{money(sale.balance_due)}</strong></td>
         <td><div className="status-stack"><Badge tone={statusTone(sale.status === 'reversed' ? 'reversed' : sale.document_status === 'completed' ? 'posted' : undefined)}>{titleCase(sale.status === 'reversed' ? 'reversed' : sale.document_status ?? 'issued')}</Badge>{sale.status !== 'reversed' ? <Badge tone={statusTone(sale.payment_status)}>{titleCase(sale.payment_status ?? 'unpaid')}</Badge> : null}</div></td>
-        <td className="no-print"><ActionMenu><Button size="small" variant="ghost" icon={ReceiptText} onClick={() => onInvoice(sale)}>Invoice</Button><Button size="small" variant="ghost" icon={Banknote} disabled={sale.status === 'reversed'} onClick={() => onPayment(sale)}>Receipts</Button><Button size="small" variant="ghost" icon={Pencil} loading={editingSaleId === sale.id} disabled={sale.status === 'reversed' || Boolean(editingSaleId && editingSaleId !== sale.id)} onClick={() => onEdit(sale)}>Correct</Button><Button size="small" variant="ghost" icon={RotateCcw} disabled={sale.status === 'reversed'} onClick={() => onReverse(sale)}>Reverse</Button></ActionMenu></td>
+        <td className="no-print"><ActionMenu><Button size="small" variant="ghost" icon={ReceiptText} onClick={() => onInvoice(sale)}>Invoice</Button><Button size="small" variant="ghost" icon={Banknote} disabled={sale.status === 'reversed'} onClick={() => onPayment(sale)}>Receipts</Button>{canWrite && <><Button size="small" variant="ghost" icon={Pencil} loading={editingSaleId === sale.id} disabled={sale.status === 'reversed' || Boolean(editingSaleId && editingSaleId !== sale.id)} onClick={() => onEdit(sale)}>Correct</Button><Button size="small" variant="ghost" icon={RotateCcw} disabled={sale.status === 'reversed'} onClick={() => onReverse(sale)}>Reverse</Button></>}</ActionMenu></td>
       </tr>)}</tbody></table></TableWrap><Pagination page={query.data?.page ?? page} pages={query.data?.pages ?? 0} total={query.data?.total ?? 0} onChange={setPage} /></>
   )
 }
@@ -807,7 +813,8 @@ function InvoiceActionsDialog({ saleId, onClose }: { saleId: string | null; onCl
   )
 }
 
-function PaymentDialog({ sale, mutation, onReverse, onClose }: {
+function PaymentDialog({ canWrite, sale, mutation, onReverse, onClose }: {
+  canWrite: boolean
   sale: Sale | null
   mutation: ReturnType<typeof useMutation<MutationReceipt, Error, { saleId: string; body: PaymentValues }>>
   onReverse: (payment: Payment) => void
@@ -816,15 +823,15 @@ function PaymentDialog({ sale, mutation, onReverse, onClose }: {
   const form = useForm<PaymentValues>({ resolver: zodResolver(paymentSchema), values: { payment_date: localIsoDate(), amount: numberValue(sale?.balance_due), method: 'cash', notes: '' } })
   const submit = form.handleSubmit((body) => { if (sale) mutation.mutate({ saleId: sale.id, body }) })
   return (
-    <Dialog open={Boolean(sale)} title={`Receipts · ${sale?.invoice_no ?? ''}`} description={`Current balance: ${money(sale?.balance_due)}`} size="large" onClose={onClose} closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={onClose}>Close</Button><Button icon={Banknote} loading={mutation.isPending} disabled={!sale || numberValue(sale.balance_due) <= 0} onClick={() => void submit()}>Post receipt</Button></>}>
-      <form className="form-grid form-grid--two" onSubmit={(event) => void submit(event)}>
+    <Dialog open={Boolean(sale)} title={`Receipts · ${sale?.invoice_no ?? ''}`} description={`Current balance: ${money(sale?.balance_due)}`} size="large" onClose={onClose} closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={onClose}>Close</Button>{canWrite && <><Button icon={Banknote} loading={mutation.isPending} disabled={!sale || numberValue(sale.balance_due) <= 0} onClick={() => void submit()}>Post receipt</Button></>}</>}>
+      {canWrite && <form className="form-grid form-grid--two" onSubmit={(event) => void submit(event)}>
         <Field label="Payment date" required error={form.formState.errors.payment_date?.message}><Input type="date" {...form.register('payment_date')} /></Field>
         <Field label="Amount" required error={form.formState.errors.amount?.message}><Input type="number" min="0.01" max={numberValue(sale?.balance_due) || undefined} step="0.01" {...form.register('amount')} /></Field>
         <Field label="Method" required><Select {...form.register('method')}>{paymentMethods.filter((method) => method !== 'credit' && method !== 'accounts_receivable').map((method) => <option value={method} key={method}>{titleCase(method)}</option>)}</Select></Field>
         <Field label="Notes"><Textarea rows={2} {...form.register('notes')} /></Field>
-      </form>
+      </form>}
       <SectionTitle title="Receipt history" />
-      {sale && salePayments(sale).length ? <TableWrap><table><thead><tr><th>Date / reference</th><th>Method</th><th className="numeric">Amount</th><th>Status</th><th /></tr></thead><tbody>{salePayments(sale).map((payment) => <tr key={payment.id}><td><strong className="mono">{payment.reference_no}</strong><span className="table-subtext">{shortDate(payment.payment_date)}</span></td><td>{titleCase(payment.method)}</td><td className="numeric">{money(payment.amount)}</td><td><Badge tone={statusTone(payment.status)}>{titleCase(payment.status ?? 'posted')}</Badge></td><td><Button size="small" variant="ghost" icon={RotateCcw} disabled={payment.status === 'reversed'} onClick={() => onReverse(payment)}>Reverse</Button></td></tr>)}</tbody></table></TableWrap> : <EmptyState message="No receipts have been posted for this invoice." />}
+      {sale && salePayments(sale).length ? <TableWrap><table><thead><tr><th>Date / reference</th><th>Method</th><th className="numeric">Amount</th><th>Status</th><th /></tr></thead><tbody>{salePayments(sale).map((payment) => <tr key={payment.id}><td><strong className="mono">{payment.reference_no}</strong><span className="table-subtext">{shortDate(payment.payment_date)}</span></td><td>{titleCase(payment.method)}</td><td className="numeric">{money(payment.amount)}</td><td><Badge tone={statusTone(payment.status)}>{titleCase(payment.status ?? 'posted')}</Badge></td><td>{canWrite && <Button size="small" variant="ghost" icon={RotateCcw} disabled={payment.status === 'reversed'} onClick={() => onReverse(payment)}>Reverse</Button>}</td></tr>)}</tbody></table></TableWrap> : <EmptyState message="No receipts have been posted for this invoice." />}
     </Dialog>
   )
 }

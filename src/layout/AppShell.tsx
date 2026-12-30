@@ -1,19 +1,11 @@
 import { Suspense, useEffect, useState } from 'react'
 import { useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  BadgeDollarSign,
   Bell,
   ClipboardList,
-  Factory,
-  Gauge,
-  KeyRound,
   LogOut,
   Menu,
-  PackageSearch,
   RefreshCw,
-  Settings,
-  ShoppingCart,
-  Users,
   Wifi,
   WifiOff,
   X,
@@ -29,25 +21,7 @@ import { BrandLogo } from '../components/BrandLogo'
 import { FingerprintConnectionStatus } from '../components/FingerprintConnectionStatus'
 import { currentFiscalYear, fiscalYearOptions } from '../lib/fiscalYear'
 import { money, shortDate } from '../lib/format'
-
-const navItems: Array<{ to: string; label: string; icon: typeof Gauge; permissions?: string[] }> = [
-  { to: '/dashboard', label: 'Overview', icon: Gauge, permissions: ['dashboard.read'] },
-  { to: '/production', label: 'Production', icon: Factory, permissions: ['production.read', 'production.write'] },
-  { to: '/inventory', label: 'Inventory', icon: PackageSearch, permissions: ['inventory.read', 'inventory.write'] },
-  { to: '/sales', label: 'Sales', icon: ShoppingCart, permissions: ['sales.read', 'sales.write'] },
-  { to: '/employees', label: 'Staff & payroll', icon: Users, permissions: ['employees.read', 'employees.write', 'payroll.read', 'payroll.write'] },
-  { to: '/accounting', label: 'Accounting', icon: BadgeDollarSign, permissions: ['finance.read', 'finance.write', 'reports.read'] },
-  { to: '/activity', label: 'Activity & audit', icon: ClipboardList, permissions: ['audit.read'] },
-  { to: '/account', label: 'Account & security', icon: KeyRound },
-  { to: '/settings', label: 'Settings', icon: Settings, permissions: ['system.admin'] },
-]
-
-export function canUseNavigation(me: Me, permissions?: string[]) {
-  if (!permissions?.length) return true
-  const granted = me.permission_codes ?? []
-  return granted.includes('system.admin')
-    || permissions.some((permission) => granted.includes(permission))
-}
+import { canUseNavigation, navItems } from './navigation'
 
 export interface AppOutletContext {
   me: Me
@@ -124,6 +98,14 @@ export function AppShell() {
     staleTime: 30_000,
   })
 
+  useEffect(() => {
+    const current = document.querySelector<HTMLElement>('.bottom-nav [aria-current="page"]')
+    const bar = current?.parentElement
+    if (bar && current && bar.clientWidth && bar.scrollWidth > bar.clientWidth) {
+      bar.scrollLeft = current.offsetLeft - (bar.clientWidth - current.offsetWidth) / 2
+    }
+  }, [location.pathname, meQuery.data])
+
   const logOut = async () => {
     try {
       await auth.signOut()
@@ -153,6 +135,7 @@ export function AppShell() {
 
   return (
     <div className={`app-shell${sidebarCollapsed ? ' app-shell--sidebar-collapsed' : ''}`}>
+      <a className="skip-workspace" href="#main-content">Skip to workspace</a>
       <aside id="primary-navigation" className={`sidebar ${drawerOpen ? 'sidebar--open' : ''}`} aria-label="Primary navigation">
         <div className="sidebar__brand">
           <BrandLogo code={me.active_company_code} className="sidebar__logo" />
@@ -208,7 +191,7 @@ export function AppShell() {
           ><Menu /></button>
           <div className="topbar__identity">
             <div>
-              <strong>{visibleNavItems.find((item) => location.pathname.startsWith(`${basePath}${item.to}`))?.label ?? me.active_company_code + ' SYS'}</strong>
+              <strong>{visibleNavItems.find((item) => (location.pathname + "/").startsWith(`${basePath}${item.to}/`))?.label ?? me.active_company_code + ' SYS'}</strong>
               <span>{me.active_company_name}</span>
               {me.is_super_admin && <FingerprintConnectionStatus company={me.active_company_id} compact online={online} />}
             </div>
@@ -236,7 +219,7 @@ export function AppShell() {
           </div>
         </header>
 
-        <main className="page-content" id="main-content">
+        <main className="page-content" id="main-content" tabIndex={-1}>
           <Suspense fallback={<LoadingState label="Loading workspace..." />}><Outlet key={me.active_company_id} context={outletContext} /></Suspense>
         </main>
 
