@@ -1865,12 +1865,27 @@ const mutations = [
     z.object({
       option_id: z.uuid().optional(),
       field: z.enum(['machine_category','machine_type','location','model','product_category','product_type','size']),
-      parent: z.string().max(100),
-      label: masterText,
+      parent: z.string().trim().max(100),
+      label: masterText.refine(value => value !== '_', 'Enter a valid option name'),
       active: z.boolean(),
       production: z.boolean(),
       conversion: z.boolean(),
-    }).strict(),
+    }).strict().superRefine((option, ctx) => {
+      const type = option.field === 'machine_type'
+      const parent = option.parent.toLowerCase()
+      const label = option.label.toLowerCase().replace(/\s+/g, ' ')
+      const issue = (key, message) => ctx.addIssue({code:'custom', path:[key], message})
+      if ((type || option.field === 'product_type') !== Boolean(parent))
+        issue('parent', 'Only a type must have a parent category')
+      if (type && !['production','conversions'].includes(parent))
+        issue('parent', 'Choose Production or Conversions')
+      if (option.field === 'machine_category' && !['production','conversions'].includes(label))
+        issue('label', 'Machine categories are fixed')
+      if (option.conversion && (!type || parent !== 'conversions'))
+        issue('conversion', 'Only Conversions machine types can be assigned to conversions')
+      if (option.production && (!type || parent !== 'production' || label !== 'injection molding machine'))
+        issue('production', 'Only Production injection molding machines can be assigned to runs')
+    }),
     'option.save',
     'body',
     201,

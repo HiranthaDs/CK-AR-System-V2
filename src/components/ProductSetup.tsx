@@ -7,7 +7,7 @@ import { Boxes, Eye, Factory, ImagePlus, PackageOpen, Pencil, Trash2 } from 'luc
 import { z } from 'zod/v3'
 import { supabase } from '../lib/supabase'
 import { money, numberValue } from '../lib/format'
-import { keyOf, MasterChoice, OptionField } from './ProductionOptions'
+import { keyOf, MasterChoice } from './ProductionOptions'
 import type { InventoryItem, MutationReceipt } from '../types/api'
 import { Dialog } from './Dialog'
 import { Badge, Button, Field, Input, Select, Textarea } from './UI'
@@ -221,12 +221,13 @@ export function ProductDialog({
           <MasterChoice company={company} field="product_category" value={category}
             error={form.formState.errors.product_category?.message} change={value => {
               form.setValue('product_category', value)
+              if (keyOf(value) === keyOf(category)) return
               form.setValue('product_type', '')
               form.setValue('size_inches', '')
             }} />
           <MasterChoice key={category} company={company} field="product_type" parent={category} value={kind}
             error={form.formState.errors.product_type?.message} change={value => form.setValue('product_type',value)} />
-          {frame && <OptionField company={company} field="size" error={form.formState.errors.size_inches?.message} value={size ?? ''} change={value => form.setValue('size_inches',value)} />}
+          {frame && <MasterChoice company={company} field="size" error={form.formState.errors.size_inches?.message} value={size ?? ''} change={value => form.setValue('size_inches',value)} />}
           <Button
             type="button"
             variant="ghost"

@@ -418,3 +418,18 @@ it.each([
     ]),
   }))
 })
+
+it('validates the selected category and assignment flags before saving a suggestion',async()=>{
+  const {route}=matchRoute('POST','/production-options')
+  const execute=vi.fn().mockResolvedValue({label:'New mill'})
+  const option={field:'machine_type',label:'New mill',parent:'Conversions',active:true,production:false,conversion:true}
+  const save=body=>route.handler({body,params:{},headers:{'idempotency-key':'suggestion-test'},
+    principal:{companyId:'ck'},gateway:{execute}})
+  for (const invalid of [{parent:'Production'},{parent:''},{parent:'Other'},{production:true},
+    {field:'product_type'},{label:'   '},{parent:'Production',conversion:false,production:true}]) {
+    await expect(save({...option,...invalid})).rejects.toMatchObject({status:422})
+  }
+  expect(execute).not.toHaveBeenCalled()
+  await save(option)
+  expect(execute).toHaveBeenCalledWith('option.save',option,'suggestion-test',expect.objectContaining({companyId:'ck'}))
+})

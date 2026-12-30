@@ -15,7 +15,7 @@ import { money } from '../lib/format'
 import { machineDemo } from '../lib/machineDemo'
 import { useMaster } from '../lib/productionMaster'
 import { flowLabel } from './MachineOutput'
-import { MasterChoice, OptionField, useOptions, eligible, keyOf } from './ProductionOptions'
+import { MasterChoice, useOptions, eligible, keyOf } from './ProductionOptions'
 import { supabase } from '../lib/supabase'
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -310,7 +310,7 @@ function MachineContent({
               keyOf(o.label) === keyOf(kind),
           )
         )
-          throw new Error('Select an active machine type for the selected category.')
+          throw new Error('Select a machine type or use Save & use to add one.')
         if ([group, kind, location].some((v) => !v.trim() || v === '_'))
           throw new Error('Complete the category, type and location fields.')
         if (typeof body.name !== 'string' || !body.name.trim()) throw new Error('Enter a machine name.')
@@ -803,7 +803,7 @@ function MachineContent({
                       ))}
                     </Select>
                   </Field>
-                  <OptionField company={company} field="model" value={model} change={setModel} />
+                  <MasterChoice company={company} field="model" value={model} change={setModel} />
                   {input('Capacity and unit', 'capacity', m?.capacity)}
                   <Field label="Photo (up to 5 MB)">
                     <Input type="file" name="photo" accept="image/png,image/jpeg,image/webp" />

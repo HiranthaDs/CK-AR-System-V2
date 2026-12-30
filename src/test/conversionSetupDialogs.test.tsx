@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { BulkRmRateDialog } from '../components/BulkRmSetup'
 import { ConversionTypeDialog, PieceworkRateDialog } from '../components/ConversionSetupDialogs'
 import { ToastProvider } from '../components/Toast'
 import { api } from '../lib/api'
@@ -35,15 +36,17 @@ describe('conversion setup dialogs', () => {
 
     renderDialog(<ConversionTypeDialog open onClose={vi.fn()} />)
 
-    const conversionType = screen.getByRole('combobox', { name: 'Conversion type' })
-    expect(within(conversionType).getAllByRole('option')).toHaveLength(12)
-    await user.selectOptions(conversionType, 'Black Masterbatch Bulk to Chip')
+    const conversionType = screen.getByRole('button', { name: 'Conversion type' })
+    await user.click(conversionType)
+    expect(within(screen.getByRole('dialog',{name:'Conversion type'})).getAllByRole('option')).toHaveLength(10)
+    await user.click(screen.getByRole('option',{name:'Black Masterbatch Bulk to Chip'}))
     expect(screen.getByRole('textbox', { name: /Default chip stock name/ })).toHaveValue('Black Masterbatch Chip')
-    await user.selectOptions(conversionType, 'ABS Bulk to ABS Chip')
+    await user.click(conversionType)
+    await user.click(screen.getByRole('option',{name:'ABS Bulk to ABS Chip'}))
     expect(screen.getByRole('textbox', { name: /Default chip stock name/ })).toHaveValue('ABS Chip')
-
-    await user.selectOptions(conversionType, '__manual__')
-    await user.type(screen.getByRole('textbox', { name: 'Manual conversion type' }), 'Nylon Bulk to Nylon Chip')
+    await user.click(conversionType)
+    await user.type(screen.getByLabelText('New Conversion type'), 'Nylon Bulk to Nylon Chip')
+    await user.click(screen.getByRole('button',{name:'Use value'}))
     expect(screen.getByRole('textbox', { name: /Default chip stock name/ })).toHaveValue('Nylon Chip')
     await user.click(screen.getByRole('button', { name: 'Save type' }))
 
@@ -84,11 +87,12 @@ describe('conversion setup dialogs', () => {
     expect(within(conversionType).queryByRole('option', { name: /Manual/i })).not.toBeInTheDocument()
     await user.selectOptions(conversionType, conversionTypeId)
 
-    const workType = screen.getByRole('combobox', { name: 'Work type' })
-    expect(workType).toHaveValue('Grinding')
-    expect(within(workType).getByRole('option', { name: 'Grinding & Washing' })).toBeInTheDocument()
-    await user.selectOptions(workType, '__manual__')
-    await user.type(screen.getByRole('textbox', { name: 'Manual work type' }), 'Pelletizing')
+    const workType = screen.getByRole('button', { name: 'Work type' })
+    expect(workType).toHaveTextContent('Grinding')
+    await user.click(workType)
+    expect(screen.getByRole('option', { name: 'Grinding & Washing' })).toBeInTheDocument()
+    await user.type(screen.getByLabelText('New Work type'), 'Pelletizing')
+    await user.click(screen.getByRole('button',{name:'Use value'}))
     await user.clear(screen.getByRole('spinbutton', { name: 'Rate per kg' }))
     await user.type(screen.getByRole('spinbutton', { name: 'Rate per kg' }), '12.5')
     await user.click(screen.getByRole('button', { name: 'Save rate' }))
@@ -144,7 +148,7 @@ describe('conversion setup dialogs', () => {
     await screen.findByRole('option', { name: 'HIPS Bulk to HIPS Chip' })
     expect(conversionType).toHaveValue(selectedTypeId)
     expect(within(conversionType).getByRole('option', { name: 'ABS Bulk to ABS Chip' })).toBeInTheDocument()
-    expect(screen.getByRole('combobox', { name: 'Work type' })).toHaveValue('Washing')
+    expect(screen.getByRole('button', { name: 'Work type' })).toHaveTextContent('Washing')
     expect(screen.getByRole('spinbutton', { name: 'Rate per kg' })).toHaveValue(15)
 
     await user.click(screen.getByRole('button', { name: 'Save rate' }))
@@ -156,4 +160,15 @@ describe('conversion setup dialogs', () => {
       effective_from: '2026-11-20',
     })))
   })
+})
+
+it('uses a typed material in the rate form and only saves on confirmation', async()=>{
+  const user=userEvent.setup()
+  const post=vi.spyOn(api,'post').mockResolvedValue({})
+  vi.spyOn(api,'list').mockResolvedValue({items:[],page:1,pages:1,page_size:100,total:0})
+  renderDialog(<BulkRmRateDialog open record={null} onClose={vi.fn()}/>)
+  await user.click(screen.getByRole('button',{name:'Bulk RM type'}))
+  await user.type(screen.getByLabelText('Search Bulk RM type'),'Nylon    Base{Enter}')
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Bulk RM type'})).toHaveTextContent('Nylon Base'))
+  expect(post).not.toHaveBeenCalled()
 })

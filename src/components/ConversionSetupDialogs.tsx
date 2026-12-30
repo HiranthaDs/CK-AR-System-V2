@@ -1,7 +1,8 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Tags, Wrench } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { ProductionSuggestion } from './ProductionSuggestion'
+import { useEffect } from 'react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod/v3'
 import { api } from '../lib/api'
@@ -60,7 +61,6 @@ export function ConversionTypeDialog({
 }) {
   const queryClient = useQueryClient()
   const toast = useToast()
-  const [manualType, setManualType] = useState(false)
   const form = useForm<ConversionTypeValues>({
     resolver: zodResolver(conversionTypeSchema),
     values: {
@@ -71,10 +71,6 @@ export function ConversionTypeDialog({
       notes: record?.notes ?? '',
     },
   })
-  useEffect(() => {
-    if (!open) return
-    setManualType(Boolean(record?.name && !CONVERSION_TYPE_OPTIONS.some((option) => option === record.name)))
-  }, [open, record?.id, record?.name])
   const mutation = useMutation({
     mutationFn: ({ id, body }: { id?: string; body: Record<string, unknown> }) => id
       ? api.patch<MutationReceipt, Record<string, unknown>>(`/conversion-types/${id}`, body)
@@ -108,29 +104,11 @@ export function ConversionTypeDialog({
       footer={<><Button variant="secondary" onClick={onClose} disabled={mutation.isPending}>Cancel</Button><Button icon={Tags} loading={mutation.isPending} onClick={() => void submit()}>Save type</Button></>}
     >
       <form className="form-grid form-grid--two" onSubmit={(event) => void submit(event)}>
-        <Field label="Conversion type" required error={form.formState.errors.name?.message} hint="Choose a standard conversion or use Manual for another type.">
-          <Select aria-label="Conversion type" value={manualType ? '__manual__' : form.watch('name')} onChange={(event) => {
-            const value = event.target.value
-            if (value === '__manual__') {
-              setManualType(true)
-              form.setValue('name', '', { shouldValidate: true })
-              form.setValue('default_chip_name', '', { shouldValidate: true })
-              return
-            }
-            setManualType(false)
+        <ProductionSuggestion label="Conversion type" value={form.watch('name')} choices={CONVERSION_TYPE_OPTIONS}
+          minLength={2} maxLength={160} error={form.formState.errors.name?.message} change={value=>{
             form.setValue('name', value, { shouldValidate: true })
             form.setValue('default_chip_name', autoChipStockNameForConversion(value), { shouldValidate: true })
-          }}>
-            <option value="">Select conversion type</option>
-            {CONVERSION_TYPE_OPTIONS.map((type) => <option key={type} value={type}>{type}</option>)}
-            <option value="__manual__">Manual — enter another type</option>
-          </Select>
-          {manualType ? <Input aria-label="Manual conversion type" value={form.watch('name')} onChange={(event) => {
-            const value = event.target.value
-            form.setValue('name', value, { shouldValidate: true })
-            form.setValue('default_chip_name', autoChipStockNameForConversion(value), { shouldValidate: true })
-          }} placeholder="Example: Nylon Bulk to Nylon Chip" autoFocus /> : null}
-        </Field>
+          }}/>
         <Field label="Default chip stock name" error={form.formState.errors.default_chip_name?.message} hint="Automatically derived from the selected or entered conversion type.">
           <Input {...form.register('default_chip_name')} placeholder="Select or enter a conversion type" readOnly />
         </Field>
@@ -157,7 +135,6 @@ export function PieceworkRateDialog({
   const queryClient = useQueryClient()
   const toast = useToast()
   const workTypes = useSavedFieldOptions('conversion_work_type', { enabled: open, presets: WORK_TYPE_OPTIONS })
-  const [manualWorkType, setManualWorkType] = useState(false)
   const typesQuery = useQuery({
     queryKey: ['conversion-types', 'rate-dialog'],
     queryFn: ({ signal }) => api.list<ConversionType>('/conversion-types', { page: 1, page_size: 100, status: 'active', descending: false }, signal),
@@ -190,7 +167,6 @@ export function PieceworkRateDialog({
       status: record?.status === 'inactive' ? 'inactive' : 'active',
       notes: record?.notes ?? '',
     })
-    setManualWorkType(Boolean(workType && !WORK_TYPE_OPTIONS.some((option) => option === workType)))
   }, [form, open, record])
   const selectedTypeId = form.watch('conversion_type_id') ?? ''
   const queriedTypes = typesQuery.data?.items ?? []
@@ -236,7 +212,6 @@ export function PieceworkRateDialog({
               const value = event.target.value
               form.setValue('conversion_type_id', value, { shouldValidate: true })
               if (value) {
-                setManualWorkType(false)
                 form.setValue('work_type', 'Grinding', { shouldValidate: true })
               }
             }}
@@ -246,23 +221,9 @@ export function PieceworkRateDialog({
             {types.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </Select>
         </Field>
-        <Field label="Work type" required error={form.formState.errors.work_type?.message} hint="Defaults to Grinding; choose another option or use Manual.">
-          <Select aria-label="Work type" value={manualWorkType ? '__manual__' : form.watch('work_type')} onChange={(event) => {
-            const value = event.target.value
-            if (value === '__manual__') {
-              setManualWorkType(true)
-              form.setValue('work_type', '', { shouldValidate: true })
-              return
-            }
-            setManualWorkType(false)
-            form.setValue('work_type', value, { shouldValidate: true })
-          }}>
-            <option value="">Select work type</option>
-            {workTypes.map((type) => <option key={type} value={type}>{type}</option>)}
-            <option value="__manual__">Manual — enter another work type</option>
-          </Select>
-          {manualWorkType ? <Input aria-label="Manual work type" value={form.watch('work_type')} onChange={(event) => form.setValue('work_type', event.target.value, { shouldValidate: true })} placeholder="Enter work type" autoFocus /> : null}
-        </Field>
+        <ProductionSuggestion label="Work type" value={form.watch('work_type')} choices={workTypes}
+          minLength={2} maxLength={160} error={form.formState.errors.work_type?.message}
+          change={value=>form.setValue('work_type', value, { shouldValidate: true })}/>
         <Field label="Rate per kg" required error={form.formState.errors.rate_per_kg?.message}>
           <Input type="number" min="0.01" step="0.01" {...form.register('rate_per_kg')} />
         </Field>

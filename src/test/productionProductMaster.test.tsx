@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
@@ -176,27 +176,40 @@ it('shows category tabs on an empty catalogue and keeps manual names across depe
   await user.click(screen.getByRole('tab', { name: 'Master' }))
   for (const name of ['All Products', ...Object.keys(types)]) expect(screen.getByRole('button', { name })).toBeEnabled()
   await user.click(await screen.findByRole('button', { name: 'Add New Product' }))
-  const category = screen.getByRole('combobox', {name: 'Product category'})
-  const kind = () => screen.getByRole('combobox', {name: 'Product type'})
+  const post=vi.spyOn(api,'post').mockImplementation(async (_path,body)=>{
+    const row=body as (typeof options)[number]
+    options.push({...row,id:String(options.length)})
+    return await Promise.resolve({label:row.label})
+  })
+  const category = screen.getByRole('button', {name: 'Product category'})
+  const kind = () => screen.getByRole('button', {name: 'Product type'})
   const name = screen.getByRole('textbox', {name: /Product name/})
   expect(kind()).toBeDisabled()
+  const add = async (label:string,value:string)=>{
+    await user.click(screen.getByRole('button',{name:label}))
+    await user.type(screen.getByLabelText('New '+label),value)
+    await user.click(screen.getByRole('button',{name:'Save & use'}))
+    await waitFor(()=>expect(screen.queryByRole('dialog',{name:label})).toBeNull())
+  }
   for (const [group, choices] of Object.entries(types)) {
-    await user.selectOptions(category, group)
-    expect(Array.from((kind() as HTMLSelectElement).options, o => o.text)).toEqual(['Select product type', ...choices, 'Type product type'])
-    await user.selectOptions(kind(), choices[0]!)
+    await user.click(category)
+    await user.click(within(screen.getByRole('dialog',{name:'Product category'})).getByRole('option',{name:group}))
+    await user.click(kind())
+    const dialog=within(screen.getByRole('dialog',{name:'Product type'}))
+    expect(dialog.getAllByRole('option').map(o=>o.textContent)).toEqual(choices)
+    await user.click(dialog.getByRole('option',{name:choices[0]!}))
     if (group === 'Frame Stand') {
-      await user.type(screen.getByLabelText(/Size \(inches\)/), '24')
+      await add('Size (inches)','24')
       expect(name).toHaveValue('24" Double Side Stand')
     } else {
-      expect(screen.queryByLabelText(/Size \(inches\)/)).toBeNull()
+      expect(screen.queryByRole('button',{name:'Size (inches)'})).toBeNull()
       expect(name).toHaveValue(choices[0])
     }
   }
   await user.clear(name)
   await user.type(name, 'Custom name')
-  await user.selectOptions(category, '__manual__')
-  await user.type(screen.getByLabelText(/Enter product category/), 'Brackets')
-  await user.selectOptions(kind(), '__manual__')
-  await user.type(screen.getByLabelText(/Enter product type/), 'Metal')
+  await add('Product category','Brackets')
+  await add('Product type','Metal')
+  expect(post).toHaveBeenCalledWith('/production-options',expect.objectContaining({parent:'Brackets',field:'product_type',label:'Metal'}))
   expect(name).toHaveValue('Custom name')
 })

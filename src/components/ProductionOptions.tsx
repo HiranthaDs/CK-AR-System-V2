@@ -1,4 +1,5 @@
-import { useId, useState } from 'react'
+import { ProductionSuggestion } from './ProductionSuggestion'
+import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Pencil, Plus } from 'lucide-react'
 import { api } from '../lib/api'
@@ -75,67 +76,62 @@ function rank(label:string) {
   return index < 0 ? preferred.length : index
 }
 
-// Manual labels are captured transactionally by the existing master save triggers.
-export function MasterChoice({field,parent='',value,change,company,error}:Omit<Scope,'field'|'parent'> & {
-  field:'machine_category'|'machine_type'|'location'|'product_category'|'product_type';error?:string|undefined;parent?:string;value:string;change:(v:string)=>void
-}){
-  const options=useOptions(company)
-  const [manual,setManual]=useState(false)
-  const [adding,setAdding]=useState(false)
-  const label=labels[field]
-  const entries=options.data?.filter(o=>o.active&&o.field===field&&keyOf(o.parent)===keyOf(parent)&&(field!=='machine_category'||['production','conversions'].includes(keyOf(o.label))))??[]
-  entries.sort((a,b)=>rank(a.label)-rank(b.label) || a.label.localeCompare(b.label,undefined,{numeric:true}))
-  const custom=field!=='machine_category' && field!=='machine_type'
-  const selected=entries.find(o=>keyOf(o.label)===keyOf(value))?.label
-  const manualKey='__manual__'
-  return <div className="mo-choice">
-    <Field label={label} required error={error??options.error?.message}>
-      <Select required disabled={options.isLoading || (!!parentOf(field)&&!parent.trim())} value={manual?manualKey:selected??value}
-        onChange={event=>{
-          const typing=event.target.value===manualKey
-          setManual(typing)
-          change(typing?'':event.target.value)
-        }}>
-        <option value="">Select {label.toLowerCase()}</option>
-        {!manual&&value&&!selected&&<option>{value}</option>}
-        {entries.map(o=><option key={o.id}>{o.label}</option>)}
-        {custom&&<option value={manualKey}>{field==='location'?'Manual':'Type '+label.toLowerCase()}</option>}
-      </Select>
-    </Field>
-    {field==='machine_type' && parent && (adding
-      ? <OptionEditor field={field} company={company} parent={parent} close={()=>setAdding(false)}
-          done={label=>{change(label);setAdding(false)}}/>
-      : <Button type="button" size="small" variant="ghost" icon={Plus} onClick={()=>setAdding(true)}>Add new machine type</Button>)}
-    {manual&&<Field label={'Enter '+label.toLowerCase()} required>
-      <Input required maxLength={100} value={value} onChange={e=>change(e.target.value)}/>
-    </Field>}
-  </div>
+type ChoiceProps = {
+  company: string
+  field: Kind
+  parent?: string
+  value: string
+  change: (value: string) => void
+  error?: string | undefined
 }
 
-export function OptionField({company,field,parent='',value,change,error}:Omit<Scope,'parent'> & {
-  parent?:string; value:string; change:(v:string)=>void; error?:string|undefined
-}){
-  const id=useId()
+export function MasterChoice({field, parent='', value, change, company, error}: ChoiceProps) {
   const options=useOptions(company)
-  const [adding,setAdding]=useState(false)
-  const choices=options.data?.filter(o=>o.active && o.field===field && keyOf(o.parent)===keyOf(parent)).sort((a,b)=>a.label.localeCompare(b.label,undefined,{numeric:true}))??[]
-  const required=field!=='model'
+  const cache=useQueryClient()
+  const [manual,setManual]=useState(false)
+  const label=labels[field]
+  const all=options.data?.filter(o=>o.field===field && keyOf(o.parent)===keyOf(parent)) ?? []
+  const entries=all.filter(o=>o.active && (field!=='machine_category'||['production','conversions'].includes(keyOf(o.label))))
+  entries.sort((a,b)=>rank(a.label)-rank(b.label) || a.label.localeCompare(b.label,undefined,{numeric:true}))
+  const match = entries.find(o=>keyOf(o.label)===keyOf(value))
   const dependency=parentOf(field)
-  const parentSaved=!dependency || options.data?.some(o=>o.active && o.field===dependency && keyOf(o.label)===keyOf(parent))
-  const matched=choices.find(o=>keyOf(o.label)===keyOf(value))
-  return <div style={{minWidth:0}}>
-    <Field label={labels[field]} required={required} error={error??options.error?.message}
-      hint={dependency && !parentSaved?'Save or select a category before adding a type.':undefined}>
-      <Input list={id} required={required} value={value} maxLength={100} placeholder="Search or type a value"
-        disabled={!!dependency && !parent.trim()} onChange={e=>change(e.target.value)}
-        onBlur={()=>{if(matched && matched.label!==value)change(matched.label)}}
-        {...(field==='size'?{type:'number',step:'any',min:'0.000001'}:{})}/>
-      <datalist id={id}>{choices.map(o=><option key={o.id} value={o.label}/>)}</datalist>
-    </Field>
-    {adding && parentSaved ? <OptionEditor key={parent} company={company} field={field} parent={parent} initial={matched?'':value}
-      close={()=>setAdding(false)} done={v=>{change(v);setAdding(false)}}/> :
-      <Button type="button" variant="ghost" size="small" icon={Plus} disabled={!parentSaved} onClick={()=>setAdding(true)}>Add new {labels[field].toLowerCase()}</Button>}
-  </div>
+  const parentOption=options.data?.find(o=>o.active && o.field===dependency && keyOf(o.label)===keyOf(parent))
+  const create=async (next:string)=>{
+    if(dependency && !parentOption) throw new Error('Choose an active category first.')
+    if(all.some(o=>!o.active && keyOf(o.label)===keyOf(next)))
+      throw new Error('Inactive option. Reactivate it in Master Settings.')
+    const result=await api.post<{label:string}>(path,{
+      field, parent:parentOption?.label ?? '', label:next, active:true,
+      production:field==='machine_type' && keyOf(parent)==='production' && keyOf(next)==='injection molding machine',
+      conversion:field==='machine_type' && keyOf(parent)==='conversions',
+    })
+    await cache.invalidateQueries({queryKey:['master',company,path]})
+    return result.label
+  }
+  if(field==='machine_category'||field==='location'){
+    return <div className="mo-choice">
+      <Field label={label} required error={error??options.error?.message}>
+        <Select required disabled={options.isLoading} value={manual?'__manual__':match?.label??value}
+          onChange={event=>{
+            const typing=event.target.value==='__manual__'
+            setManual(typing)
+            change(typing?'':event.target.value)
+          }}>
+          <option value="">Select {label.toLowerCase()}</option>
+          {!manual&&value&&!match&&<option>{value}</option>}
+          {entries.map(o=><option key={o.id}>{o.label}</option>)}
+          {field==='location'&&<option value="__manual__">Manual</option>}
+        </Select>
+      </Field>
+      {manual&&<Field label="Enter location" required>
+        <Input required maxLength={100} value={value} onChange={e=>change(e.target.value)}/>
+      </Field>}
+    </div>
+  }
+  return <ProductionSuggestion label={label} required={field!=='model'} numeric={field==='size'}
+    choices={entries.map(o=>o.label)} value={match?.label??value} change={change} error={error??options.error?.message}
+    disabled={options.isLoading || (!!dependency&&!parent.trim())} create={create}
+    hint={dependency && parent ? 'Options for '+parent : undefined}/>
 }
 
 export function MasterSettings({company,write}:{company:string;write:boolean}){

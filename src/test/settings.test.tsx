@@ -185,7 +185,8 @@ describe('conversion setup', () => {
 
     expect(await screen.findByText('Existing cut')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Add type' }))
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Conversion type' }), 'ABS Bulk to ABS Chip')
+    await user.click(screen.getByRole('button', { name: 'Conversion type' }))
+    await user.click(screen.getByRole('option', { name: 'ABS Bulk to ABS Chip' }))
     expect(screen.getByRole('textbox', { name: /Default chip stock name/ })).toHaveValue('ABS Chip')
     await user.click(screen.getByRole('button', { name: 'Save type' }))
 

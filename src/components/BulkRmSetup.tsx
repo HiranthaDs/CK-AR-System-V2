@@ -1,6 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient, type UseMutationResult } from '@tanstack/react-query'
 import { Download, MessageCircle, PackagePlus, Plus, Printer, Save, Trash2, Wrench } from 'lucide-react'
+import { ProductionSuggestion } from './ProductionSuggestion'
 import { BrandLogo } from './BrandLogo'
 import { useEffect, useMemo, useState } from 'react'
 import { useFieldArray, useForm } from 'react-hook-form'
@@ -114,7 +115,6 @@ export function BulkRmRateDialog({ open, record, onClose }: {
   const queryClient = useQueryClient()
   const toast = useToast()
   const materialTypes = useSavedFieldOptions('bulk_rm_type', { enabled: open, presets: BULK_RM_TYPES })
-  const [manualType, setManualType] = useState(false)
   const form = useForm<BulkRmRateValues>({ resolver: zodResolver(rateSchema), defaultValues: {
     id: record?.id,
     material_type: record?.material_type ?? '',
@@ -124,10 +124,6 @@ export function BulkRmRateDialog({ open, record, onClose }: {
     status: record?.status ?? 'active',
     notes: record?.notes ?? '',
   } })
-  useEffect(() => {
-    const type = record?.material_type ?? ''
-    setManualType(Boolean(type && !BULK_RM_TYPES.includes(type as typeof BULK_RM_TYPES[number])))
-  }, [open, record?.id, record?.material_type])
   const mutation = useMutation({
     mutationFn: ({ id, body }: { id?: string; body: Record<string, unknown> }) => id
       ? api.patch<MutationReceipt, Record<string, unknown>>(`/bulk-rm-rates/${id}`, body)
@@ -145,17 +141,9 @@ export function BulkRmRateDialog({ open, record, onClose }: {
   }))
   return <Dialog open={open} onClose={onClose} title={record ? 'Edit Bulk RM rate' : 'Add Bulk RM rate'} description="Maintain effective-dated purchase rates. Historical purchases retain their saved rate snapshots." closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={onClose} disabled={mutation.isPending}>Cancel</Button><Button icon={Save} loading={mutation.isPending} onClick={() => void submit()}>Save rate</Button></>}>
     <form className="form-grid form-grid--two" onSubmit={(event) => void submit(event)}>
-      <Field label="Bulk RM type" required error={form.formState.errors.material_type?.message} hint="Choose a saved material or use Other to add a new one.">
-        <Select value={manualType ? '__manual__' : form.watch('material_type')} onChange={(event) => {
-          if (event.target.value === '__manual__') { setManualType(true); form.setValue('material_type', '', { shouldValidate: true }) }
-          else { setManualType(false); form.setValue('material_type', event.target.value, { shouldValidate: true }) }
-        }}>
-          <option value="">Select Bulk RM type</option>
-          {materialTypes.map((type) => <option key={type} value={type}>{type}</option>)}
-          <option value="__manual__">Other — manual entry</option>
-        </Select>
-        {manualType ? <Input value={form.watch('material_type')} onChange={(event) => form.setValue('material_type', event.target.value, { shouldValidate: true })} placeholder="Enter Bulk RM type" autoFocus /> : null}
-      </Field>
+      <ProductionSuggestion label="Bulk RM type" choices={materialTypes} value={form.watch('material_type')}
+        maxLength={160} error={form.formState.errors.material_type?.message}
+        change={value=>form.setValue('material_type',value,{shouldValidate:true})}/>
       <Field label="Rate per kg" required error={form.formState.errors.rate_per_kg?.message}><Input type="number" min="0.000001" step="0.000001" {...form.register('rate_per_kg')} /></Field>
       <Field label="Effective from" required error={form.formState.errors.effective_from?.message}><Input type="date" {...form.register('effective_from')} /></Field>
       <Field label="Effective to" error={form.formState.errors.effective_to?.message} hint="Leave blank for an open-ended rate."><Input type="date" {...form.register('effective_to')} /></Field>
