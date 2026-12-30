@@ -11,6 +11,7 @@ import {
   Download,
   Printer,
 } from 'lucide-react'
+import { clockRange, runningAt, type WorkInterval } from '../lib/workInterval'
 import { money } from '../lib/format'
 import { machineDemo } from '../lib/machineDemo'
 import { useMaster } from '../lib/productionMaster'
@@ -52,7 +53,9 @@ import {
   type Service,
 } from '../lib/machineOperations'
 import { ErrorState, LoadingState } from './UI'
-type Posting = {
+type Posting = WorkInterval & {
+  crew?: string
+  product?: string
   machine_id: string
   machine: string
   reference_no: string
@@ -931,6 +934,7 @@ function History({
 }) {
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
+  const [point,setPoint] = useState('')
   const invalidRange = Boolean(from && to && from > to)
   const postings = useMaster<Posting>(company, '/machine-postings?machine_id=' + machine.id, !sample)
   const [activity, setActivity] = useState('')
@@ -938,6 +942,7 @@ function History({
   const [now] = useState(Date.now)
   const summary = summarize(machine, sample ?? journal.data ?? [], events, now)
   const timeline = summary.log.filter((a) => {
+    if (point) return false
     const date = stamp(a.recorded_at).slice(0, 10)
     if (date < from || (to && date > to)) return false
     if (activity === 'Inspection') return a.details.inspection
@@ -948,7 +953,7 @@ function History({
   })
   const expenses = events.filter(
     (event) =>
-      (!activity || event.kind === activity || (activity === 'Expenses' && Number(event.cost) > 0)) &&
+      !point && (!activity || event.kind === activity || (activity === 'Expenses' && Number(event.cost) > 0)) &&
       event.started >= from &&
       (!to || event.started.slice(0, 10) <= to),
   )
@@ -957,7 +962,7 @@ function History({
     timeline.reduce((n, a) => n + Number(a.details.cost || 0), 0),
   )
   const operations = (sample ? [] : postings.data ?? []).filter(row =>
-    row.machine_id === machine.id && (!activity || activity === row.activity) &&
+    row.machine_id === machine.id && (!point || row.status === 'posted') && runningAt(row, point) && (!activity || activity === row.activity) &&
     row.activity_date >= from && (!to || row.activity_date <= to))
   const totals = ['Production', 'Conversion'].flatMap(kind => {
     const posted = operations.filter(row => row.activity === kind && row.status === 'posted')
@@ -993,8 +998,8 @@ function History({
       .map((row) => [
         row.activity_date,
         row.activity,
-        row.reference_no,
-        row.machine,
+        [row.reference_no, row.product, clockRange(row)].filter(Boolean).join(' · '),
+        [row.machine, row.crew || 'Crew unavailable'].join(' · '),
         '',
         row.status,
         flowLabel(row.input_kg, row.quantity, row.activity === 'Conversion'),
@@ -1010,6 +1015,7 @@ function History({
     from,
     to,
     activity,
+    point && 'Run at ' + point + ' Colombo',
     'Service and repair LKR ' + total.toFixed(2),
     ...totals,
   ].join(' ')
@@ -1115,15 +1121,18 @@ function History({
           <Field label="To">
             <Input type="date" min={from || undefined} value={to} onChange={(ev) => setTo(ev.target.value)} />
           </Field>
-          {(from || to) && (
-            <Button size="small" variant="ghost" onClick={() => { setFrom(''); setTo('') }}>Reset dates</Button>
+          <Field className="mo-local-time" label="Run at (Colombo)" hint="Filters timed runs only. Quantities cover the full batch.">
+            <Input type="datetime-local" value={point} onChange={ev=>setPoint(ev.target.value)} />
+          </Field>
+          {(from || to || point) && (
+            <Button size="small" variant="ghost" onClick={() => { setFrom(''); setTo(''); setPoint('') }}>Reset dates</Button>
           )}
         </div>
         {invalidRange ? (
           <p role="alert">Choose an end date on or after the start date.</p>
         ) : (
           <>
-            <p>Filtered expenses · {money(total)}</p>
+            {!point && <p>Filtered expenses · {money(total)}</p>}
             {totals.map(text => <p key={text}><strong>{text}</strong></p>)}
             {!sample && postings.error?.message}
             {timeline

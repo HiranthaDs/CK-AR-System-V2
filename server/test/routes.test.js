@@ -8,6 +8,17 @@ GET /employees/:employee_id/role-changes
 GET /employees/:employee_id/production-activity
 GET /employees/:employee_id/period
 POST /employee-absences
+GET /inventory/packing
+GET /inventory/packing-history
+GET /customer-order-shortages
+POST /inventory/packing
+POST /customer-order-fulfilment
+GET /attendance/short-policies
+GET /attendance/short-events
+POST /attendance/short-policy
+POST /attendance/short-request
+POST /attendance/short-review
+POST /attendance/short-adjust
 GET /machine-postings
 GET /production-machine-output
 GET /conversion-machine-output
@@ -461,4 +472,35 @@ it('scopes the ledger to the requested item, company and dates and protects stoc
   expect(execute).not.toHaveBeenCalled()
   await save(0)
   expect(execute).toHaveBeenCalledWith('inventory.minimum',{item_id,minimum:0},'minimum-test',expect.objectContaining({companyId:'ck'}))
+})
+
+it('requires scoped approval rights and minute precision for short leave', async () => {
+  const review = matchRoute('POST','/attendance/short-review').route
+  const write = matchRoute('POST','/attendance/short-request').route
+  const principal = {companyId:'ck',permissions:['employees.write']}
+  expect(()=>authorize(principal,review)).toThrow()
+  const execute = vi.fn().mockResolvedValue({ok:true})
+  const request = {
+    employee_id:'00000000-0000-4000-8000-000000000009',policy_id:'00000000-0000-4000-8000-000000000004',
+    start:'23:45',end:'00:15',work_date:'2026-12-31',reason:'Appointment',verified:true,
+  }
+  const save = body=>write.handler({body,params:{},headers:{'idempotency-key':'minutes-test'},principal,gateway:{execute}})
+  await expect(save({...request,start:'23:45:50'})).rejects.toMatchObject({status:422})
+  await expect(save({...request,company_id:'ar'})).rejects.toMatchObject({status:422})
+  expect(execute).not.toHaveBeenCalled()
+  await save(request)
+  expect(execute).toHaveBeenCalledWith('leave.request',request,'minutes-test',expect.objectContaining({companyId:'ck'}))
+})
+
+it('keeps stock and order writes separate and filters employee ledger reads', async () => {
+  const principal={companyId:'ck',permissions:['sales.read','employees.write']}
+  for (const url of ['/inventory/packing','/customer-order-fulfilment','/attendance/short-policy','/attendance/short-adjust'])
+    expect(()=>authorize(principal,matchRoute('POST',url).route)).toThrow()
+  const employee_id='00000000-0000-4000-8000-000000000009'
+  const selectPage=vi.fn().mockResolvedValue({items:[]})
+  const {route}=matchRoute('GET','/attendance/short-events')
+  await route.handler({principal,query:new URLSearchParams({employee_id}),config:{defaultPageSize:30,maxPageSize:100},gateway:{selectPage}})
+  expect(selectPage).toHaveBeenCalledWith('short_leave_events',expect.objectContaining({
+    companyId:'ck',filters:expect.arrayContaining([expect.objectContaining({column:'employee_id',value:employee_id})]),
+  }))
 })

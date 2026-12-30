@@ -1,3 +1,4 @@
+import {ShortLeave,LeavePolicy} from './ShortLeave'
 import { useAttendanceRefresh, refreshOptions } from '../lib/attendanceRefresh'
 import { SlidersHorizontal, Banknote, Sun, Moon, Layers, Fingerprint, CalendarDays, Clock3, Timer, Hourglass, ClipboardCheck, Pencil, UserRoundSearch } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
@@ -50,10 +51,10 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
   const [page, setPage] = useState(1)
   const groups: {label:string;tabs:[string,string][]}[] = [
     {label:'Attendance records', tabs:[['days','Records']]},
-    {label:'Approvals', tabs:[['approvals','Pending approvals'],['deductions','Late & No Pay']]},
+    {label:'Approvals', tabs:[['approvals','Pending approvals'],['deductions','Late & No Pay'],['short','Short leave']]},
     {label:'Reports', tabs:[['overview','Overview']]},
     {label:'Shifts', tabs:[['roster','Shift roster']]},
-    {label:'Settings', tabs:[['punches','Fingerprint punches'],['device-management','Device management'],['setup','Setup']]},
+    {label:'Settings', tabs:[['punches','Fingerprint punches'],['device-management','Device management'],['setup','Setup'],['short-policy','Leave policy']]},
   ]
   if (admin || supervisor) groups.splice(4,0,{label:'Holidays', tabs:[['holidays','Holiday calendar']]})
   if (!admin && !supervisor) groups.splice(3,2,{label:'Fingerprint punches',tabs:[['punches','Fingerprint punches']]})
@@ -116,6 +117,8 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
         {section === 'setup' && <AttendanceSetup key={company+":"+year} company={company} companyCode={companyCode} year={year} admin={admin} supervisor={supervisor}
           groupAdmin={groupAdmin} settings={settings} />}
         {section === 'overview' && <AttendanceOverview company={company} year={year} canWrite={canWrite && settings?.mode !== 'off' && !!settings} />}
+        {section === 'short' && <ShortLeave key={company} company={company} supervisor={supervisor} />}
+        {section === 'short-policy' && <LeavePolicy key={company} company={company} admin={admin} />}
         {section === 'approvals' && <AttendanceApprovals company={company} year={year} supervisor={supervisor} canWrite={canWrite} onEdit={onEdit} />}
         {section === 'deductions' && <AttendanceDeductionRegister company={company} year={year}
           supervisor={supervisor} canWrite={canWrite} onEdit={onEdit} onCreate={() => onCreate()} />}

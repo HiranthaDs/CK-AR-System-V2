@@ -251,11 +251,18 @@ const conversionWorker = z
     'Enter the task and either a rate per kg or both daily target kg and daily pay',
   )
 
+function checkRunTimes(value, ctx) {
+  if (!!value.start_time !== !!value.end_time || (value.start_time && value.start_time === value.end_time))
+    ctx.addIssue({code:'custom', path:['end_time'],message:'Enter two different start and end times.'})
+}
+
 const conversion = z
   .object({
     id: optional(uuid),
     reference_no: optional(reference),
     machine_id: uuid,
+    start_time: optional(time),
+    end_time: optional(time),
     conversion_date: date,
     conversion_type_id: optional(uuid),
     source_item_id: optional(uuid),
@@ -270,6 +277,7 @@ const conversion = z
   })
   .strict()
   .superRefine((value, ctx) => {
+    checkRunTimes(value, ctx)
     if (!value.source_item_id && !value.source_material_name)
       ctx.addIssue({
         code: 'custom',
@@ -476,6 +484,8 @@ const production = z
     production_date: date,
     shift: optional(z.enum(['Day', 'Night'])),
     machine_id: uuid,
+    start_time: optional(time),
+    end_time: optional(time),
     product_category: text(100),
     operator_employee_id: uuid,
     chip_item_id: optional(uuid),
@@ -492,6 +502,7 @@ const production = z
   })
   .strict()
   .superRefine((value, ctx) => {
+    checkRunTimes(value, ctx)
     if (!value.chip_item_id && !value.chip_name)
       ctx.addIssue({
         code: 'custom',

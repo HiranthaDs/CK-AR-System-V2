@@ -1,3 +1,4 @@
+import { activityLabel, type EmployeeActivity } from '../lib/workInterval'
 import { useState, type ReactNode } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
@@ -41,6 +42,7 @@ export const profileSections = [
   'Overview',
   'Attendance',
   'Leave',
+  'Short leave',
   'Payroll',
   'Work & OT',
   'Advances',
@@ -234,15 +236,7 @@ export function EmployeePeriod({
     month,
     rights.payroll && (overview || section === 'Advances'),
   )
-  const activities = useHistory<{
-    id: string
-    reference_no: string
-    work_date: string
-    activity: string
-    quantity: number
-    unit: string
-    status: string
-  }>('/employees/' + employee.id + '/production-activity', employee, rights, month, work && !!rights.production)
+  const activities = useHistory<EmployeeActivity>('/employees/' + employee.id + '/production-activity', employee, rights, month, work && !!rights.production)
   const changes = useQuery({
     queryKey: ['employee-360', rights.company, employee.id, 'role-changes', page],
     queryFn: ({ signal }) =>
@@ -675,7 +669,7 @@ export function EmployeePeriod({
                       <tr key={item.id}>
                         <td>{shortDate(item.work_date)}</td>
                         <td>{item.reference_no}</td>
-                        <td>{item.activity}</td>
+                        <td>{item.activity}<span className="table-subtext">{activityLabel(item)}</span></td>
                         <td>
                           {item.quantity} {item.unit}
                         </td>

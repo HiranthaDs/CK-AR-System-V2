@@ -58,3 +58,5 @@
     max-width: 100%;
   }
 }
+.fulfil-actions {flex-wrap:wrap;max-width:340px;gap:6px}.fulfil-actions .button {white-space:normal}.table-wrap progress {width:95px;max-width:100%;accent-color:#07845f}
+.fulfil-details { color: var(--primary); cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }

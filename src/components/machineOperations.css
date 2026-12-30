@@ -554,3 +554,9 @@
 @media (max-width: 370px) {
   .mo-profile .toolbar { grid-template-columns: minmax(0, 1fr); }
 }
+.mo-profile .toolbar > .field.mo-local-time {
+  flex: 1 1 245px;
+  min-width: 0;
+  grid-column: 1 / -1;
+}
+.mo-local-time input { width: 100%; min-width: 0; }

@@ -1,3 +1,4 @@
+import './inventory.css'
 import {PaymentProgress} from '../components/Metrics'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -13,6 +14,7 @@ import { downloadQuotationPdf, printQuotationPdf, quotationWhatsAppMessage, shar
 import { downloadSalesInvoicePdf, printSalesInvoicePdf, shareSalesInvoicePdf } from '../lib/salesInvoicePdf'
 import { printCustomerOrderPdf } from '../lib/customerOrderPdf'
 import type { CompanyProfile, CustomerOrder, CustomerOrderStatus, InventoryPosition, MutationReceipt, Page, Payment, Quotation, Sale } from '../types/api'
+import { Shortages } from '../components/Fulfilment'
 import { useAppContext } from '../layout/AppShell'
 import { useToast } from '../components/Toast'
 import { ConfirmDialog, Dialog } from '../components/Dialog'
@@ -39,8 +41,8 @@ import {
   Textarea,
 } from '../components/UI'
 
-type SalesTab = 'orders' | 'invoices' | 'quotations' | 'outstanding' | 'report'
-const salesTabs: SalesTab[] = ['orders', 'invoices', 'quotations', 'outstanding', 'report']
+type SalesTab = 'shortages' | 'orders' | 'invoices' | 'quotations' | 'outstanding' | 'report'
+const salesTabs: SalesTab[] = ['orders','shortages', 'invoices', 'quotations', 'outstanding', 'report']
 
 const paymentMethods = ['cash', 'bank_transfer', 'cheque', 'credit', 'accounts_receivable', 'other'] as const
 const lineSchema = z.object({
@@ -192,6 +194,7 @@ export function SalesPage() {
 
   const invalidate = async () => {
     await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['fulfilment'] }),
       queryClient.invalidateQueries({ queryKey: ['sales'] }),
       queryClient.invalidateQueries({ queryKey: ['quotations'] }),
       queryClient.invalidateQueries({ queryKey: ['customer-orders'] }),
@@ -266,7 +269,7 @@ export function SalesPage() {
     mutationFn: ({ order, status }: { order: CustomerOrder; status: CustomerOrderStatus }) => api.patch<MutationReceipt, { status: CustomerOrderStatus }>(`/customer-orders/${order.id}/status`, { status }),
     onSuccess: async (_, variables) => {
       setSelectedOrder((current) => current && current.id === variables.order.id ? { ...current, status: variables.status } : current)
-      await queryClient.invalidateQueries({ queryKey: ['customer-orders'] })
+      await Promise.all(['customer-orders','fulfilment','inventory'].map(key => queryClient.invalidateQueries({queryKey:[key]})))
       toast.success('Order status updated', `${variables.order.order_no} is now ${titleCase(variables.status)}.`)
     },
     onError: (error) => toast.error('Order status was not updated', error instanceof Error ? error.message : 'Try again.'),
@@ -282,7 +285,7 @@ export function SalesPage() {
     onError: (error) => toast.error('Unable to reverse receipt', error instanceof Error ? error.message : 'Try again.'),
   })
 
-  const pageData = tab === 'outstanding' ? outstandingQuery.data : tab === 'report' ? reportQuery.data : tab === 'quotations' || tab === 'orders' ? undefined : salesQuery.data
+  const pageData = tab === 'outstanding' ? outstandingQuery.data : tab === 'report' ? reportQuery.data : tab === 'quotations' || tab === 'orders' || tab === 'shortages' ? undefined : salesQuery.data
   const visibleRows = (pageData?.items ?? []).filter(sale => sale.status !== 'reversed')
   const visibleRevenue = visibleRows.reduce((sum, sale) => sum + numberValue(sale.total_amount), 0)
   const visiblePaid = visibleRows.reduce((sum, sale) => sum + numberValue(sale.paid_amount), 0)
@@ -305,6 +308,7 @@ export function SalesPage() {
       <PageHeader eyebrow={`${year} sales`} title="Sales & receivables" description="Receive customer orders, create quotations and invoices, settle balances, and inspect receivables." actions={<div className="row-actions"><Button variant="secondary" icon={ExternalLink} onClick={() => window.open('/catalog', '_blank', 'noopener,noreferrer')}>Customer catalogue</Button>{canWrite && <><Button variant="secondary" icon={FileText} onClick={() => { setEditingQuotation(null); setQuotationOpen(true) }}>New quotation</Button><Button icon={Plus} onClick={() => { setEditingSale(null); setSaleOpen(true) }}>New invoice</Button></>}</div>} />
       <Tabs value={tab} onChange={changeTab} ariaLabel="Sales sections" items={[
         { value: 'orders', label: 'Orders', icon: ClipboardList },
+        { value: 'shortages', label: 'Order shortages', icon: ClipboardList },
         { value: 'invoices', label: 'Invoices', icon: ReceiptText },
         { value: 'quotations', label: 'Quotations', icon: FileText },
         { value: 'outstanding', label: 'Outstanding', icon: WalletCards },
@@ -317,7 +321,7 @@ export function SalesPage() {
         <StatCard label="Receipts" hint="This page" value={money(visiblePaid)} icon={Banknote} tone="purple" />
         <StatCard label="Balance" hint="This page" value={money(visibleDue)} icon={WalletCards} tone="amber" />
       </div> : null}
-      {tab === 'orders' ? <CustomerOrdersList query={ordersQuery} page={page} setPage={setPage} search={search} setSearch={setSearch} onOpen={setSelectedOrder} onPrint={(order) => void printOrder(order)} printingOrderId={printingOrderId} /> : tab === 'quotations' ? <QuotationList canWrite={canWrite} query={quotationsQuery} page={page} setPage={setPage} search={search} setSearch={setSearch} editingId={editQuotationMutation.isPending ? editQuotationMutation.variables : undefined} onAdd={() => { setEditingQuotation(null); setQuotationOpen(true) }} onPreview={(quotation) => setQuotationActionId(quotation.id)} onEdit={(quotation) => editQuotationMutation.mutate(quotation.id)} onCancel={setCancelQuotation} /> : <Card className={tab === 'report' ? 'print-area' : undefined}>
+      {tab === 'shortages' ? <Shortages company={me.active_company_id} write={canWrite} /> : tab === 'orders' ? <CustomerOrdersList query={ordersQuery} page={page} setPage={setPage} search={search} setSearch={setSearch} onOpen={setSelectedOrder} onPrint={(order) => void printOrder(order)} printingOrderId={printingOrderId} /> : tab === 'quotations' ? <QuotationList canWrite={canWrite} query={quotationsQuery} page={page} setPage={setPage} search={search} setSearch={setSearch} editingId={editQuotationMutation.isPending ? editQuotationMutation.variables : undefined} onAdd={() => { setEditingQuotation(null); setQuotationOpen(true) }} onPreview={(quotation) => setQuotationActionId(quotation.id)} onEdit={(quotation) => editQuotationMutation.mutate(quotation.id)} onCancel={setCancelQuotation} /> : <Card className={tab === 'report' ? 'print-area' : undefined}>
         <SectionTitle
           title={tab === 'outstanding' ? 'Outstanding invoices' : tab === 'report' ? 'Sales report' : 'Posted invoices'}
           description="Search by invoice number. Page totals exclude reversed invoices."

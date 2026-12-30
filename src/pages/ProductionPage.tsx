@@ -80,7 +80,16 @@ const workerSchema = z.object({
   message: 'Enter a positive rate or daily target and pay.',
 })
 
+const times = { start_time: z.string().optional(), end_time: z.string().optional() }
+function checkTimes(value: {start_time?: string | undefined;end_time?: string | undefined}, ctx:z.RefinementCtx) {
+  if (!!value.start_time !== !!value.end_time || (value.start_time && value.start_time === value.end_time))
+    ctx.addIssue({ code:'custom', path:['end_time'], message:'Enter two different start and end times.' })
+}
+function initialTimes(record?: Conversion | ProductionRun | null) {
+  return { start_time: typeof record?.start_time === 'string' ? record.start_time.slice(0,5) : '', end_time: typeof record?.end_time === 'string' ? record.end_time.slice(0,5) : '' }
+}
 const conversionSchema = z.object({
+  ...times,
   machine_id: z.string().uuid('Select an active machine.'),
   conversion_date: z.string().min(1),
   conversion_type_id: z.string().optional(),
@@ -92,6 +101,7 @@ const conversionSchema = z.object({
   overhead_cost: z.coerce.number().min(0),
   workers: z.array(workerSchema).min(1, 'Allocate at least one worker.'),
 }).superRefine((value, context) => {
+  checkTimes(value, context)
   const issue = allocationError(value.input_kg, value.workers)
   if (issue) context.addIssue({ code: 'custom', path: ['workers'], message: issue })
   if (value.output_kg > value.input_kg * 1.02) {
@@ -107,6 +117,7 @@ const productionSchema = z.object({
   reference_no: z.string().optional(),
   production_date: z.string().min(1),
   shift: z.enum(['', 'Day', 'Night']).optional(),
+  ...times,
   machine_id: z.string().uuid('Select an active machine.'),
   product_category: z.string().min(1),
   operator_employee_id: z.string().uuid('Select an operator.'),
@@ -120,7 +131,7 @@ const productionSchema = z.object({
   working_hours: z.coerce.number().min(0),
   overhead_cost: z.coerce.number().min(0),
   notes: z.string().max(2000).optional(),
-})
+}).superRefine(checkTimes)
 
 type ConversionValues = z.infer<typeof conversionSchema>
 type ProductionValues = z.infer<typeof productionSchema>
@@ -133,7 +144,7 @@ function workerPay(row: ConversionValues['workers'][number]) {
 function conversionDefaults(record?: Conversion | null): ConversionValues {
   const workers = record?.conversion_workers ?? record?.workers ?? []
   return {
-    machine_id: recordValue<string>(record??{},'machine_id')??'',
+    ...initialTimes(record), machine_id: recordValue<string>(record??{},'machine_id')??'',
     conversion_date: record?.conversion_date ?? record?.date ?? localIsoDate(),
     conversion_type_id: record?.conversion_type_id ?? '',
     source_item_id: record?.source_item_id ?? '',
@@ -276,6 +287,8 @@ export function ProductionPage({company,year,permissions}: {company:string; year
       queryClient.invalidateQueries({ queryKey: ['piecework-rates'] }),
       queryClient.invalidateQueries({ queryKey: ['production'] }),
       queryClient.invalidateQueries({ queryKey: ['master'] }),
+      queryClient.invalidateQueries({ queryKey: ['employee-360'] }),
+      queryClient.invalidateQueries({ queryKey: ['fulfilment'] }),
       queryClient.invalidateQueries({ queryKey: ['products'] }),
       queryClient.invalidateQueries({ queryKey: ['inventory'] }),
       queryClient.invalidateQueries({ queryKey: ['report', 'inventory'] }),
@@ -604,7 +617,7 @@ function ConversionDialog({ company, open, record, mutation, onClose }: { compan
     }
     mutation.mutate({
       ...(record ? { id: record.id } : {}),
-      body: { machine_id: values.machine_id, conversion_date: values.conversion_date, conversion_type_id: values.conversion_type_id || null, source_item_id: values.source_item_id, chip_name: values.chip_name, chip_type: selectedType?.name ?? (values.chip_type || null), input_kg: values.input_kg, output_kg: values.output_kg, overhead_cost: values.overhead_cost, workers: values.workers.map(worker => ({
+      body: { machine_id: values.machine_id, ...(values.start_time ? {start_time: values.start_time, end_time: values.end_time} : {}), conversion_date: values.conversion_date, conversion_type_id: values.conversion_type_id || null, source_item_id: values.source_item_id, chip_name: values.chip_name, chip_type: selectedType?.name ?? (values.chip_type || null), input_kg: values.input_kg, output_kg: values.output_kg, overhead_cost: values.overhead_cost, workers: values.workers.map(worker => ({
         employee_id: worker.employee_id, task: worker.task, quantity_kg: worker.quantity_kg,
         ...(worker.daily
           ? { daily_target_kg: worker.daily_target_kg, daily_pay: worker.daily_pay }
@@ -651,6 +664,8 @@ function ConversionDialog({ company, open, record, mutation, onClose }: { compan
           <Field label="Chip stock name" required className="field--span-2" error={form.formState.errors.chip_name?.message}><Input {...form.register('chip_name')} readOnly /></Field>
           {!selectedTypeId ? <Field label="Manual conversion type" required error={form.formState.errors.chip_type?.message}><Input value={form.watch('chip_type')} onChange={(event) => { const value = event.target.value; form.setValue('chip_type', value, { shouldValidate: true }); form.setValue('chip_name', autoChipStockNameForConversion(value), { shouldValidate: true }) }} placeholder="Describe this conversion" /></Field> : null}
           <Field label="Output kg" required error={form.formState.errors.output_kg?.message}><Input type="number" min="0.000001" step="0.001" {...form.register('output_kg')} /></Field>
+          <Field label="Start time (Colombo)"><Input type="time" {...form.register('start_time')} /></Field>
+          <Field label="End time" hint="Earlier end means next day. Leave both blank if unknown." error={form.formState.errors.end_time?.message}><Input type="time" {...form.register('end_time')} /></Field>
           <OverheadCostField inputId="conversion-overhead-cost"><Input id="conversion-overhead-cost" type="number" min="0" step="0.01" {...form.register('overhead_cost')} /></OverheadCostField>
           <div className="calculated-field"><span>Waste / gain</span><strong className={waste < 0 ? 'text-danger' : ''}>{quantity(waste)} kg</strong><small>Maximum output: {quantity(numberValue(watched.input_kg) * 1.02)} kg</small></div>
           <div className="calculated-field"><span>Labor allocation</span><strong>{money(labor)}</strong><small>Server recalculates every line</small></div>
@@ -696,7 +711,7 @@ function ConversionDialog({ company, open, record, mutation, onClose }: { compan
 
 function ProductionDialog({ company, open, record, initialProduct, mutation, onClose }: { company:string; open: boolean; record: ProductionRun | null; initialProduct: InventoryItem | null; mutation: ReturnType<typeof useMutation<MutationReceipt, Error, { id?: string; body: Record<string, unknown> }>>; onClose: () => void }) {
   const [selectedChip, setSelectedChip] = useState<InventoryPosition | undefined>()
-  const form = useForm<ProductionValues>({ resolver: zodResolver(productionSchema), values: { id: record?.id, reference_no: record?.reference_no ?? '', production_date: record?.production_date ?? record?.date ?? localIsoDate(), shift: record?.shift === 'Day' || record?.shift === 'Night' ? record.shift : undefined, machine_id: recordValue<string>(record??{},'machine_id')??'', product_category: initialProduct?.product_category??String(record?.finished_item?.product_category??''), operator_employee_id: record?.operator_employee_id ?? '', chip_item_id: record?.chip_item_id ?? '', finished_item_id: record?.finished_item_id ?? initialProduct?.id ?? '', finished_item_name: record?.finished_item_name ?? record?.finished_item?.name ?? initialProduct?.name ?? record?.item_name ?? recordValue<string>(record ?? {}, 'output_item_name') ?? '', product_type: record?.finished_item?.product_type ?? initialProduct?.product_type ?? '', selling_price: numberValue(record?.finished_item?.selling_price ?? initialProduct?.selling_price), input_kg: numberValue(record?.input_kg ?? record?.raw_material_quantity_kg), output_quantity: numberValue(record?.output_quantity ?? record?.quantity ?? record?.qty), working_hours: numberValue(record?.working_hours), overhead_cost: numberValue(record?.overhead_cost), notes: record?.notes ?? '' } })
+  const form = useForm<ProductionValues>({ resolver: zodResolver(productionSchema), values: { id: record?.id, reference_no: record?.reference_no ?? '', production_date: record?.production_date ?? record?.date ?? localIsoDate(), shift: record?.shift === 'Day' || record?.shift === 'Night' ? record.shift : undefined, ...initialTimes(record), machine_id: recordValue<string>(record??{},'machine_id')??'', product_category: initialProduct?.product_category??String(record?.finished_item?.product_category??''), operator_employee_id: record?.operator_employee_id ?? '', chip_item_id: record?.chip_item_id ?? '', finished_item_id: record?.finished_item_id ?? initialProduct?.id ?? '', finished_item_name: record?.finished_item_name ?? record?.finished_item?.name ?? initialProduct?.name ?? record?.item_name ?? recordValue<string>(record ?? {}, 'output_item_name') ?? '', product_type: record?.finished_item?.product_type ?? initialProduct?.product_type ?? '', selling_price: numberValue(record?.finished_item?.selling_price ?? initialProduct?.selling_price), input_kg: numberValue(record?.input_kg ?? record?.raw_material_quantity_kg), output_quantity: numberValue(record?.output_quantity ?? record?.quantity ?? record?.qty), working_hours: numberValue(record?.working_hours), overhead_cost: numberValue(record?.overhead_cost), notes: record?.notes ?? '' } })
   const watched = form.watch()
   const chipAvailable = selectedChip
     ? numberValue(selectedChip.quantity_on_hand) + (record?.chip_item_id === selectedChip.item_id ? numberValue(record.input_kg) : 0)
@@ -710,7 +725,7 @@ function ProductionDialog({ company, open, record, initialProduct, mutation, onC
       form.setError('input_kg', { message: 'Input cannot exceed the available ' + quantity(chipAvailable, 6) + ' kg.' })
       return
     }
-    mutation.mutate({ ...(values.id ? { id: values.id } : {}), body: { ...(values.reference_no ? { reference_no: values.reference_no } : {}), production_date: values.production_date, shift: values.shift || null, machine_id: values.machine_id, product_category: values.product_category, operator_employee_id: values.operator_employee_id, chip_item_id: values.chip_item_id, ...(values.finished_item_id ? { finished_item_id: values.finished_item_id } : {}), finished_item_name: values.finished_item_name, product_type: values.product_type, selling_price: values.selling_price, input_kg: values.input_kg, output_quantity: values.output_quantity, working_hours: values.working_hours, overhead_cost: values.overhead_cost, notes: values.notes || null } })
+    mutation.mutate({ ...(values.id ? { id: values.id } : {}), body: { ...(values.reference_no ? { reference_no: values.reference_no } : {}), production_date: values.production_date, shift: values.shift || null, machine_id: values.machine_id, ...(values.start_time ? {start_time: values.start_time, end_time: values.end_time} : {}), product_category: values.product_category, operator_employee_id: values.operator_employee_id, chip_item_id: values.chip_item_id, ...(values.finished_item_id ? { finished_item_id: values.finished_item_id } : {}), finished_item_name: values.finished_item_name, product_type: values.product_type, selling_price: values.selling_price, input_kg: values.input_kg, output_quantity: values.output_quantity, working_hours: values.working_hours, overhead_cost: values.overhead_cost, notes: values.notes || null } })
   })
   return (
     <Dialog open={open} onClose={onClose} title={record ? 'Correct production run' : 'Record production run'} description="Existing effects are released and reposted atomically when correcting a run." size="large" closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button icon={Factory} loading={mutation.isPending} onClick={() => void submit()}>Save production</Button></>}>
@@ -719,6 +734,8 @@ function ProductionDialog({ company, open, record, initialProduct, mutation, onC
         <Field label="Production date" required><Input type="date" {...form.register('production_date')} /></Field>
         <Field label="Shift"><Select {...form.register('shift')}><option value="">Select shift</option><option value="Day">Day shift</option><option value="Night">Night shift</option></Select></Field>
         <MachineSelect company={company} value={form.watch('machine_id')} error={form.formState.errors.machine_id?.message} change={id=>form.setValue('machine_id',id,{shouldValidate:true})}/>
+          <Field label="Start time (Colombo)"><Input type="time" {...form.register('start_time')} /></Field>
+          <Field label="End time" hint="Earlier end means next day. Leave both blank if unknown." error={form.formState.errors.end_time?.message}><Input type="time" {...form.register('end_time')} /></Field>
         <RemoteSelect<Employee> label="Operator" endpoint="/employees" queryKey="production-operator" query={{ status: 'active' }} value={form.watch('operator_employee_id')} onChange={(value) => form.setValue('operator_employee_id', value, { shouldValidate: true })} optionValue={(employee) => employee.id} optionLabel={(employee) => `${employee.name} · ${employee.employee_no ?? 'No ID'}`} required error={form.formState.errors.operator_employee_id?.message} selectedLabel={record?.operator?.name} />
         <Field label="Working hours"><Input type="number" min="0" step="0.25" {...form.register('working_hours')} /></Field>
         <OverheadCostField inputId="production-overhead-cost"><Input id="production-overhead-cost" type="number" min="0" step="0.01" {...form.register('overhead_cost')} /></OverheadCostField>

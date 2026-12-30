@@ -1205,6 +1205,23 @@ const machineCommand = z.object({
 const priority = z.enum(['Low', 'Normal', 'High', 'Critical'])
 const serviceDate = z.union([z.iso.date(),z.iso.datetime({local:true})])
 const listSpecs = [
+  ['GET','/attendance/short-policies',[...attendanceAccess,'system.admin'],{
+    any:true,source:'short_leave_policies',allowed:['created_at','effective_from'],defaultOrder:'created_at',includeStatus:false,
+  }],
+  ['GET','/attendance/short-events',[...attendanceAccess,'system.admin'],{
+    any:true,source:'short_leave_events',allowed:['created_at','work_date'],defaultOrder:'created_at',includeStatus:false,
+    extra:ctx=>['employee_id','policy_id'].filter(k=>ctx.query.has(k)).map(k=>f(k,'eq',requireUuid(ctx.query.get(k),k))),
+  }],
+  ['GET','/inventory/packing',['inventory.read'],{
+    source:'finished_packing',allowed:['name','item_id'],defaultOrder:'name',includeStatus:false,
+  }],
+  ['GET','/inventory/packing-history',['inventory.read'],{
+    source:'packing_events',allowed:['created_at'],defaultOrder:'created_at',includeStatus:false,
+    extra:ctx=>[f('item_id','eq',requireUuid(ctx.query.get('item_id'),'item_id'))],
+  }],
+  ['GET','/customer-order-shortages',['sales.read'],{
+    source:'order_shortages',allowed:['created_at','due_date','id'],defaultOrder:'created_at',
+  }],
   ['GET','/inventory/watch',['inventory.read'],{
     source:'inventory_watch',allowed:['item_name'],defaultOrder:'item_name',dateColumn:null,includeStatus:false,
   }],
@@ -1866,6 +1883,36 @@ for (const [path, permissions, spec] of detailSpecs)
   add('GET', path, { permissions }, (ctx) => detailHandler(ctx, spec))
 
 const mutations = [
+  ['POST','/attendance/short-policy',['system.admin'],z.object({
+    effective_from:z.iso.date(), effective_to:z.iso.date(), tracking:z.boolean(), category:z.string().trim().min(1).max(80),
+    allowance:z.int().min(1).max(10080),minimum:z.int().positive(),step:z.int().positive(),shift:z.enum(['all','day','night']),
+    approval:z.enum(['pending','supervisor','automatic']),carry:z.enum(['pending','none','manual']),
+    treatment:z.enum(['pending','paid','unpaid']),grace:z.int().min(0).max(180),
+    frequency:z.enum(['pending','day','shift','period','never']),late_method:z.enum(['pending','full','excess']),
+    interaction:z.enum(['pending','combine','leave_only']),allow_late:z.boolean(),allow_mid:z.boolean(),allow_early:z.boolean(),
+    reason:z.string().trim().min(3).max(500),
+  }).strict(),'leave.policy','body',200],
+  ['POST','/attendance/short-request',['employees.write'],z.object({
+    employee_id:z.uuid(),policy_id:z.uuid(),work_date:z.iso.date(),start:z.iso.time({precision:-1}),end:z.iso.time({precision:-1}),
+    reason:z.string().trim().min(3).max(500),verified:z.literal(true),
+  }).strict(),'leave.request','body',200],
+  ['POST','/attendance/short-review',['attendance.supervise'],z.object({
+    employee_id:z.uuid(),policy_id:z.uuid(),request_id:z.uuid(),version:z.int().positive(),
+    state:z.enum(['approved','rejected','cancelled','consumed']),reason:z.string().trim().min(3).max(500),verified:z.boolean(),
+  }).strict(),'leave.review','body',200],
+  ['POST','/attendance/short-adjust',['attendance.supervise'],z.object({
+    employee_id:z.uuid(),policy_id:z.uuid(),work_date:z.iso.date(),minutes:z.int().min(-10080).max(10080).refine(n=>n!==0),
+    remaining:z.int().nonnegative(),carry:z.boolean(),reason:z.string().trim().min(3).max(500),
+  }).strict(),'leave.adjust','body',200],
+  ['POST','/inventory/packing',['inventory.write'],z.object({
+    item_id:z.uuid(),action:z.enum(['classify','pack']),quantity:z.number().nonnegative().lt(1e14),
+    revision:z.int().nonnegative(),total:z.number().nonnegative().lt(1e14),
+  }).strict(),'inventory.packing','body',200],
+  ['POST','/customer-order-fulfilment',['sales.write'],z.object({
+    line_id:z.int().positive(),revision:z.int().nonnegative(),quantity:z.number().nonnegative().lt(1e14),
+    action:z.enum(['review','reserve','release','dispatch','schedule']),due_date:z.iso.date().nullable().optional(),
+    manual_confirmation:z.literal(true).optional(),invoice_confirmation:z.literal(true).optional(),
+  }).strict(),'order.fulfil','body',200],
   ['POST','/inventory/minimum',['inventory.write'],
     z.object({item_id:z.uuid(), minimum:z.number().nonnegative().lt(1e14)}).strict(),'inventory.minimum','body',200],
   [

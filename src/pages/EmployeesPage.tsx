@@ -1243,6 +1243,7 @@ export function EmployeesPage() {
       <EmployeeDailyLogDialog
         key={`${dailyLogEmployee?.id ?? 'closed'}-${year}`}
         employee={dailyLogEmployee}
+        canViewProduction={admin || me.permission_codes.includes('production.read')}
         companyName={me.active_company_name}
         canViewAdvances={canReadPayroll || canWritePayroll}
         attendanceUnavailable={attendanceAccess && !attendanceSettings.isSuccess}

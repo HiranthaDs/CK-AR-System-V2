@@ -1,3 +1,5 @@
+import {ShortLeave} from './ShortLeave'
+import { activityLabel, type EmployeeActivity } from '../lib/workInterval'
 import {api} from '../lib/api'
 import {EmployeePeriod,LateRegister,profileSections,type ProfileRights,type ProfileSection,type AttendanceSummary} from './Employee360'
 import {MetricBar,OTBreakdown} from './Metrics'
@@ -182,6 +184,7 @@ export function EmployeeDailyLogDialog({
   year,
   company,
   companyName,
+  canViewProduction = false,
   canViewAdvances = false,
   attendanceUnavailable = false,
   attendanceEnabled,
@@ -195,6 +198,7 @@ export function EmployeeDailyLogDialog({
   year: number
   company: string
   companyName?: string
+  canViewProduction?: boolean | undefined
   canViewAdvances?: boolean
   attendanceUnavailable?: boolean
   attendanceEnabled: boolean
@@ -211,6 +215,11 @@ export function EmployeeDailyLogDialog({
   const range = rangeForMonth(month)
   const [reviewing, setReviewing] = useState<AttendanceDay | null>(null)
   const [exportError,setExportError] = useState('')
+  const production = useQuery({
+    queryKey: ['employee-360',company,employee?.id,'daily-production',month,canViewProduction],
+    queryFn: ({signal}) => fetchStaffRows<EmployeeActivity>('/employees/'+employee!.id+'/production-activity',range,signal,true),
+    enabled: !!employee && canViewProduction && !!month,
+  })
   const attendanceQuery = useQuery({
     queryKey: ['attendance-days', company, employee?.id, month, 'log',canViewOtPay],
     queryFn: ({ signal }) => fetchStaffRows<AttendanceDay>('/attendance/days', {
@@ -352,7 +361,7 @@ export function EmployeeDailyLogDialog({
     <Workspace
       open={Boolean(employee)}
       title={`${employee?.name ?? 'Employee'} · ${monthLabel(month)} Log`}
-      description="Attendance, time, OT, activity, and notes from actual Daily Work records. Review dated attendance and any approved changes."
+      description={production.isError ? 'Machine activity unavailable. Retry the daily log.' : 'Attendance, time, OT, activity and notes from recorded work.'}
       size="workspace"
       onClose={onClose}
       footer={
@@ -555,7 +564,10 @@ export function EmployeeDailyLogDialog({
                     <small className="table-subtext">Regular {money(work.target_amount)} · OT {money(work.ot_target_amount)} {work.ot_target_status}</small>
                     <small className="table-subtext">Approved or posted OT pay {money(approvedPay)}</small></>}
                   </td>}
-                  <td data-label="Activity">{work?.activity || '—'}</td>
+                  <td data-label="Activity">{work?.activity || '—'}
+                    {canViewProduction && production.data?.filter(item=>item.work_date===date && item.status==='posted').map(item=>
+                      <span className="table-subtext" key={item.id}>{item.activity} · {activityLabel(item)}</span>)}
+                  </td>
                   <td data-label="Notes">
                     {notes || (work ? '—' : 'No Daily Work record')}
                   </td>
@@ -676,14 +688,15 @@ export function EmployeeProfileDialog({
            <nav className="people-tabs" aria-label="Employee profile sections">
            {profileSections.map(tab=>{
              if((tab==='Payroll'||tab==='Advances')&&!rights.payroll)return null
-             if(tab==='Leave'&&!rights.attendance)return null
+             if((tab==='Leave'||tab==='Short leave')&&!rights.attendance)return null
              if((tab==='Attendance'||tab==='Work & OT')&&!rights.work)return null
              return <button type="button" aria-current={section===tab?'page':undefined} key={tab} onClick={()=>{setSection(tab);setAdding(false)}}>{tab}</button>
            })}
            </nav>
-           {section==='Attendance'?<EmployeeDailyLogDialog employee={employee} company={rights.company} year={rights.year}
+           {section==='Short leave'&&rights.attendance?<ShortLeave key={employee.id+month+rights.company} company={rights.company}
+              employee={employee} month={month} write={rights.leave} supervisor={rights.supervisor}/>:section==='Attendance'?<EmployeeDailyLogDialog employee={employee} company={rights.company} year={rights.year}
              companyName={companyName} attendanceEnabled={rights.attendance} supervisor={rights.supervisor} canViewOtPay={rights.otPay} canViewAdvances={rights.payroll}
-             embeddedMonth={month} onClose={onClose}/>:<EmployeePeriod key={section+month} section={section} month={month} employee={employee} rights={rights}
+             canViewProduction={rights.production} embeddedMonth={month} onClose={onClose}/>:<EmployeePeriod key={section+month} section={section} month={month} employee={employee} rights={rights}
               changeSection={setSection} addLeave={adding} stopAdding={()=>setAdding(false)}/>}
           </section>}
           <div className={'employee-profile-sections'+(personal?'':' people-print-only')}>

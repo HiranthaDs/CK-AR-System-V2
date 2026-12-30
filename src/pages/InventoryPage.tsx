@@ -13,6 +13,7 @@ import {
   RefreshCw,
   ChevronRight,
 } from 'lucide-react'
+import { Packing } from '../components/Fulfilment'
 import { Dialog } from '../components/Dialog'
 import { api } from '../lib/api'
 import { money, numberValue as n, quantity, shortDate, titleCase } from '../lib/format'
@@ -39,7 +40,7 @@ import {
 import './inventory.css'
 
 type Stage = InventoryPosition['stage']
-type Tab = Stage | 'overview' | 'movements' | 'report'
+type Tab = Stage | 'packing' | 'overview' | 'movements' | 'report'
 type Stock = InventoryPosition & { minimum?: Numeric; catalogue_company?: string | null }
 type Company = { company_id: string; code: string; permission_codes: string[] }
 type Row = { item: Stock; owners: Map<string, Stock> }
@@ -456,7 +457,7 @@ export function InventoryPage() {
   const error = queries.find((q) => q.error)?.error
   const companyLabel = shared ? 'Shared warehouse' : owner.code
   const cache = useQueryClient()
-  const refresh = () => void cache.invalidateQueries({ queryKey: ['inventory'] })
+  const refresh = () => void Promise.all(['inventory','fulfilment'].map(key => cache.invalidateQueries({queryKey:[key]})))
   const columns = [
     'SKU',
     'Item',
@@ -522,11 +523,12 @@ export function InventoryPage() {
           { value: 'bulk', label: labels.bulk, icon: PackageSearch },
           { value: 'chip', label: labels.chip, icon: Scale },
           { value: 'finished', label: labels.finished, icon: Boxes },
+          { value: 'packing', label: 'Packing', icon: Boxes },
           { value: 'movements', label: 'Stock movements', icon: History },
           ...(report ? [{ value: 'report' as const, label: 'Reports', icon: ClipboardList }] : []),
         ]}
       />
-      {error ? (
+      {tab === 'packing' ? <Packing key={scope} companies={visible} active={active.company_id} write={allowed(active,'inventory.write')} /> : error ? (
         <ErrorState error={error} onRetry={refresh} />
       ) : queries.some((q) => q.isLoading) ? (
         <LoadingState />

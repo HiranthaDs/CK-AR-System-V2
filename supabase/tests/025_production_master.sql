@@ -144,7 +144,16 @@ begin
   exception when raise_exception then
     if sqlerrm not like 'Machine unavailable%' then raise; end if;
   end;
+  payload:=payload||'{"start_time":"23:50","end_time":"00:20"}';
   receipt:=public.erp_execute('production.post',payload,'run-'||actor);
+  assert exists(select from machine_postings where machine_id=fixture_machine and start_time='23:50' and crew='Fixture employee');
+  assert exists(select from employee_production_activity where employee_id=worker and machine=previous_name and input_kg=10 and end_time='00:20');
+  begin
+    perform public.erp_execute('production.post',payload||jsonb_build_object('production_date',d+1,'start_time','00:15','end_time','01:00'),'overlap-'||actor);
+    raise exception 'Expected a timing conflict';
+  exception when unique_violation then
+    if sqlerrm not like 'Another posted run%' then raise;end if;
+  end;
   assert exists(select from machine_postings where machine_id=fixture_machine and quantity=50 and input_kg=10);
   assert exists(select from production_runs where id=(receipt->>'id')::uuid and machine=previous_name and selling_price_snapshot=78.50);
   assert (select quantity_on_hand=90 from company_inventory_balances where company_id=company and item_id=material);
@@ -152,6 +161,7 @@ begin
   perform public.erp_execute('production.replace',jsonb_build_object('company_id',company,
     'target',jsonb_build_object('id',receipt->>'id'),'replacement',payload||jsonb_build_object('input_kg',8)),
     'correction-'||actor);
+  assert (select total=50 and unpacked=50 and packed=0 and unclassified=0 from finished_packing where company_id=company and item_id=fixture_product);
   assert (select quantity_on_hand=92 from company_inventory_balances where company_id=company and item_id=material);
   assert (select count(*)=2 from production_runs where machine_id=fixture_machine and machine=previous_name);
   assert (select batches=1 and input_kg=8 and output=50 from machine_output_yearly where machine_id=fixture_machine and activity='Production');
