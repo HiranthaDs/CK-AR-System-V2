@@ -113,6 +113,7 @@ GET /catalog-api-credential
 POST /catalog-api-credential/rotate
 DELETE /catalog-api-credential
 GET /dashboard
+GET /dashboard/owner
 GET /employees
 GET /employees/:employee_id
 GET /employees/:employee_id/compensation-history
@@ -536,4 +537,17 @@ it('scopes order profiles to one order and validates confirmed delivery lines',a
   expect(execute).not.toHaveBeenCalled()
   await save(payload)
   expect(execute).toHaveBeenCalledWith('order.deliver',payload,'test-delivery',expect.objectContaining({companyId:'ck'}))
+})
+
+it('checks every operations permission and takes the owner company from the authenticated session',async()=>{
+  const {route}=matchRoute('GET','/dashboard/owner')
+  const principal={companyId:'ck',permissions:['dashboard.read','reports.read','inventory.read','production.read','sales.read']}
+  for(const p of principal.permissions)expect(()=>authorize({...principal,permissions:principal.permissions.filter(k=>k!==p)},route)).toThrow()
+  expect(()=>authorize(principal,route)).not.toThrow()
+  const rpcObject=vi.fn().mockResolvedValue({})
+  const load=(to_date)=>route.handler({principal,query:new URLSearchParams({from_date:'2026-01-01',to_date,company_id:'ar'}),gateway:{rpcObject}})
+  await expect(load('2027-02-01')).rejects.toMatchObject({status:422})
+  expect(rpcObject).not.toHaveBeenCalled()
+  await load('2026-01-02')
+  expect(rpcObject).toHaveBeenCalledWith('owner_operations',{p_company_id:'ck',p_from:'2026-01-01',p_to:'2026-01-02'},expect.any(Object),expect.any(String))
 })

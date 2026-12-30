@@ -41,3 +41,42 @@
     grid-column: 1/-1;
   }
 }
+.order-meter {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  color: var(--ink);
+}
+.order-meter progress {
+  width: 100%;
+  accent-color: var(--success);
+  height: 12px;
+  overflow: hidden;
+  border-radius: 10px;
+}
+.order-meter progress::-webkit-progress-bar {
+  background: var(--line-soft);
+}
+.order-meter progress::-webkit-progress-value {
+  background: var(--success);
+}
+.order-timeline {
+  border-left: 2px solid var(--line);
+  margin-left: 6px;
+}
+.order-timeline .order-flow__bill {
+  padding: 8px 0 14px 20px;
+  position: relative;
+}
+.order-timeline .order-flow__bill::before {
+  content: '';
+  position: absolute;
+  left: -6px;
+  top: 13px;
+  width: 10px;
+  height: 10px;
+  background: var(--primary);
+  border-radius: 50%;
+  box-shadow: 0 0 0 4px var(--primary-soft);
+}

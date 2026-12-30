@@ -24,3 +24,16 @@
 3. For 50 requested and 30 available, release 30. The invoice covers 30 and the remaining order quantity is 20. Reopen the same order when stock arrives to invoice the remaining 20.
 4. Record each receipt against its invoice using cash, bank transfer, cheque or other. Completion refers to delivery. The invoice balance remains open until fully paid. Enter the payment reference in notes. Cheque clearance is not tracked separately.
 5. For an erroneous invoice, review and reverse linked receipts before reversing the invoice. Check restored stock, remaining order quantities and reservations before reissuing. Reversed deliveries remain visible in the profile.
+
+## Owner dashboard
+
+Apply `20261230223701_owner_operations.sql` after both factory and delivery migrations. Deploy the matching API and frontend. Open Overview → Owner dashboard. The view requires system administration access or all five read permissions for dashboard, reports, inventory, production and sales for the selected company. The CK and AR switches open the corresponding company portal. The dashboard reads one company's data at a time.
+
+Check the snapshot time before the shift briefing. Open **Work plan** and review overdue orders, products requiring counts and units awaiting QC first. Expand a product to see individual orders, reservations and targets. Select **All products** to include stock without current demand.
+
+- Demand includes remaining units on confirmed, in-progress and ready orders. Pending requests are separate. Review lines with unverified opening stock or uncertain previous deliveries before deciding quantities.
+- For a product with 50 units due, 20 packed, 10 unpacked and 8 pending QC, pack 10 if shipping packed. The current shortage is 20 units. If all 8 pass, production still needs 12. If 2 fail, the need becomes 14. Recheck the shortage after inspection. Stock minimums are a separate planning consideration.
+- Use Materials to identify bottlenecks and check each RM type. Output & QC and Machines use the chosen activity dates. Today's stock, reservations, pending QC and machine states stay current. Production counts include posted runs. QC counts follow inspection dates. Finance & staff follows the fiscal year in the portal.
+- Print the current panel to share the plan. Recommendations do not assign work, release stock or change payroll.
+
+Sample screenshots show the [desktop work plan](owner-preview/work-plan.png), [mobile view](owner-preview/mobile.png), [material flow](owner-preview/materials.png) and [sorting preview](owner-preview/sorting.png).

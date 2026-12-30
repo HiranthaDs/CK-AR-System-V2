@@ -394,7 +394,7 @@ function Ledger({ companies, item }: { companies: Company[]; item?: Stock }) {
   )
 }
 
-export function InventoryPage() {
+export function InventoryPage({initial}: {initial?:string|null}) {
   const { me } = useAppContext()
   const active = {
     company_id: me.active_company_id,
@@ -406,7 +406,7 @@ export function InventoryPage() {
     ...(me.companies ?? []).filter((c) => c.company_id !== active.company_id && allowed(c, 'inventory.read')),
   ]
   const [scope, setScope] = useState(active.company_id)
-  const [tab, setTab] = useState<Tab>('overview')
+  const [tab, setTab] = useState<Tab>(initial==='packing'||initial==='finished'||initial==='bulk'||initial==='chip'||initial==='pellets'?initial:'overview')
   const [filter, setFilter] = useState('')
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)

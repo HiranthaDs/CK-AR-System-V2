@@ -70,6 +70,14 @@ begin
  inv:=(result#>>'{invoice,id}')::uuid;
  assert exists(select from sales where id=inv and total_amount=3000);
  assert (select outstanding=20 from order_shortages where item_id=fixture_product);
+ -- Only the undelivered amount belongs in the work plan. Pending QC is separate.
+ select x into strict payload from jsonb_array_elements(public.owner_operations(company,d,d)->'products') x
+ where x->>'id'=fixture_product::text;
+ assert payload @> '{"total":0,"sold":30,"passed":30,"damaged":5,"waiting":20,"produced":55,"input":100,"orders":[{"units":20,"status":"in_progress"}]}'::jsonb;
+ begin
+   perform public.owner_operations((select id from companies where code='AR'),d,d);
+   raise exception 'CK-only user could read AR';
+ exception when insufficient_privilege then null;end;
  assert (select total=0 from finished_packing where item_id=fixture_product);
  perform public.erp_execute('factory.post',b||jsonb_build_object('action','qc','run',run,'checker',worker,'qty',20,'output',20),'check2-'||actor);
  result:=public.erp_execute('order.deliver',b||jsonb_build_object('order_id',ord,'confirm',true,'direct_confirmed',true,'items',jsonb_build_array(jsonb_build_object('item_id',fixture_product,'qty',20,'unpacked',20,'revision',2))),'final-'||actor);
@@ -144,5 +152,11 @@ begin
  assert exists(select from public.order_deliveries where order_id=current_setting('test.factory_order')::uuid and reversed);
  assert exists(select from public.factory_stores where store='Pellet' and qty=2);
  assert exists(select from public.factory_qc where produced=55 and pending=0);
+ assert exists(select from jsonb_array_elements(public.owner_operations((select id from public.companies where code='CK'),current_date,current_date)->'products') x
+    where x @> '{"produced":55,"waiting":0,"sold":50,"orders":[]}'::jsonb);
+ begin
+   perform public.owner_operations(gen_random_uuid(),current_date,current_date);
+   raise exception 'Unexpected owner access';
+ exception when insufficient_privilege then null;end;
 end $$;
 rollback;

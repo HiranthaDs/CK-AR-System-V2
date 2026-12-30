@@ -24,3 +24,128 @@
     flex-basis: 100%;
   }
 }
+.flow-map {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.flow-route {
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+}
+.flow-route svg {
+  color: var(--subtle);
+  width: 17px;
+  align-self: center;
+  flex-shrink: 0;
+}
+.flow-node {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  align-content: space-between;
+  gap: 4px;
+  padding: 14px;
+  text-align: left;
+  color: var(--ink);
+  background: var(--surface-soft);
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+button.flow-node:hover {
+  border-color: var(--primary);
+  cursor: pointer;
+}
+.flow-node strong {
+  color: var(--primary);
+  font-size: 17px;
+}
+.flow-node small,
+.flow-caption {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.flow-caption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.flow-ready {
+  background: #f0faf6;
+  border-color: #c4ebdd;
+}
+.flow-ready strong {
+  color: var(--success);
+}
+.flow-other strong {
+  color: var(--status-amber);
+}
+.factory-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(210px, 28%);
+  align-items: start;
+  gap: 20px;
+}
+.factory-preview {
+  position: sticky;
+  top: 0;
+  display: grid;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px;
+  background: var(--surface-soft);
+  overflow-wrap: anywhere;
+}
+.factory-preview > small {
+  color: var(--primary);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+.factory-preview > strong {
+  font-size: 15px;
+  color: var(--primary);
+}
+.factory-preview .metric-list div {
+  gap: 10px;
+  align-items: flex-start;
+}
+.factory-preview .metric-list dd {
+  text-align: right;
+}
+@media (max-width: 760px) {
+  .factory-review {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .factory-preview {
+    position: static;
+    grid-row: 1;
+    gap: 5px;
+    padding: 12px;
+  }
+  .factory-preview .metric-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .factory-preview .metric-list div {
+    padding: 3px;
+    border: 0;
+    font-size: 12px;
+    gap: 5px;
+  }
+  .flow-route {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .flow-route svg {
+    display: none;
+  }
+  .flow-node {
+    padding: 10px;
+  }
+}

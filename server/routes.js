@@ -1091,6 +1091,15 @@ add('POST', '/catalog-api-credential/rotate', { permissions: ['system.admin'] },
 add('DELETE', '/catalog-api-credential', { permissions: ['system.admin'] }, async (ctx) => ({
   body: await execute(ctx, 'catalog_api_credential.revoke', {}),
 }))
+add('GET','/dashboard/owner',{permissions:['dashboard.read','reports.read','inventory.read','production.read','sales.read']},async ctx=>{
+  const {fromDate,toDate}=collection(ctx.query)
+  if (!fromDate || !toDate || toDate>plusDays(fromDate,365))
+    throw new ApiError(422,'Choose a date range of up to 366 days',{code:'invalid_date_range'})
+  return {body:await ctx.gateway.rpcObject('owner_operations',
+    {p_company_id:ctx.principal.companyId,p_from:fromDate,p_to:toDate},
+    {token:ctx.principal.token,requestId:ctx.requestId,retrySafe:true},'Invalid operations dashboard')}
+})
+
 add('GET', '/dashboard', { permissions: ['dashboard.read'] }, async (ctx) => {
   const year = numberQuery(ctx.query, 'year', { minimum: 2000, maximum: 2200 })
   return {
@@ -1584,6 +1593,7 @@ const listSpecs = [
     {
       source: 'customer_orders',
       select: CUSTOMER_ORDER_SELECT,
+      extra:ctx=>ctx.query.get('order_no')?[f('order_no','eq',ctx.query.get('order_no'))]:[],
       allowed: ['created_at', 'order_no', 'customer_name', 'total_amount', 'status'],
       defaultOrder: 'created_at',
       dateColumn: 'created_at',

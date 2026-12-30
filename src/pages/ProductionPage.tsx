@@ -168,7 +168,7 @@ function conversionDefaults(record?: Conversion | null): ConversionValues {
 
 const pageSize = 30
 
-export function ProductionPage({company,year,permissions}: {company:string; year:number; permissions:string[]}) {
+export function ProductionPage({company,year,permissions,initial}: {initial?:string|null; company:string; year:number; permissions:string[]}) {
   const production = permissions.includes('system.admin') || permissions.includes('production.write')
   const inventory = permissions.includes('system.admin') || permissions.includes('inventory.write')
   const rates = inventory || production || permissions.includes('employees.write')
@@ -180,10 +180,10 @@ export function ProductionPage({company,year,permissions}: {company:string; year
   const staged = factory.data?.some(x=>x.kind==='Workflow')
   const [bulkTab,setBulkTab]=useState<'Purchases'|'Sorting'|'Waste sales'>('Purchases')
   const masterTabs=['Products','Machines','RM types','Waste categories','Bulk RM rates','Rate master','Master Settings'] as const
-  const [master, setMaster] = useState<typeof masterTabs[number]>('Products')
+  const [master, setMaster] = useState<typeof masterTabs[number]>(initial==='machines'?'Machines':'Products')
   const [category, setCategory] = useState('')
   const [active, setActive] = useState('')
-  const [tab, setTab] = useState<ProductionTab>('dashboard')
+  const [tab, setTab] = useState<ProductionTab>(initial==='stores'||initial==='qc'||initial==='runs'||initial==='conversions'||initial==='purchases'?initial:initial==='machines'?'products':'dashboard')
   function changeSection(value: ProductionTab) {
     setTab(value)
     setPage(1)

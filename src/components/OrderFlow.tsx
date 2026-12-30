@@ -318,12 +318,28 @@ export function OrderProfile({ company, order, canWrite, invoice, payment }: Pro
   const bills = [...new Map(history.data.map((d) => [d.sale_id, d])).values()]
   const sum = (k: 'total_amount' | 'paid_amount' | 'balance_due') =>
     money(bills.reduce((s, b) => s + (b.reversed ? 0 : Number(b[k])), 0))
+  const ordered = rows.reduce((s, p) => s + Number(p.ordered), 0)
+  const delivered = rows.reduce((s, p) => s + Number(p.fulfilled), 0)
+  const reviewed = rows.length > 0 && rows.every((p) => p.reviewed)
   const pending = rows.filter((p) => p.outstanding > 0)
   const eligible = pending.filter((p) => p.reviewed && p.verified && (packed(p) > 0 || p.unpacked > 0))
   const open = ['confirmed', 'in_progress', 'ready'].includes(order.status)
   return (
     <div className="order-flow">
-      <strong>Delivery progress</strong>
+      <div className="order-meter">
+        <strong>Delivery progress</strong>
+        <span>
+          {reviewed && ordered
+            ? quantity(delivered) +
+              ' / ' +
+              quantity(ordered) +
+              ' units · ' +
+              quantity((100 * delivered) / ordered, 1) +
+              '%'
+            : 'Review previous deliveries to confirm progress'}
+        </span>
+        {reviewed && ordered > 0 && <progress aria-label="Delivered units" max={ordered} value={delivered} />}
+      </div>
       <TableWrap>
         <table>
           <thead>
@@ -376,42 +392,51 @@ export function OrderProfile({ company, order, canWrite, invoice, payment }: Pro
           <strong>{sum('balance_due')}</strong>
         </section>
       </div>
-      {bills.map((b) => (
-        <div className="order-flow__bill" key={b.sale_id}>
-          <div>
-            <strong>
-              {b.invoice_no} · {shortDate(b.sale_date)}
-            </strong>
-            {history.data
-              .filter((d) => d.sale_id === b.sale_id)
-              .map((d) => (
-                <span key={d.product_name} className="table-subtext">
-                  {d.product_name} × {quantity(d.quantity)}{' '}
-                  {d.unpacked > 0 ? '(' + quantity(d.unpacked) + ' unpacked)' : ''}
-                </span>
-              ))}
-            <small>
-              {b.reversed
-                ? 'Reversed'
-                : money(b.total_amount) +
-                  ' · Received ' +
-                  money(b.paid_amount) +
-                  ' · Due ' +
-                  money(b.balance_due)}
-            </small>
-          </div>
-          <div className="row-actions">
-            <Button variant="secondary" onClick={() => invoice(b.sale_id)}>
-              Invoice
-            </Button>
-            {!b.reversed && (
-              <Button disabled={receipts.isPending} onClick={() => receipts.mutate(b.sale_id)}>
-                {canWrite && b.balance_due > 0 ? 'Record payment' : 'Receipts'}
-              </Button>
-            )}
-          </div>
+      <strong>Delivery timeline</strong>
+      <div className="order-timeline">
+        <div className="order-flow__bill">
+          <strong>Order received · {shortDate(order.order_date ?? order.created_at)}</strong>
+          <small>{quantity(ordered)} units ordered</small>
         </div>
-      ))}
+        {bills
+          .sort((a, b) => a.sale_date.localeCompare(b.sale_date))
+          .map((b) => (
+            <div className="order-flow__bill" key={b.sale_id}>
+              <div>
+                <strong>
+                  {b.invoice_no} · {shortDate(b.sale_date)}
+                </strong>
+                {history.data
+                  .filter((d) => d.sale_id === b.sale_id)
+                  .map((d) => (
+                    <span key={d.product_name} className="table-subtext">
+                      {d.product_name} × {quantity(d.quantity)}{' '}
+                      {d.unpacked > 0 ? '(' + quantity(d.unpacked) + ' unpacked)' : ''}
+                    </span>
+                  ))}
+                <small>
+                  {b.reversed
+                    ? 'Reversed'
+                    : money(b.total_amount) +
+                      ' · Received ' +
+                      money(b.paid_amount) +
+                      ' · Due ' +
+                      money(b.balance_due)}
+                </small>
+              </div>
+              <div className="row-actions">
+                <Button variant="secondary" onClick={() => invoice(b.sale_id)}>
+                  Invoice
+                </Button>
+                {!b.reversed && (
+                  <Button disabled={receipts.isPending} onClick={() => receipts.mutate(b.sale_id)}>
+                    {canWrite && b.balance_due > 0 ? 'Record payment' : 'Receipts'}
+                  </Button>
+                )}
+              </div>
+            </div>
+          ))}
+      </div>
       {receipts.error && <ErrorState error={receipts.error} />}
     </div>
   )

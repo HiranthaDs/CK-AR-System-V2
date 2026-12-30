@@ -139,11 +139,13 @@ export function SalesPage() {
   const toast = useToast()
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
+  const orderNo=searchParams.get('order_no')
   const requestedTab = searchParams.get('tab')
   const tab: SalesTab = requestedTab && (requestedTab !== 'report' || reports) && salesTabs.includes(requestedTab as SalesTab) ? requestedTab as SalesTab : 'invoices'
   const setTab = (value: SalesTab) => setSearchParams((current) => {
     const next = new URLSearchParams(current)
     next.set('tab', value)
+    next.delete('order_no')
     return next
   }, { replace: true })
   const [page, setPage] = useState(1)
@@ -183,8 +185,8 @@ export function SalesPage() {
     enabled: tab === 'quotations',
   })
   const ordersQuery = useQuery({
-    queryKey: ['customer-orders', me.active_company_id, year, page, search],
-    queryFn: ({ signal }) => api.list<CustomerOrder>('/customer-orders', { ...dateQuery, page, page_size: pageSize, q: search }, signal),
+    queryKey: ['customer-orders', me.active_company_id, year, page, search,orderNo],
+    queryFn: ({ signal }) => api.list<CustomerOrder>('/customer-orders', { ...(orderNo?{order_no:orderNo}:dateQuery), page, page_size: pageSize, q: search }, signal),
     enabled: tab === 'orders',
   })
   const ordersCompanyQuery = useQuery({
@@ -326,6 +328,7 @@ export function SalesPage() {
         <StatCard label="Receipts" hint="This page" value={money(visiblePaid)} icon={Banknote} tone="purple" />
         <StatCard label="Balance" hint="This page" value={money(visibleDue)} icon={WalletCards} tone="amber" />
       </div> : null}
+      {tab==='orders'&&orderNo&&<div className="row-actions"><Button variant="secondary" onClick={()=>changeTab('orders')}>Clear order filter · {orderNo} ×</Button></div>}
       {tab === 'pellet'||tab === 'waste' ? <FactoryPanel key={tab+me.active_company_id} company={me.active_company_id} area={tab} write={canWrite}/> : tab === 'shortages' ? <Shortages company={me.active_company_id} write={canWrite} /> : tab === 'orders' ? <CustomerOrdersList query={ordersQuery} page={page} setPage={setPage} search={search} setSearch={setSearch} onOpen={setSelectedOrder} onPrint={(order) => void printOrder(order)} printingOrderId={printingOrderId} /> : tab === 'quotations' ? <QuotationList canWrite={canWrite} query={quotationsQuery} page={page} setPage={setPage} search={search} setSearch={setSearch} editingId={editQuotationMutation.isPending ? editQuotationMutation.variables : undefined} onAdd={() => { setEditingQuotation(null); setQuotationOpen(true) }} onPreview={(quotation) => setQuotationActionId(quotation.id)} onEdit={(quotation) => editQuotationMutation.mutate(quotation.id)} onCancel={setCancelQuotation} /> : <Card className={tab === 'report' ? 'print-area' : undefined}>
         <SectionTitle
           title={tab === 'outstanding' ? 'Outstanding invoices' : tab === 'report' ? 'Sales report' : 'Posted invoices'}

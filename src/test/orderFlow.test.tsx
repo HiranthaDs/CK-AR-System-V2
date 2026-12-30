@@ -130,3 +130,42 @@ it('sorts bulk stock by RM type and calculates loss before posting', async () =>
   expect(screen.getByText(/Loss · 10 kg/)).toBeInTheDocument()
   expect(post).not.toHaveBeenCalled()
 })
+
+it('shows documented progress and one invoice per shipment even with several products', async () => {
+  const bill = {
+    sale_id: 's1',
+    invoice_no: 'INV-001',
+    sale_date: '2026-12-01',
+    total_amount: 3000,
+    paid_amount: 1500,
+    balance_due: 1500,
+    reversed: false,
+    quantity: 15,
+    unpacked: 0,
+  }
+  setup(
+    <OrderProfile
+      company="ck"
+      order={{ id: 'o1', order_no: 'ORD-1', status: 'in_progress' } as CustomerOrder}
+      invoice={vi.fn()}
+      payment={vi.fn()}
+      canWrite={false}
+    />,
+    {
+      '/customer-order-shortages': ['A', 'B'].map((name, i) => ({
+        id: i + 1,
+        product_name: name,
+        ordered: 25,
+        fulfilled: 15,
+        outstanding: 10,
+        reviewed: true,
+      })),
+      '/order-deliveries': ['A', 'B'].map((name, i) => ({ ...bill, id: 's1-' + i, product_name: name })),
+    },
+  )
+  const progress = await screen.findByRole('progressbar')
+  expect(progress).toHaveAttribute('value', '30')
+  expect(progress).toHaveAttribute('max', '50')
+  expect(screen.getByText(/60%/)).toBeInTheDocument()
+  expect(screen.getAllByText(/INV-001/)).toHaveLength(1)
+})

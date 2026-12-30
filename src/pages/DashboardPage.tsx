@@ -13,7 +13,10 @@ import {
   Users,
   WalletCards,
 } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { OwnerDashboard } from '../components/OwnerDashboard'
+import { canSeeOwner } from '../lib/ownerPlan'
+import { Tabs } from '../components/UI'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useAppContext } from '../layout/AppShell'
 import { canUseNavigation, navItems } from '../layout/navigation'
 import { api } from '../lib/api'
@@ -37,6 +40,20 @@ function inventoryItemCount(rows: JsonRecord[]) {
 }
 
 export function DashboardPage() {
+  const { me } = useAppContext()
+  const [params, setParams] = useSearchParams()
+  if (!canSeeOwner(me.permission_codes)) return <Overview />
+  const owner = params.get('view') === 'owner'
+  return <div className="page-stack">
+    <Tabs ariaLabel="Dashboard views" value={owner?'owner':'overview'} items={[
+      {value:'overview',label:'Overview',icon:Boxes},
+      {value:'owner',label:'Owner dashboard',icon:TrendingUp},
+    ]} onChange={value=>setParams(value==='owner'?{view:'owner'}:{})}/>
+    {owner?<OwnerDashboard key={me.active_company_id}/>:<Overview/>}
+  </div>
+}
+
+function Overview() {
   const { year, me, basePath } = useAppContext()
   const query = useQuery({
     queryKey: ['dashboard', me.active_company_id, year],

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Boxes, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { api, makeRequestId } from '../lib/api'
 import { useMaster, useFactory, type FactoryLabel as Label } from '../lib/productionMaster'
 import { useSavedFieldOptions } from '../lib/fieldSuggestions'
@@ -21,11 +21,11 @@ import {
   SearchBox,
   SectionTitle,
   Select,
-  StatCard,
   TableWrap,
   Textarea,
 } from './UI'
 import { useToast } from './Toast'
+import { MaterialFlow } from './MaterialFlow'
 import './factory.css'
 
 type Store = {
@@ -239,6 +239,7 @@ export function FactoryPanel({
   const [inspection, setInspection] = useState('')
   const [search, setSearch] = useState('')
   const [store, setStore] = useState('')
+  const [rm, setRm] = useState('')
   const stock = useMaster<Store>(company, '/factory/stores')
   const qc = useMaster<Inspection>(company, '/factory/qc', area === 'qc')
   const labels = useFactory(company)
@@ -250,6 +251,7 @@ export function FactoryPanel({
   const filtered = list.filter(
     (s) =>
       (!store || s.store === store) &&
+      (!rm || rm === s.rm_id) &&
       (!material || s.store === (area === 'waste' ? 'Waste' : 'Pellet')) &&
       [s.store, s.rm_type, s.detail].join(' ').toLowerCase().includes(search.toLowerCase()),
   )
@@ -259,25 +261,24 @@ export function FactoryPanel({
   }
   if (stock.isError || labels.isError) return <ErrorState error={stock.error ?? labels.error} />
   if (!stock.data || !labels.data) return <LoadingState />
-  const summary = (
-    <div className="stats-grid stats-grid--four">
-      {stores
-        .filter((s) => s !== 'Legacy chips' || list.some((row) => row.store === s))
-        .map((s) => (
-          <StatCard
-            key={s}
-            label={s === 'Bulk RM' ? 'Unsorted bulk RM' : s}
-            icon={Boxes}
-            value={kg(list.filter((row) => row.store === s).reduce((n, x) => n + Number(x.qty), 0))}
-          />
-        ))}
-    </div>
-  )
-  if (area === 'summary') return summary
+  if (area === 'summary') return <MaterialFlow stock={list} active={!!active} />
   const mode = area === 'stores' ? 'opening' : area === 'pellets' ? 'pellet' : area
   return (
     <div className="page-stack">
-      {area === 'stores' && summary}
+      {area === 'stores' && (
+        <MaterialFlow
+          stock={list}
+          active={!!active}
+          onMaterial={(v) => {
+            setRm(v)
+            setStore('')
+          }}
+          onSelect={(v) => {
+            setStore(v)
+            setSearch('')
+          }}
+        />
+      )}
       <Card>
         <SectionTitle
           title={
@@ -571,484 +572,566 @@ function FactoryForm({
     </>
   )
   return (
-    <Dialog open title={titles[action]} size="large" onClose={close} closeDisabled={post.isPending}>
-      <form
-        className="form-stack"
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (post.isPending || invalid) return
-          const data = new FormData(e.currentTarget)
-          const get = (name: string) => data.get(name) as string
-          const workers = crew.map((r) => ({
-            employee_id: r.id,
-            quantity_kg: Number(r.qty),
-            rate_id: options.length === 1 ? options[0]!.id : r.rate,
-            rate_per_kg: Number(
-              (options.length === 1 ? options[0] : options.find((x) => x.id === r.rate))?.rate_per_kg,
-            ),
-            task: stage,
-          }))
-          const common = { date, qty: Number(qty), notes: get('notes') }
-          const clock = {
-            source,
-            machine,
-            output: Number(out),
-            overhead: Number(get('overhead')),
-            ...(get('start') ? { start: get('start') } : {}),
-            ...(get('end') ? { end: get('end') } : {}),
-          }
-          const ids = crew.map((r) => r.id)
-          const extra = sort
-            ? {
-                crew: ids,
-                source,
-                output: Number(out),
-                confirm: true,
-                waste: waste.map((w) => ({ category: w.id, kg: Number(w.qty), value: Number(w.rate) })),
-              }
-            : opening
-              ? { source, rm_id: get('rm'), store: get('store'), confirm: true }
-              : process
-                ? { ...clock, process: stage, type_id: type?.id, workers }
-                : run
-                  ? {
-                      ...clock,
-                      product: product?.id,
-                      crew: ids,
-                      hours: Number(get('hours')),
-                      shift: get('shift'),
-                    }
-                  : qc
+    <Dialog open title={titles[action]} size="wide" onClose={close} closeDisabled={post.isPending}>
+      <div className="factory-review">
+        <form
+          className="form-stack"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (post.isPending || invalid) return
+            const data = new FormData(e.currentTarget)
+            const get = (name: string) => data.get(name) as string
+            const workers = crew.map((r) => ({
+              employee_id: r.id,
+              quantity_kg: Number(r.qty),
+              rate_id: options.length === 1 ? options[0]!.id : r.rate,
+              rate_per_kg: Number(
+                (options.length === 1 ? options[0] : options.find((x) => x.id === r.rate))?.rate_per_kg,
+              ),
+              task: stage,
+            }))
+            const common = { date, qty: Number(qty), notes: get('notes') }
+            const clock = {
+              source,
+              machine,
+              output: Number(out),
+              overhead: Number(get('overhead')),
+              ...(get('start') ? { start: get('start') } : {}),
+              ...(get('end') ? { end: get('end') } : {}),
+            }
+            const ids = crew.map((r) => r.id)
+            const extra = sort
+              ? {
+                  crew: ids,
+                  source,
+                  output: Number(out),
+                  confirm: true,
+                  waste: waste.map((w) => ({ category: w.id, kg: Number(w.qty), value: Number(w.rate) })),
+                }
+              : opening
+                ? { source, rm_id: get('rm'), store: get('store'), confirm: true }
+                : process
+                  ? { ...clock, process: stage, type_id: type?.id, workers }
+                  : run
                     ? {
-                        run: job,
-                        output: Number(out),
-                        checker: get('checker'),
-                        ...(loss > 0 ? { route: get('route'), damage_kg: Number(get('weight')) } : {}),
+                        ...clock,
+                        product: product?.id,
+                        crew: ids,
+                        hours: Number(get('hours')),
+                        shift: get('shift'),
                       }
-                    : pack
+                    : qc
                       ? {
-                          product: source,
+                          run: job,
                           output: Number(out),
-                          method: get('method'),
-                          crew: ids,
-                          total: selectedPack?.total,
-                          revision: selectedPack?.revision,
+                          checker: get('checker'),
+                          ...(loss > 0 ? { route: get('route'), damage_kg: Number(get('weight')) } : {}),
                         }
-                      : {
-                          source,
-                          price: Number(price),
-                          paid: Number(paid),
-                          customer: get('customer'),
-                          method,
-                        }
-          post.mutate({ ...common, ...extra, action: sale ? 'material_sale' : action })
-        }}
-      >
-        <div className="form-grid form-grid--two">
-          {process && (
-            <Field label="Process">
-              <Select
-                value={stage}
-                onChange={(e) => {
-                  setStage(e.target.value)
-                  choose('')
-                  setMachine('')
-                  setCrew([blank()])
-                }}
-              >
-                {Object.keys(stages).map((s) => (
-                  <option key={s}>{s}</option>
-                ))}
-              </Select>
-            </Field>
-          )}
-          <Field label="Date" required>
-            <Input
-              type="date"
-              required
-              max={localIsoDate()}
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-            />
-          </Field>
-          {qc ? (
-            <Field label="Run · product · pending">
-              <Select required value={job} onChange={(e) => setJob(e.target.value)}>
-                <option value="">Select run</option>
-                {inspections
-                  .filter((r) => r.pending > 0)
-                  .map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.reference_no} · {r.product} · {r.pending}
-                    </option>
+                      : pack
+                        ? {
+                            product: source,
+                            output: Number(out),
+                            method: get('method'),
+                            crew: ids,
+                            total: selectedPack?.total,
+                            revision: selectedPack?.revision,
+                          }
+                        : {
+                            source,
+                            price: Number(price),
+                            paid: Number(paid),
+                            customer: get('customer'),
+                            method,
+                          }
+            post.mutate({ ...common, ...extra, action: sale ? 'material_sale' : action })
+          }}
+        >
+          <div className="form-grid form-grid--two">
+            {process && (
+              <Field label="Process">
+                <Select
+                  value={stage}
+                  onChange={(e) => {
+                    setStage(e.target.value)
+                    choose('')
+                    setMachine('')
+                    setCrew([blank()])
+                  }}
+                >
+                  {Object.keys(stages).map((s) => (
+                    <option key={s}>{s}</option>
                   ))}
-              </Select>
+                </Select>
+              </Field>
+            )}
+            <Field label="Date" required>
+              <Input
+                type="date"
+                required
+                max={localIsoDate()}
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+              />
             </Field>
-          ) : pack ? (
-            <Field label="Unpacked product" hint="Verify opening counts in Inventory → Packing first.">
-              <Select required value={source} onChange={(e) => choose(e.target.value)}>
-                <option value="">Select stock</option>
-                {packing.data
-                  ?.filter((p) => p.verified && !p.unclassified && p.unpacked > 0)
-                  .map((p) => (
-                    <option key={p.item_id} value={p.item_id}>
-                      {p.name} · {p.unpacked} units
-                    </option>
-                  ))}
-              </Select>
-            </Field>
-          ) : (
-            <Field
-              label="Source store · RM type"
-              hint={!sources.length ? 'No eligible stock in ' + allowed.join(' / ') : undefined}
-            >
-              <Select required value={source} onChange={(e) => choose(e.target.value)}>
-                <option value="">Choose stock</option>
-                {sources.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {[r.store, r.detail, r.rm_type, kg(r.qty)].filter(Boolean).join(' · ')}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          )}
-          {opening && (
-            <>
-              <Field label="Verified RM type">
-                <Select name="rm" required>
-                  <option value="">Select material</option>
-                  {stock
-                    .filter((s) => s.store === 'Bulk RM')
-                    .map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.rm_type}
+            {qc ? (
+              <Field label="Run · product · pending">
+                <Select required value={job} onChange={(e) => setJob(e.target.value)}>
+                  <option value="">Select run</option>
+                  {inspections
+                    .filter((r) => r.pending > 0)
+                    .map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.reference_no} · {r.product} · {r.pending}
                       </option>
                     ))}
                 </Select>
               </Field>
-              <Field label="Verified store">
-                <Select name="store">
-                  <option>Crushed</option>
-                  <option>Dried</option>
+            ) : pack ? (
+              <Field label="Unpacked product" hint="Verify opening counts in Inventory → Packing first.">
+                <Select required value={source} onChange={(e) => choose(e.target.value)}>
+                  <option value="">Select stock</option>
+                  {packing.data
+                    ?.filter((p) => p.verified && !p.unclassified && p.unpacked > 0)
+                    .map((p) => (
+                      <option key={p.item_id} value={p.item_id}>
+                        {p.name} · {p.unpacked} units
+                      </option>
+                    ))}
                 </Select>
               </Field>
-            </>
-          )}
-          {run && <ProductPicker company={company} id={product?.id ?? ''} select={pick} />}
-          {(process || run) && (
-            <>
-              <MachineSelect
-                company={company}
-                conversion={process}
-                process={process ? stage : ''}
-                value={machine}
-                change={setMachine}
-              />
-              <Field label="Start time">
-                <Input type="time" name="start" />
-              </Field>
-              <Field label="End time" hint="Earlier time ends next day">
-                <Input type="time" name="end" />
-              </Field>
-              <Field label="Overhead · LKR">
-                <Input type="number" name="overhead" min={0} step=".01" defaultValue="0" />
-              </Field>
-            </>
-          )}
-          {run && (
-            <>
-              <Field label="Shift">
-                <Select name="shift">
-                  <option>Day</option>
-                  <option>Night</option>
-                </Select>
-              </Field>
-              <Field label="Working hours">
-                <Input type="number" name="hours" required min=".01" max={24} step=".01" defaultValue="8" />
-              </Field>
-            </>
-          )}
-          <Field
-            label={
-              qc
-                ? 'Checked pieces'
-                : pack
-                  ? 'Taken for packing'
-                  : sale || opening
-                    ? 'Quantity · kg'
-                    : 'Input · kg'
-            }
-          >
-            <Input
-              required
-              type="number"
-              min={qc || pack ? 1 : 0.000001}
-              step={qc || pack ? 1 : 0.000001}
-              max={qc ? check?.pending : pack ? selectedPack?.unpacked : src?.qty}
-              value={qty}
-              onChange={(e) => input(e.target.value)}
-            />
-          </Field>
-          {!opening && !sale && (
-            <Field
-              label={
-                qc
-                  ? 'Passed pieces'
-                  : pack
-                    ? 'Packed pieces'
-                    : run
-                      ? 'Produced pieces'
-                      : sort
-                        ? 'Pure · kg'
-                        : 'Output · kg'
-              }
-            >
-              <Input
-                type="number"
-                required
-                min={qc ? 0 : run || pack ? 1 : 0.000001}
-                step={qc || pack || run ? 1 : 0.000001}
-                value={out}
-                onChange={(e) => output(e.target.value)}
-              />
-            </Field>
-          )}
-          {qc && (
-            <>
-              <Field label="Checked by">
-                <Select name="checker" required>
-                  {staffOptions('')}
-                </Select>
-              </Field>
-              {loss > 0 && (
-                <>
-                  <Field label="Measured damage · kg">
-                    <Input type="number" name="weight" step=".000001" required min=".000001" />
-                  </Field>
-                  <Field label="Recycle via">
-                    <Select name="route">
-                      <option>Crusher</option>
-                      <option>Shredder</option>
-                    </Select>
-                  </Field>
-                </>
-              )}
-            </>
-          )}
-          {pack && (
-            <Field label="Packing method">
-              <Input name="method" required maxLength={100} />
-            </Field>
-          )}
-          {sale && (
-            <>
-              <Field label="Customer">
-                <Input required name="customer" />
-              </Field>
-              <Field label="Price per kg · LKR">
-                <Input
-                  type="number"
-                  required
-                  min=".01"
-                  step=".01"
-                  value={price}
-                  onChange={(e) => setPrice(e.target.value)}
-                />
-              </Field>
-              <Field label="Payment method">
-                <Select
-                  value={method}
-                  onChange={(e) => {
-                    setMethod(e.target.value)
-                    setPaid('0')
-                  }}
-                >
-                  {['credit', 'cash', 'bank_transfer', 'cheque', 'other'].map((m) => (
-                    <option key={m} value={m}>
-                      {titleCase(m)}
+            ) : (
+              <Field
+                label="Source store · RM type"
+                hint={!sources.length ? 'No eligible stock in ' + allowed.join(' / ') : undefined}
+              >
+                <Select required value={source} onChange={(e) => choose(e.target.value)}>
+                  <option value="">Choose stock</option>
+                  {sources.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {[r.store, r.detail, r.rm_type, kg(r.qty)].filter(Boolean).join(' · ')}
                     </option>
                   ))}
                 </Select>
               </Field>
-              <Field label="Received now">
+            )}
+            {opening && (
+              <>
+                <Field label="Verified RM type">
+                  <Select name="rm" required>
+                    <option value="">Select material</option>
+                    {stock
+                      .filter((s) => s.store === 'Bulk RM')
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.rm_type}
+                        </option>
+                      ))}
+                  </Select>
+                </Field>
+                <Field label="Verified store">
+                  <Select name="store">
+                    <option>Crushed</option>
+                    <option>Dried</option>
+                  </Select>
+                </Field>
+              </>
+            )}
+            {run && <ProductPicker company={company} id={product?.id ?? ''} select={pick} />}
+            {(process || run) && (
+              <>
+                <MachineSelect
+                  company={company}
+                  conversion={process}
+                  process={process ? stage : ''}
+                  value={machine}
+                  change={setMachine}
+                />
+                <Field label="Start time">
+                  <Input type="time" name="start" />
+                </Field>
+                <Field label="End time" hint="Earlier time ends next day">
+                  <Input type="time" name="end" />
+                </Field>
+                <Field label="Overhead · LKR">
+                  <Input type="number" name="overhead" min={0} step=".01" defaultValue="0" />
+                </Field>
+              </>
+            )}
+            {run && (
+              <>
+                <Field label="Shift">
+                  <Select name="shift">
+                    <option>Day</option>
+                    <option>Night</option>
+                  </Select>
+                </Field>
+                <Field label="Working hours">
+                  <Input type="number" name="hours" required min=".01" max={24} step=".01" defaultValue="8" />
+                </Field>
+              </>
+            )}
+            <Field
+              label={
+                qc
+                  ? 'Checked pieces'
+                  : pack
+                    ? 'Taken for packing'
+                    : sale || opening
+                      ? 'Quantity · kg'
+                      : 'Input · kg'
+              }
+            >
+              <Input
+                required
+                type="number"
+                min={qc || pack ? 1 : 0.000001}
+                step={qc || pack ? 1 : 0.000001}
+                max={qc ? check?.pending : pack ? selectedPack?.unpacked : src?.qty}
+                value={qty}
+                onChange={(e) => input(e.target.value)}
+              />
+            </Field>
+            {!opening && !sale && (
+              <Field
+                label={
+                  qc
+                    ? 'Passed pieces'
+                    : pack
+                      ? 'Packed pieces'
+                      : run
+                        ? 'Produced pieces'
+                        : sort
+                          ? 'Pure · kg'
+                          : 'Output · kg'
+                }
+              >
                 <Input
-                  required
                   type="number"
-                  disabled={method === 'credit'}
-                  min={0}
-                  max={total}
-                  step=".01"
-                  value={paid}
-                  onChange={(e) => setPaid(e.target.value)}
+                  required
+                  min={qc ? 0 : run || pack ? 1 : 0.000001}
+                  step={qc || pack || run ? 1 : 0.000001}
+                  value={out}
+                  onChange={(e) => output(e.target.value)}
                 />
               </Field>
-            </>
-          )}
-        </div>
-        {sort && (
-          <>
-            <SectionTitle
-              title="Recoverable waste"
-              description="Use approved inventory values in LKR. Remaining input cost goes to pure RM."
-              actions={
-                <Button type="button" variant="secondary" onClick={() => setWaste([...waste, blank()])}>
-                  Add waste
-                </Button>
-              }
-            />
-            {waste.map((w, i) => {
-              const set = (k: string, v: string) =>
-                setWaste(waste.map((x, j) => (i === j ? { ...x, [k]: v } : x)))
-              return (
-                <div className="factory-line" key={i}>
-                  <Field label="Waste category">
-                    <Select required value={w.id} onChange={(e) => set('id', e.target.value)}>
-                      <option value="">Select category</option>
-                      {labels
-                        .filter((l) => l.kind === 'Waste')
-                        .map((l) => (
-                          <option value={l.id} key={l.id}>
-                            {l.name}
-                          </option>
-                        ))}
-                    </Select>
-                  </Field>
-                  <Field label="Waste kg">
-                    <Input
-                      required
-                      type="number"
-                      min=".000001"
-                      step=".000001"
-                      value={w.qty}
-                      onChange={(e) => set('qty', e.target.value)}
-                    />
-                  </Field>
-                  <Field label="Allocated cost · LKR">
-                    <Input
-                      required
-                      type="number"
-                      min=".01"
-                      step=".01"
-                      value={w.rate}
-                      onChange={(e) => set('rate', e.target.value)}
-                    />
-                  </Field>
-                  <Button
-                    variant="ghost"
-                    type="button"
-                    onClick={() => setWaste(waste.filter((_, j) => i !== j))}
-                  >
-                    Remove
-                  </Button>
-                </div>
-              )
-            })}
-          </>
-        )}
-        {!sale && !opening && !qc && (
-          <>
-            <SectionTitle
-              title="Workers"
-              description={
-                process
-                  ? 'Split input kg across workers once. Rates use the process and work date.'
-                  : 'Activity log only. No additional wage is generated.'
-              }
-              actions={
-                <Button type="button" variant="secondary" onClick={() => setCrew([...crew, blank()])}>
-                  Add worker
-                </Button>
-              }
-            />
-            {process && !options.length && (
-              <p role="alert">Add conversion type “{stage}” and an effective rate in Master → Rate master.</p>
             )}
-            {crew.map((w, i) => {
-              const set = (k: string, v: string) =>
-                setCrew(crew.map((x, j) => (i === j ? { ...x, [k]: v } : x)))
-              return (
-                <div className="factory-line" key={i}>
-                  <Field label={run && !i ? 'Operator' : 'Employee'}>
-                    <Select required value={w.id} onChange={(e) => set('id', e.target.value)}>
-                      {staffOptions(w.id)}
-                    </Select>
-                  </Field>
-                  {process && (
-                    <>
-                      <Field label="Assigned kg">
-                        <Input
-                          type="number"
-                          step=".000001"
-                          required
-                          min=".000001"
-                          value={w.qty}
-                          onChange={(e) => set('qty', e.target.value)}
-                        />
-                      </Field>
-                      <Field label="Rate per kg">
-                        <Select
-                          required
-                          value={options.length === 1 ? options[0]?.id : w.rate}
-                          onChange={(e) => set('rate', e.target.value)}
-                        >
-                          <option value="">Select rate</option>
-                          {options.map((r) => (
-                            <option key={r.id} value={r.id}>
-                              {r.work_type} · {money(r.rate_per_kg)}
+            {qc && (
+              <>
+                <Field label="Checked by">
+                  <Select name="checker" required>
+                    {staffOptions('')}
+                  </Select>
+                </Field>
+                {loss > 0 && (
+                  <>
+                    <Field label="Measured damage · kg">
+                      <Input type="number" name="weight" step=".000001" required min=".000001" />
+                    </Field>
+                    <Field label="Recycle via">
+                      <Select name="route">
+                        <option>Crusher</option>
+                        <option>Shredder</option>
+                      </Select>
+                    </Field>
+                  </>
+                )}
+              </>
+            )}
+            {pack && (
+              <Field label="Packing method">
+                <Input name="method" required maxLength={100} />
+              </Field>
+            )}
+            {sale && (
+              <>
+                <Field label="Customer">
+                  <Input required name="customer" />
+                </Field>
+                <Field label="Price per kg · LKR">
+                  <Input
+                    type="number"
+                    required
+                    min=".01"
+                    step=".01"
+                    value={price}
+                    onChange={(e) => setPrice(e.target.value)}
+                  />
+                </Field>
+                <Field label="Payment method">
+                  <Select
+                    value={method}
+                    onChange={(e) => {
+                      setMethod(e.target.value)
+                      setPaid('0')
+                    }}
+                  >
+                    {['credit', 'cash', 'bank_transfer', 'cheque', 'other'].map((m) => (
+                      <option key={m} value={m}>
+                        {titleCase(m)}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="Received now">
+                  <Input
+                    required
+                    type="number"
+                    disabled={method === 'credit'}
+                    min={0}
+                    max={total}
+                    step=".01"
+                    value={paid}
+                    onChange={(e) => setPaid(e.target.value)}
+                  />
+                </Field>
+              </>
+            )}
+          </div>
+          {sort && (
+            <>
+              <SectionTitle
+                title="Recoverable waste"
+                description="Use approved inventory values in LKR. Remaining input cost goes to pure RM."
+                actions={
+                  <Button type="button" variant="secondary" onClick={() => setWaste([...waste, blank()])}>
+                    Add waste
+                  </Button>
+                }
+              />
+              {waste.map((w, i) => {
+                const set = (k: string, v: string) =>
+                  setWaste(waste.map((x, j) => (i === j ? { ...x, [k]: v } : x)))
+                return (
+                  <div className="factory-line" key={i}>
+                    <Field label="Waste category">
+                      <Select required value={w.id} onChange={(e) => set('id', e.target.value)}>
+                        <option value="">Select category</option>
+                        {labels
+                          .filter((l) => l.kind === 'Waste')
+                          .map((l) => (
+                            <option value={l.id} key={l.id}>
+                              {l.name}
                             </option>
                           ))}
-                        </Select>
-                      </Field>
-                    </>
-                  )}
-                  {i > 0 && (
+                      </Select>
+                    </Field>
+                    <Field label="Waste kg">
+                      <Input
+                        required
+                        type="number"
+                        min=".000001"
+                        step=".000001"
+                        value={w.qty}
+                        onChange={(e) => set('qty', e.target.value)}
+                      />
+                    </Field>
+                    <Field label="Allocated cost · LKR">
+                      <Input
+                        required
+                        type="number"
+                        min=".01"
+                        step=".01"
+                        value={w.rate}
+                        onChange={(e) => set('rate', e.target.value)}
+                      />
+                    </Field>
                     <Button
-                      type="button"
                       variant="ghost"
-                      onClick={() => setCrew(crew.filter((_, j) => i !== j))}
+                      type="button"
+                      onClick={() => setWaste(waste.filter((_, j) => i !== j))}
                     >
                       Remove
                     </Button>
-                  )}
+                  </div>
+                )
+              })}
+            </>
+          )}
+          {!sale && !opening && !qc && (
+            <>
+              <SectionTitle
+                title="Workers"
+                description={
+                  process
+                    ? 'Split input kg across workers once. Rates use the process and work date.'
+                    : 'Activity log only. No additional wage is generated.'
+                }
+                actions={
+                  <Button type="button" variant="secondary" onClick={() => setCrew([...crew, blank()])}>
+                    Add worker
+                  </Button>
+                }
+              />
+              {process && !options.length && (
+                <p role="alert">
+                  Add conversion type “{stage}” and an effective rate in Master → Rate master.
+                </p>
+              )}
+              {crew.map((w, i) => {
+                const set = (k: string, v: string) =>
+                  setCrew(crew.map((x, j) => (i === j ? { ...x, [k]: v } : x)))
+                return (
+                  <div className="factory-line" key={i}>
+                    <Field label={run && !i ? 'Operator' : 'Employee'}>
+                      <Select required value={w.id} onChange={(e) => set('id', e.target.value)}>
+                        {staffOptions(w.id)}
+                      </Select>
+                    </Field>
+                    {process && (
+                      <>
+                        <Field label="Assigned kg">
+                          <Input
+                            type="number"
+                            step=".000001"
+                            required
+                            min=".000001"
+                            value={w.qty}
+                            onChange={(e) => set('qty', e.target.value)}
+                          />
+                        </Field>
+                        <Field label="Rate per kg">
+                          <Select
+                            required
+                            value={options.length === 1 ? options[0]?.id : w.rate}
+                            onChange={(e) => set('rate', e.target.value)}
+                          >
+                            <option value="">Select rate</option>
+                            {options.map((r) => (
+                              <option key={r.id} value={r.id}>
+                                {r.work_type} · {money(r.rate_per_kg)}
+                              </option>
+                            ))}
+                          </Select>
+                        </Field>
+                      </>
+                    )}
+                    {i > 0 && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => setCrew(crew.filter((_, j) => i !== j))}
+                      >
+                        Remove
+                      </Button>
+                    )}
+                  </div>
+                )
+              })}
+            </>
+          )}
+          <Field label="Notes">
+            <Textarea name="notes" maxLength={1000} />
+          </Field>
+          <label className="work-check">
+            <input required type="checkbox" />I verified the quantities and posting details.
+          </label>
+          {problem && <ErrorState error={problem.error} />}
+          {post.isError && <ErrorState error={post.error} />}
+          <div className="row-actions">
+            <Button type="button" variant="secondary" onClick={close} disabled={post.isPending}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={invalid} loading={post.isPending}>
+              {sale ? 'Post invoice' : 'Save record'}
+            </Button>
+          </div>
+        </form>
+        <aside className="factory-preview">
+          <small>LIVE PREVIEW</small>
+          <b>
+            {src
+              ? [src.rm_type, src.detail].filter(Boolean).join(' · ')
+              : pack
+                ? selectedPack?.name
+                : check?.product}
+          </b>
+          <dl className="metric-list">
+            {src && (
+              <>
+                <div>
+                  <dt>Available</dt>
+                  <dd>{kg(src.qty)}</dd>
                 </div>
-              )
-            })}
-          </>
-        )}
-        <Field label="Notes">
-          <Textarea name="notes" maxLength={1000} />
-        </Field>
-        <strong aria-live="polite">
-          {sale
-            ? money(total) +
-              ' · ' +
-              (Number(paid) === total ? 'Paid' : Number(paid) ? 'Partial' : 'Unpaid') +
-              ' · Balance ' +
-              money(total - Number(paid))
-            : run
-              ? 'To QC · ' + out + ' pieces'
-              : opening
-                ? 'Verify physical stock before posting'
-                : qc
-                  ? 'Damage · ' + loss + ' pieces'
-                  : pack
-                    ? 'Remain unpacked · ' + loss
-                    : 'Loss · ' + kg(loss) + (process ? ' · Allocated ' + kg(allocated) : '')}
-        </strong>
-        <label className="work-check">
-          <input required type="checkbox" />I verified the quantities and posting details.
-        </label>
-        {problem && <ErrorState error={problem.error} />}
-        {post.isError && <ErrorState error={post.error} />}
-        <div className="row-actions">
-          <Button type="button" variant="secondary" onClick={close} disabled={post.isPending}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={invalid} loading={post.isPending}>
-            {sale ? 'Post invoice' : 'Save record'}
-          </Button>
-        </div>
-      </form>
+                <div>
+                  <dt>After posting</dt>
+                  <dd>{kg(src.qty - Number(qty))}</dd>
+                </div>
+              </>
+            )}
+            {sort && (
+              <>
+                <div>
+                  <dt>Pure</dt>
+                  <dd>{kg(Number(out))}</dd>
+                </div>
+                <div>
+                  <dt>Waste</dt>
+                  <dd>{kg(sumWaste)}</dd>
+                </div>
+              </>
+            )}
+            {run && (
+              <div>
+                <dt>Product</dt>
+                <dd>{product?.name ?? '—'}</dd>
+              </div>
+            )}
+            {process && (
+              <>
+                <div>
+                  <dt>{stage} output</dt>
+                  <dd>{kg(Number(out))}</dd>
+                </div>
+                <div>
+                  <dt>Unassigned</dt>
+                  <dd>{kg(Number(qty) - allocated)}</dd>
+                </div>
+              </>
+            )}
+            {qc && check && (
+              <>
+                <div>
+                  <dt>Passed</dt>
+                  <dd>{quantity(out)} units</dd>
+                </div>
+                <div>
+                  <dt>Still to check</dt>
+                  <dd>{quantity(check.pending - Number(qty))} units</dd>
+                </div>
+              </>
+            )}
+            {pack && selectedPack && (
+              <div>
+                <dt>Unpacked stock left</dt>
+                <dd>{quantity(selectedPack.unpacked - Number(out))} units</dd>
+              </div>
+            )}
+            {!sale && !opening && !qc && (
+              <div>
+                <dt>Crew</dt>
+                <dd>{crew.filter((r) => !!r.id).length}</dd>
+              </div>
+            )}
+          </dl>
+          <strong aria-live="polite">
+            {sale
+              ? money(total) +
+                ' · ' +
+                (Number(paid) === total ? 'Paid' : Number(paid) ? 'Partial' : 'Unpaid') +
+                ' · Balance ' +
+                money(total - Number(paid))
+              : run
+                ? 'To QC · ' + out + ' pieces'
+                : opening
+                  ? 'Verify physical stock before posting'
+                  : qc
+                    ? 'Damage · ' + loss + ' pieces'
+                    : pack
+                      ? 'Remain unpacked · ' + loss
+                      : 'Loss · ' + kg(loss) + (process ? ' · Allocated ' + kg(allocated) : '')}
+          </strong>
+        </aside>
+      </div>
     </Dialog>
   )
 }
