@@ -1,0 +1,26 @@
+# Staged production and customer orders
+
+## Before switching a company
+
+1. Take a database backup. Apply `20261230221122_factory_stores.sql` and then `20261230221123_order_delivery.sql` alongside the matching API and client. Keep the existing company selected during reconciliation.
+2. Reconcile physical raw material, work in progress and finished stock. The switch treats the remaining bulk balance as **unsorted**. Resolve any previously sorted bulk first. Check legacy chip weights and identify each raw material and processing stage. Legacy chip classification supports Crushed and Dried. Resolve stock in other stages before switching.
+3. In Inventory → Packing, verify existing finished goods counts per owner. Enter the quantity already packed from the unclassified balance. The remainder becomes unpacked. Check existing reservations and unbilled deliveries in Sales → Order shortages. Do not invoice previously fulfilled units again.
+4. Under Production → Master, check RM types, waste categories, bulk purchase rates and machine registrations. Create conversion types with the exact names **Shredder**, **Crusher**, **Washing**, **Dryer**, **Hopper Dryer** and **Pellet** for the processes in use. Set the approved effective rate per kg for each. Review the labour basis with payroll before posting.
+5. As an administrator, open Production → Master → RM types and enable staged production for this company. This switch persists. The old conversion and production entry forms are replaced, and manual stock adjustments are restricted. Staged runs and conversions are locked against ordinary reversal. Investigate posting errors before issuing downstream stock. There is no automatic rollback of a factory chain.
+6. Add any missing washing, dryer or hopper dryer machines and verify active status. In Stores, classify legacy chip balances using their verified material and weight. Repeat the checks separately for CK and AR.
+
+## Posting and reconciliation
+
+- Record actual bulk weight on purchase. During sorting, enter pure weight and each recoverable category's weight and **approved total inventory value**. The remaining cost goes to pure material. Loss equals input minus pure and recovered waste.
+- Allocate each process's input kg across participating workers once. Conversion piecework goes to open earnings. Sorting, run, QC and packing staff are activity records. These entries do not create extra wages.
+- Crushed, dried and hopper-dried stock can feed a production run or pellet process. Pellets bypass QC. Sell pellets or waste from Sales.
+- Check runs in batches. Pass units become unpacked finished goods. For damage, weigh the pieces in kg and select Crusher or Shredder. The QC pending count must agree with the uninspected pieces on site.
+- In Inventory → Packing, record taken and packed units, crew and method. Only the packed units move. Verify any pre-existing unclassified stock before dispatch.
+
+## Delivering an order
+
+1. In Sales → Orders → New order, add all products and agreed unit prices. Confirming the order leaves stock unchanged. Use Order shortages to reserve packed stock if needed.
+2. Open the order number and choose **Release stock & create invoice**. Select only the products being delivered. Enter total units and the subset going out unpacked. Confirm unpacked dispatch explicitly.
+3. For 50 requested and 30 available, release 30. The invoice covers 30 and the remaining order quantity is 20. Reopen the same order when stock arrives to invoice the remaining 20.
+4. Record each receipt against its invoice using cash, bank transfer, cheque or other. Completion refers to delivery. The invoice balance remains open until fully paid. Enter the payment reference in notes. Cheque clearance is not tracked separately.
+5. For an erroneous invoice, review and reverse linked receipts before reversing the invoice. Check restored stock, remaining order quantities and reservations before reissuing. Reversed deliveries remain visible in the profile.

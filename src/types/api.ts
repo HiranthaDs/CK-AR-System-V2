@@ -155,6 +155,9 @@ export interface CustomerOrderItem extends JsonRecord {
 }
 
 export interface CustomerOrder extends JsonRecord {
+  order_date?: string | null
+  customer_po?: string | null
+  payment_terms?: string | null
   id: Id
   order_no: string
   customer_name: string

@@ -1205,6 +1205,14 @@ const machineCommand = z.object({
 const priority = z.enum(['Low', 'Normal', 'High', 'Critical'])
 const serviceDate = z.union([z.iso.date(),z.iso.datetime({local:true})])
 const listSpecs = [
+  ['GET','/factory/crew',['production.read','inventory.read'],{any:true,source:'factory_crew',allowed:['name'],defaultOrder:'name'}],
+  ['GET','/factory/labels',['production.read','inventory.read','sales.read'],{any:true,source:'factory_labels',allowed:['name'],defaultOrder:'name',includeStatus:false,}],
+  ['GET','/factory/stores',['production.read','inventory.read','sales.read'],{any:true,source:'factory_stores',allowed:['name'],defaultOrder:'name',includeStatus:false,}],
+  ['GET','/factory/events',['production.read','inventory.read'],{any:true,source:'factory_events',allowed:['work_date'],defaultOrder:'work_date',includeStatus:false,}],
+  ['GET','/factory/qc',['production.read'],{any:true,source:'factory_qc',allowed:['production_date'],defaultOrder:'production_date',includeStatus:false,}],
+  ['GET','/order-products',['sales.read'],{any:true,source:'order_products',allowed:['name'],defaultOrder:'name',includeStatus:false,}],
+  ['GET','/order-deliveries',['sales.read'],{any:true,source:'order_deliveries',allowed:['created_at'],defaultOrder:'created_at',includeStatus:false,extra:ctx=>[f('order_id','eq',requireUuid(ctx.query.get('order_id'),'order_id'))],}],
+
   ['GET','/attendance/short-policies',[...attendanceAccess,'system.admin'],{
     any:true,source:'short_leave_policies',allowed:['created_at','effective_from'],defaultOrder:'created_at',includeStatus:false,
   }],
@@ -1220,7 +1228,7 @@ const listSpecs = [
     extra:ctx=>[f('item_id','eq',requireUuid(ctx.query.get('item_id'),'item_id'))],
   }],
   ['GET','/customer-order-shortages',['sales.read'],{
-    source:'order_shortages',allowed:['created_at','due_date','id'],defaultOrder:'created_at',
+    source:'order_shortages',extra:ctx=>ctx.query.get('order_no')?[f('order_no','eq',ctx.query.get('order_no'))]:[],allowed:['created_at','due_date','id'],defaultOrder:'created_at',
   }],
   ['GET','/inventory/watch',['inventory.read'],{
     source:'inventory_watch',allowed:['item_name'],defaultOrder:'item_name',dateColumn:null,includeStatus:false,
@@ -1882,7 +1890,34 @@ const detailSpecs = [
 for (const [path, permissions, spec] of detailSpecs)
   add('GET', path, { permissions }, (ctx) => detailHandler(ctx, spec))
 
+const storeQty=z.number().positive().lt(1e14)
+const storeBase={date:z.iso.date(),qty:storeQty,notes:z.string().max(1000).optional()}
+const crew=z.array(z.uuid()).min(1).max(100)
+const clockFields={machine:z.uuid(),source:z.uuid(),output:storeQty,overhead:z.number().nonnegative(),start:z.iso.time({precision:-1}).optional(),end:z.iso.time({precision:-1}).optional()}
+const factoryEntry=z.discriminatedUnion('action',[
+ z.strictObject({action:z.literal('enable'),confirm:z.literal(true)}),
+ z.strictObject({action:z.literal('label'),kind:z.enum(['RM','Waste']),name:z.string().trim().min(1).max(80)}),
+ z.strictObject({...storeBase,action:z.literal('opening'),source:z.uuid(),rm_id:z.uuid(),store:z.enum(['Crushed','Dried']),confirm:z.literal(true)}),
+ z.strictObject({...storeBase,action:z.literal('sort'),source:z.uuid(),output:storeQty,crew,confirm:z.literal(true),
+  waste:z.array(z.strictObject({category:z.uuid(),kg:storeQty,value:storeQty})).max(100)}),
+ z.strictObject({...storeBase,...clockFields,action:z.literal('process'),process:z.enum(['Shredder','Crusher','Washing','Dryer','Hopper Dryer','Pellet']),type_id:z.uuid(),
+  workers:z.array(z.strictObject({employee_id:z.uuid(),task:z.string(),rate_id:z.uuid(),quantity_kg:storeQty,rate_per_kg:storeQty})).min(1).max(100)}),
+ z.strictObject({...storeBase,...clockFields,action:z.literal('run'),product:z.uuid(),crew,hours:storeQty.max(24),shift:z.enum(['Day','Night'])}),
+ z.strictObject({...storeBase,action:z.literal('qc'),run:z.uuid(),checker:z.uuid(),output:z.int().nonnegative(),damage_kg:storeQty.optional(),route:z.enum(['Crusher','Shredder']).optional()}),
+ z.strictObject({...storeBase,action:z.literal('pack'),product:z.uuid(),output:storeQty,method:z.string().trim().min(1).max(100),crew,revision:z.int().nonnegative(),total:storeQty}),
+ z.strictObject({...storeBase,action:z.literal('material_sale'),source:z.uuid(),price:storeQty,customer:z.string().trim().min(1).max(160),method:z.enum(['cash','credit','bank_transfer','cheque','other']),paid:z.number().nonnegative()})
+])
 const mutations = [
+  ['POST','/factory',['production.write','inventory.write','sales.write','system.admin'],factoryEntry,'factory.post','body',200,true],
+  ['POST','/customer-orders',['sales.write'],z.strictObject({
+    date:z.iso.date(),due:z.iso.date().optional(),customer:z.string().trim().min(1).max(160),phone:z.string().trim().min(1).max(40),
+    address:z.string().max(500),po:z.string().max(100),terms:z.string().max(500),notes:z.string().max(2000),
+    items:z.array(z.strictObject({item_id:z.uuid(),qty:z.int().positive().max(10000),price:storeQty})).min(1).max(100)
+  }),'order.create','body',201],
+  ['POST','/order-deliveries',['sales.write'],z.strictObject({
+    order_id:z.uuid(),date:z.iso.date(),confirm:z.literal(true),direct_confirmed:z.boolean(),
+    items:z.array(z.strictObject({item_id:z.uuid(),qty:z.int().positive(),unpacked:z.int().nonnegative(),revision:z.int().positive()})).min(1).max(100)
+  }),'order.deliver','body',201],
   ['POST','/attendance/short-policy',['system.admin'],z.object({
     effective_from:z.iso.date(), effective_to:z.iso.date(), tracking:z.boolean(), category:z.string().trim().min(1).max(80),
     allowance:z.int().min(1).max(10080),minimum:z.int().positive(),step:z.int().positive(),shift:z.enum(['all','day','night']),

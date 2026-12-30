@@ -1,6 +1,7 @@
+import { FactoryMaster, FactoryPanel } from '../components/Factory'
 import './inventory.css'
 import { allocationError } from '../../shared/conversionAllocations.js'
-import {useMaster} from '../lib/productionMaster'
+import { useFactory, useMaster } from '../lib/productionMaster'
 import {MasterNavigation} from '../components/MasterNavigation'
 import {MachineOutput} from '../components/MachineOutput'
 import {keyOf, MasterSettings, productTabs} from '../components/ProductionOptions'
@@ -26,7 +27,6 @@ import {
   Recycle,
   RotateCcw,
   Scale,
-  Settings2,
   Trash2,
   Wrench,
 } from 'lucide-react'
@@ -64,7 +64,7 @@ import {
   Textarea,
 } from '../components/UI'
 
-type ProductionTab = 'dashboard' | 'products' | 'purchases' | 'bulk-rates' | 'conversions' | 'rates' | 'runs'
+type ProductionTab = 'dashboard' | 'products' | 'purchases' | 'stores' | 'conversions' | 'qc' | 'runs'
 type ReverseTarget = { type: 'rm-purchases' | 'conversions' | 'piecework-rates' | 'production'; id: string; reference: string }
 
 const workerSchema = z.object({
@@ -176,7 +176,11 @@ export function ProductionPage({company,year,permissions}: {company:string; year
   const asOf = localIsoDate().startsWith(year+'-') ? localIsoDate() : period.to_date
   const toast = useToast()
   const queryClient = useQueryClient()
-  const [master, setMaster] = useState<'Products' | 'Machines' | 'Master Settings'>('Products')
+  const factory = useFactory(company)
+  const staged = factory.data?.some(x=>x.kind==='Workflow')
+  const [bulkTab,setBulkTab]=useState<'Purchases'|'Sorting'|'Waste sales'>('Purchases')
+  const masterTabs=['Products','Machines','RM types','Waste categories','Bulk RM rates','Rate master','Master Settings'] as const
+  const [master, setMaster] = useState<typeof masterTabs[number]>('Products')
   const [category, setCategory] = useState('')
   const [active, setActive] = useState('')
   const [tab, setTab] = useState<ProductionTab>('dashboard')
@@ -217,7 +221,7 @@ export function ProductionPage({company,year,permissions}: {company:string; year
   const ratesQuery = useQuery({
     queryKey: ['piecework-rates', company, year, page, search],
     queryFn: ({ signal }) => api.list<PieceworkRate>('/piecework-rates', { page, page_size: pageSize, q: search, descending: false }, signal),
-    enabled: tab === 'rates',
+    enabled: tab === 'products' && master === 'Rate master',
   })
   const purchasesQuery = useQuery({
     queryKey: ['rm-purchases', company, year, page, search],
@@ -227,7 +231,7 @@ export function ProductionPage({company,year,permissions}: {company:string; year
   const bulkRatesQuery = useQuery({
     queryKey: ['bulk-rm-rates', company, year, page, search],
     queryFn: ({ signal }) => api.list<BulkRmRate>('/bulk-rm-rates', { page, page_size: pageSize, q: search, descending: false }, signal),
-    enabled: tab === 'bulk-rates',
+    enabled: tab === 'products' && master === 'Bulk RM rates',
   })
   const conversionsQuery = useQuery({
     queryKey: ['conversions', company, year, page, search],
@@ -289,6 +293,7 @@ export function ProductionPage({company,year,permissions}: {company:string; year
       queryClient.invalidateQueries({ queryKey: ['master'] }),
       queryClient.invalidateQueries({ queryKey: ['employee-360'] }),
       queryClient.invalidateQueries({ queryKey: ['fulfilment'] }),
+      queryClient.invalidateQueries({ queryKey: ['factory'] }),
       queryClient.invalidateQueries({ queryKey: ['products'] }),
       queryClient.invalidateQueries({ queryKey: ['inventory'] }),
       queryClient.invalidateQueries({ queryKey: ['report', 'inventory'] }),
@@ -359,7 +364,7 @@ export function ProductionPage({company,year,permissions}: {company:string; year
   const openBulkRate = (record?: BulkRmRate) => { setEditingBulkRate(record ?? null); setBulkRateOpen(true) }
   const openConversion = (record?: Conversion) => { setEditingConversion(record ?? null); setConversionOpen(true) }
   const openRate = (record?: PieceworkRate) => { setEditingRate(record ?? null); setRateOpen(true) }
-  const openRun = (record?: ProductionRun, product?: InventoryItem) => { setEditingRun(record ?? null); setProductionProduct(product ?? null); setRunOpen(true) }
+  const openRun = (record?: ProductionRun, product?: InventoryItem) => { if(staged){setProductionProduct(product??null);changeSection('runs');return} setEditingRun(record ?? null); setProductionProduct(product ?? null); setRunOpen(true) }
 
   const inMaster = tab === 'products'
   const categories = [...new Set([...productTabs, ...(catalogue.data ?? []).map(p => p.product_category || 'Unclassified')])]
@@ -370,10 +375,10 @@ export function ProductionPage({company,year,permissions}: {company:string; year
       <Tabs value={tab} onChange={changeSection} ariaLabel="Production sections" items={[
         { value: 'dashboard', label: 'Dashboard', icon: Gauge },
         { value: 'purchases', label: 'Bulk RM', icon: PackagePlus },
-        { value: 'bulk-rates', label: 'Bulk RM rates', icon: Wrench },
         { value: 'conversions', label: 'Conversions', icon: Recycle },
-        { value: 'rates', label: 'Rate master', icon: Settings2 },
+        { value: 'stores', label: 'Stores', icon: Boxes },
         { value: 'runs', label: 'Production runs', icon: Factory },
+        { value: 'qc', label: 'Quality Control', icon: Wrench },
         { value: 'products', label: 'Master', icon: Boxes },
       ]} />
 
@@ -383,7 +388,7 @@ export function ProductionPage({company,year,permissions}: {company:string; year
           <h2>Master</h2>
           {production && master === 'Products' && <Button icon={Plus} onClick={() => { setEditingProduct(null); setProductOpen(true) }}>Add New Product</Button>}
         </header>
-        <MasterNavigation label="Master" items={['Products','Machines','Master Settings'] as const} value={master}
+        <MasterNavigation label="Master" items={masterTabs} value={master}
           onChange={value=>{setMaster(value);setPage(1);setSearch('')}}/>
       </>}
       {tab === 'products' && master === 'Master Settings' && <MasterSettings key={company} company={company} write={production} />}
@@ -408,12 +413,20 @@ export function ProductionPage({company,year,permissions}: {company:string; year
         </div>
       </>}
       {tab === 'products' && master === 'Products' ? <ProductList canWrite={production} query={productsQuery} hasFilters={hasFilters} page={page} setPage={setPage} onAdd={() => { setEditingProduct(null); setProductOpen(true) }} onEdit={(product) => { setEditingProduct(product); setProductOpen(true) }} onDelete={setDeletingProduct} onProduce={(product) => openRun(undefined, product)} /> : null}
-      {tab === 'purchases' ? <PurchaseList canWrite={inventory} query={purchasesQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openPurchase()} onAddRate={() => openBulkRate()} onEdit={openPurchase} onInvoice={(record) => setInvoicePurchaseId(record.id)} onReverse={(record) => setReverseTarget({ type: 'rm-purchases', id: record.id, reference: record.invoice_no ?? record.reference_no ?? record.id })} /> : null}
-      {tab === 'bulk-rates' ? <BulkRateList canWrite={inventory} query={bulkRatesQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openBulkRate()} onEdit={openBulkRate} onDeactivate={setDeactivatingBulkRate} /> : null}
+      {inMaster && (master==='RM types'||master==='Waste categories') && <FactoryMaster key={master+company} company={company} kind={master==='RM types'?'RM':'Waste'} write={production} admin={permissions.includes('system.admin')}/>}
+      {inMaster&&master==='Rate master'&&rates&&<Button onClick={()=>setConversionTypeOpen(true)}>Add conversion type</Button>}
+      {tab==='purchases'&&<MasterNavigation label="Bulk RM" value={bulkTab} items={['Purchases','Sorting','Waste sales'] as const} onChange={setBulkTab}/>}
+      {tab==='purchases'&&bulkTab!=='Purchases'&&<FactoryPanel company={company} key={bulkTab+company} area={bulkTab==='Sorting'?'sort':'waste'} write={bulkTab==='Sorting'?production:permissions.includes('sales.write')||permissions.includes('system.admin')}/>}
+      {(tab==='stores'||tab==='qc'||tab==='dashboard')&&<FactoryPanel company={company} key={company+tab} area={tab==='dashboard'?'summary':tab} write={production}/>}
+      {(tab==='runs'||tab==='conversions')&&factory.isError&&<ErrorState error={factory.error} onRetry={()=>void factory.refetch()}/>}
+      {(tab==='runs'||tab==='conversions')&&staged===false&&permissions.includes('system.admin')&&<small>Using the original workflow. Configure staged production under Master → RM types.</small>}
+      {staged&&(tab==='runs'||tab==='conversions')&&<FactoryPanel company={company} key={company+tab} area={tab==='runs'?'run':'process'} write={tab==='runs'?production:inventory} initialProduct={productionProduct}/>}
+      {tab === 'purchases' && bulkTab==='Purchases' ? <PurchaseList canWrite={inventory} query={purchasesQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openPurchase()} onAddRate={() => openBulkRate()} onEdit={openPurchase} onInvoice={(record) => setInvoicePurchaseId(record.id)} onReverse={(record) => setReverseTarget({ type: 'rm-purchases', id: record.id, reference: record.invoice_no ?? record.reference_no ?? record.id })} /> : null}
+      {tab === 'products' && master === 'Bulk RM rates' ? <BulkRateList canWrite={inventory} query={bulkRatesQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openBulkRate()} onEdit={openBulkRate} onDeactivate={setDeactivatingBulkRate} /> : null}
       {(tab === 'conversions' || tab === 'runs') && <MachineOutput company={company} year={year} conversion={tab === 'conversions'} />}
-      {tab === 'conversions' ? <ConversionList canWrite={inventory} canSetRates={rates} query={conversionsQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openConversion()} onAddType={() => setConversionTypeOpen(true)} onAddRate={() => openRate()} onEdit={openConversion} onReverse={(record) => setReverseTarget({ type: 'conversions', id: record.id, reference: record.reference_no ?? record.id })} /> : null}
-      {tab === 'rates' ? <RateList canWrite={rates} query={ratesQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openRate()} onEdit={openRate} onReverse={(record) => setReverseTarget({ type: 'piecework-rates', id: record.id, reference: record.work_type ?? record.id })} /> : null}
-      {tab === 'runs' ? <RunList canWrite={production} query={runsQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openRun()} onEdit={openRun} onReverse={(record) => setReverseTarget({ type: 'production', id: record.id, reference: record.reference_no ?? record.id })} /> : null}
+      {tab === 'conversions' ? <ConversionList canWrite={inventory&&staged===false} canSetRates={rates} query={conversionsQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openConversion()} onAddType={() => setConversionTypeOpen(true)} onAddRate={() => openRate()} onEdit={openConversion} onReverse={(record) => setReverseTarget({ type: 'conversions', id: record.id, reference: record.reference_no ?? record.id })} /> : null}
+      {tab === 'products' && master === 'Rate master' ? <RateList canWrite={rates} query={ratesQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openRate()} onEdit={openRate} onReverse={(record) => setReverseTarget({ type: 'piecework-rates', id: record.id, reference: record.work_type ?? record.id })} /> : null}
+      {tab === 'runs' ? <RunList canWrite={production&&staged===false} query={runsQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openRun()} onEdit={openRun} onReverse={(record) => setReverseTarget({ type: 'production', id: record.id, reference: record.reference_no ?? record.id })} /> : null}
 
       <BulkRmPurchaseDialog open={purchaseOpen} record={editingPurchase} mutation={purchaseMutation} onClose={() => { setPurchaseOpen(false); setEditingPurchase(null) }} />
       {bulkRateOpen && <BulkRmRateDialog key={company + (editingBulkRate?.id ?? 'new')} open record={editingBulkRate} onClose={() => { setBulkRateOpen(false); setEditingBulkRate(null) }} />}

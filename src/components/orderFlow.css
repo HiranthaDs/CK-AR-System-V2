@@ -1,0 +1,43 @@
+.order-flow {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.order-flow__line {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(100px, 1fr) minmax(140px, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+}
+.order-flow__line small {
+  grid-column: 1/-1;
+}
+.order-flow__release {
+  border: 1px solid var(--border, #dce3ec);
+  border-radius: 12px;
+  padding: 14px;
+}
+.order-flow__release summary {
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--primary, #145ab0);
+}
+.order-flow__release form {
+  margin-top: 16px;
+}
+.order-flow__bill {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+@media (max-width: 680px) {
+  .order-flow__line {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  }
+  .order-flow__line > :first-child {
+    grid-column: 1/-1;
+  }
+}

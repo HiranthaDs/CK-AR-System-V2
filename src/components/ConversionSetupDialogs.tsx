@@ -41,6 +41,7 @@ type RateValues = z.infer<typeof rateSchema>
 
 async function invalidateConversionSetup(queryClient: ReturnType<typeof useQueryClient>) {
   await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['master'] }),
     queryClient.invalidateQueries({ queryKey: ['conversion-types'] }),
     queryClient.invalidateQueries({ queryKey: ['piecework-rates'] }),
     queryClient.invalidateQueries({ queryKey: ['field-suggestions'] }),

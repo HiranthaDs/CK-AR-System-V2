@@ -61,8 +61,9 @@ const summary = (p: Policy) =>
   ].join(' · ')
 const notice =
   'Tracking only. No change to punches, current late allowance, deductions, overtime or paysheets.'
-function usePolicies(company: string) {
+function usePolicies(company: string, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ['short-leave', company, 'policies'],
     queryFn: ({ signal }) =>
       fetchStaffRows<Policy>('/attendance/short-policies', { descending: true }, signal, true),
@@ -250,7 +251,8 @@ export function LeavePolicy({ company, admin }: { company: string; admin: boolea
                 allow_mid: f.has('allow_mid'),
                 allow_early: f.has('allow_early'),
               }
-              const from = f.get('effective_from'), to = f.get('effective_to')
+              const from = f.get('effective_from'),
+                to = f.get('effective_to')
               if (typeof from !== 'string' || typeof to !== 'string' || from > to)
                 return setValidation('End date must follow the start date.')
               if (
@@ -374,6 +376,7 @@ function ChangeLeave({
   action: { kind, row },
   policy,
   remaining,
+  workDate,
   close,
 }: {
   company: string
@@ -381,6 +384,7 @@ function ChangeLeave({
   action: Action
   policy: Policy
   remaining: number
+  workDate?: string
   close: () => void
 }) {
   const save = useSave(company, close)
@@ -411,7 +415,7 @@ function ChangeLeave({
             ? { request_id: row.request_id, version: row.version, state: kind, verified: f.has('verified') }
             : kind === 'adjust'
               ? { minutes: Number(f.get('minutes')), carry: f.has('carry'), work_date: f.get('date') }
-              : { start, end, verified: f.has('verified'), work_date: f.get('date') }
+              : { start, end, verified: f.has('verified'), work_date: workDate ?? f.get('date') }
           save.mutate({
             path: row ? 'review' : kind,
             payload: {
@@ -431,6 +435,12 @@ function ChangeLeave({
         ) : (
           <>
             <strong>{remaining} minutes available</strong>
+            {workDate && (
+              <small>
+                Submitting this request holds minutes immediately, even if you close Daily Work without
+                saving. Save Daily Work separately.
+              </small>
+            )}
             <Field label="Shift start date" required>
               <Input
                 type="date"
@@ -438,7 +448,10 @@ function ChangeLeave({
                 min={policy.effective_from}
                 max={policy.effective_to}
                 required
-                defaultValue={today >= policy.effective_from && today <= policy.effective_to ? today : ''}
+                readOnly={!!workDate}
+                defaultValue={
+                  workDate ?? (today >= policy.effective_from && today <= policy.effective_to ? today : '')
+                }
               />
             </Field>
           </>
@@ -501,6 +514,164 @@ function range(r: LeaveEvent) {
         (r.ends_at.slice(0, 10) !== r.work_date ? ' (+1 day)' : '')
     : '—'
 }
+function useLeaveEvents(company: string, policyId?: string, employeeId?: string) {
+  return useQuery({
+    queryKey: ['short-leave', company, policyId, employeeId],
+    enabled: !!policyId,
+    refetchInterval: 30000,
+    queryFn: ({ signal }) =>
+      fetchStaffRows<LeaveEvent>(
+        '/attendance/short-events',
+        { policy_id: policyId, employee_id: employeeId, descending: true },
+        signal,
+        true,
+      ),
+  })
+}
+
+type DailyLeaveContext = {
+  open: boolean
+  company: string
+  employee: Employee | null
+  date: string
+  admin: boolean
+  attendanceEnabled: boolean
+  present: boolean
+  shift: 'day' | 'night' | undefined
+  restrictedDay: boolean
+  locked: boolean
+  loadingShift: boolean
+  shiftError: boolean
+}
+
+// Render the dialog beside the work editor. Submitting leave must never submit or reset Daily Work.
+export function useDailyShortLeave({
+  open,
+  company,
+  employee,
+  date,
+  admin,
+  attendanceEnabled,
+  present,
+  shift,
+  restrictedDay,
+  locked,
+  loadingShift,
+  shiftError,
+}: DailyLeaveContext) {
+  const [dialog, setDialog] = useState<'request' | 'policy' | null>(null)
+  const enabled = open && !!employee && !!date && attendanceEnabled
+  const policies = usePolicies(company, enabled)
+  const policy = enabled
+    ? policies.data?.find((p) => p.tracking && p.effective_from <= date && date <= p.effective_to)
+    : undefined
+  const events = useLeaveEvents(company, policy?.id, employee?.id)
+  const balance = leaveBalance(events.data ?? [], policy?.allowance ?? 0)
+  const today = balance.current.filter(
+    (r) => r.work_date === date && ['pending', 'approved', 'consumed'].includes(r.state),
+  )
+  const failed = policies.isError || (!!policy && events.isError)
+  function unavailable() {
+    if (!employee || !date) return 'Select an employee and work date.'
+    if (!attendanceEnabled) return 'Attendance is not enabled for this date.'
+    if (locked) return 'This work day is linked to payroll.'
+    if (!present) return 'Short leave requires a present work day.'
+    if (failed) return 'Could not check short leave.'
+    if (policies.isPending) return 'Checking leave policy…'
+    if (!policy)
+      return 'No active short leave policy for this date. Check Attendance → Settings → Leave policy.'
+    if (
+      employee.status !== 'active' ||
+      (policy.category !== 'all' && policy.category.toLowerCase() !== employee.employment_type?.toLowerCase())
+    )
+      return 'Employee is not eligible for this policy.'
+    if (shiftError) return 'Check the shift and roster before requesting leave.'
+    if (loadingShift || events.isPending) return 'Checking shift and available minutes…'
+    if (restrictedDay) return 'Check the roster. Short leave requires a regular working day.'
+    if (!shift) return 'Select the scheduled shift first.'
+    if (policy.shift !== 'all' && policy.shift !== shift) return 'This shift is outside the leave policy.'
+    if (balance.remaining < policy.minimum) return 'Insufficient minutes for another request.'
+    return ''
+  }
+  const issue = unavailable()
+  const setup = admin && enabled && present && !locked && policies.isSuccess && !policy
+  const close = () => setDialog(null)
+  return {
+    panel: open && (
+      <div className="daily-short-leave">
+        <div className="daily-short-leave__header">
+          <strong>Short leave</strong>
+          {setup ? (
+            <Button type="button" variant="secondary" size="small" onClick={() => setDialog('policy')}>
+              Set up leave policy
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="small"
+              icon={Clock3}
+              variant="secondary"
+              disabled={!!issue}
+              onClick={() => setDialog('request')}
+            >
+              Request short leave
+            </Button>
+          )}
+        </div>
+        {policy && events.isSuccess && (
+          <span>
+            {balance.remaining} min available · {balance.pending} pending · {balance.approved} approved ·{' '}
+            {balance.consumed} used this period
+          </span>
+        )}
+        {today.map((r) => (
+          <div key={r.id}>
+            <Badge tone={r.state === 'pending' ? 'warning' : r.state === 'approved' ? 'purple' : 'success'}>
+              {titleCase(r.state)}
+            </Badge>{' '}
+            {range(r)} · {r.minutes} min · {r.reason}
+          </div>
+        ))}
+        <small aria-live="polite">
+          {issue || 'Saved separately from Daily Work. Leave tracking does not change pay or OT.'}
+        </small>
+        {failed && enabled && (
+          <Button
+            type="button"
+            size="small"
+            variant="ghost"
+            onClick={() => void (policies.isError ? policies : events).refetch()}
+          >
+            Retry leave check
+          </Button>
+        )}
+      </div>
+    ),
+    dialog:
+      open &&
+      (dialog === 'policy' && admin ? (
+        <Dialog open title="Leave policy" size="workspace" onClose={close}>
+          <LeavePolicy company={company} admin={admin} />
+        </Dialog>
+      ) : (
+        dialog === 'request' &&
+        employee &&
+        policy && (
+          <ChangeLeave
+            key={company + employee.id + date + policy.id}
+            company={company}
+            employee={employee}
+            action={{ kind: 'request' }}
+            workDate={date}
+            policy={policy}
+            remaining={balance.remaining}
+            close={close}
+          />
+        )
+      )),
+  }
+}
+
 export function ShortLeave({
   company,
   employee,
@@ -531,18 +702,7 @@ export function ShortLeave({
     periods.find((p) => p.id === policyId) ??
     periods.find((p) => p.effective_from <= date && p.effective_to >= date) ??
     periods[0]
-  const events = useQuery({
-    queryKey: ['short-leave', company, policy?.id, employee?.id],
-    enabled: !!policy,
-    refetchInterval: 30000,
-    queryFn: ({ signal }) =>
-      fetchStaffRows<LeaveEvent>(
-        '/attendance/short-events',
-        { policy_id: policy!.id, employee_id: employee?.id, descending: true },
-        signal,
-        true,
-      ),
-  })
+  const events = useLeaveEvents(company, policy?.id, employee?.id)
   const report = useQuery({
     queryKey: ['short-leave', company, employee?.id, month, 'late'],
     enabled: !!employee && !!month,

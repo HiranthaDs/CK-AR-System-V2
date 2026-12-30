@@ -124,7 +124,10 @@ describe.each(menuCases)('%s contextual actions', (tab, permission, actions) => 
     render(<QueryClientProvider client={new QueryClient()}><ToastProvider>
       <ProductionPage company="ck" year={2026} permissions={permissions}/>
     </ToastProvider></QueryClientProvider>)
-    await user.click(screen.getByRole('tab', { name: tab }))
+    if (tab === 'Rate master' || tab === 'Bulk RM rates') {
+      await user.click(screen.getByRole('tab', { name: 'Master' }))
+      await user.click(screen.getByRole('button', { name: tab }))
+    } else await user.click(screen.getByRole('tab', { name: tab }))
     await waitFor(() => expect(document.querySelectorAll('tbody tr')).toHaveLength(1))
     return user
   }

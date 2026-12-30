@@ -164,6 +164,73 @@ describe('permission-scoped workspace access', () => {
     expect(list.mock.calls.some(([path]) => path === '/attendance/fingerprint/settings')).toBe(false)
   })
 
+  it('requests short leave for the selected shift date without submitting or clearing Daily Work', async () => {
+    const user = userEvent.setup()
+    const staff = { id:'00000000-0000-4000-8000-000000000002', name:'Leave Worker', status:'active', shift:'Day', employment_type:'Permanent', hourly_target:25 }
+    const policy = { id:'policy', tracking:true, category:'all', shift:'day', allowance:120, minimum:15, step:15, approval:'supervisor', effective_from:'2020-01-01', effective_to:'2050-12-31' }
+    const events:unknown[]=[]
+    vi.spyOn(api,'get').mockImplementation(path=>Promise.resolve(path==='/attendance/ot-rate'
+      ? {rate:350,bands:[]} : path==='/employees/'+staff.id ? staff : {
+        user_id:'authenticated-user',active_company_id:'00000000-0000-4000-8000-000000000001',
+        active_company_code:'CK',active_company_name:'CK Plastics',is_super_admin:false,
+        role_codes:['payroll'],permission_codes:['employees.read','employees.write','attendance.supervise','payroll.read'],
+      }))
+    const rows:Record<string,unknown[]> = {
+      '/employees':[staff], '/attendance/settings':[{mode:'payroll',effective_date:'2020-01-01'}],
+      '/shift-settings':[{day_start:'08:00',day_end:'17:00',night_start:'17:00',night_end:'08:00'}],
+      '/attendance/short-policies':[], '/attendance/short-events':events,
+    }
+    vi.spyOn(api,'list').mockImplementation(path=>{
+      const items=[...(rows[path]??[])]
+      return Promise.resolve({items,page:1,page_size:100,total:items.length,pages:1})
+    })
+    const post = vi.spyOn(api,'post').mockImplementation((path,payload)=>{
+      if (path==='/attendance/short-request') events.push({...payload as object, id:'hold',request_id:'hold',version:1,minutes:30,state:'pending'})
+      return Promise.resolve({ok:true})
+    })
+    const client=new QueryClient({defaultOptions:{queries:{retry:false}}})
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/ck/employees']}><ToastProvider>
+      <Routes><Route path="/:companyCode" element={<AppShell />}><Route path="employees" element={<EmployeesPage />} /></Route></Routes>
+    </ToastProvider></MemoryRouter></QueryClientProvider>)
+    await user.click(await screen.findByRole('tab',{name:'Attendance'}))
+    await user.click(await screen.findByRole('button',{name:'Record Daily Work'}))
+    const form=within(await screen.findByRole('dialog'))
+    const date=form.getByLabelText<HTMLInputElement>(/Work date/)
+    const monday=new Date(date.value.slice(0,4)+'-01-01T00:00:00Z')
+    monday.setUTCDate(1+(8-monday.getUTCDay())%7)
+    const day=monday.toISOString().slice(0,10)
+    fireEvent.change(date,{target:{value:day}})
+    await user.click(form.getByRole('combobox',{name:'Employee'}))
+    await user.click(await screen.findByRole('option',{name:/Leave Worker/}))
+    expect(await form.findByText(/No active short leave policy/)).toBeVisible()
+    const button=form.getByRole('button',{name:'Request short leave'})
+    expect(button).toBeDisabled()
+    rows['/attendance/short-policies']=[policy]
+    await client.invalidateQueries({queryKey:['short-leave']})
+    await waitFor(()=>expect(button).toBeEnabled())
+    const arrival=form.getByLabelText(/In time/)
+    fireEvent.change(arrival,{target:{value:'08:30'}})
+    await user.click(button)
+    const request=within(await screen.findByRole('dialog',{name:/Request short leave/}))
+    const shiftDate=request.getByLabelText(/Shift start date/)
+    expect(shiftDate).toHaveValue(day)
+    expect(shiftDate).toHaveAttribute('readonly')
+    fireEvent.change(request.getByLabelText(/From/),{target:{value:'08:00'}})
+    fireEvent.change(request.getByLabelText(/Until/),{target:{value:'08:30'}})
+    await user.type(request.getByLabelText(/Reason/),'Appointment')
+    await user.click(request.getByRole('checkbox'))
+    await user.click(request.getByRole('button',{name:'Request short leave'}))
+    expect(await form.findByText(/90 min available/)).toBeVisible()
+    expect(form.getByText(/Appointment/)).toBeVisible()
+    expect(arrival).toHaveValue('08:30')
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(post).toHaveBeenCalledWith('/attendance/short-request',expect.objectContaining({
+      employee_id:staff.id,policy_id:policy.id,work_date:day,start:'08:00',end:'08:30',verified:true,
+    }),expect.any(String))
+    await user.selectOptions(form.getByRole('combobox',{name:'Attendance'}),'absent')
+    expect(button).toBeDisabled()
+  })
+
   it('syncs employee scans, leaves missing OUT empty, preserves edits and submits the matched IDs', async () => {
     const user = userEvent.setup()
     const staff = {id:'00000000-0000-4000-8000-000000000002',name:'Scan Worker',shift:'Day',hourly_target:25}

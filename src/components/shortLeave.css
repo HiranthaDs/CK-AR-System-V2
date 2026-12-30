@@ -65,3 +65,26 @@
     flex-wrap: wrap;
   }
 }
+.daily-short-leave {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.daily-short-leave__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.daily-short-leave small {
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}

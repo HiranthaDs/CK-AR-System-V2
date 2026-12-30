@@ -1,0 +1,132 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, expect, it, vi } from 'vitest'
+import { ToastProvider } from '../components/Toast'
+import { NewOrder, OrderProfile } from '../components/OrderFlow'
+import { FactoryPanel } from '../components/Factory'
+import { api } from '../lib/api'
+import type { CustomerOrder } from '../types/api'
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+function setup(child: React.ReactNode, data: Record<string, unknown[]>) {
+  vi.spyOn(api, 'list').mockImplementation((path) => {
+    const items = data[path] ?? []
+    return Promise.resolve({ items, page: 1, pages: 1, page_size: 100, total: items.length })
+  })
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ invoice: { id: 'sale1' } })
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <ToastProvider>{child}</ToastProvider>
+    </QueryClientProvider>,
+  )
+  return { user: userEvent.setup(), post }
+}
+it('accepts an order beyond available stock and sends two unit prices', async () => {
+  const { user, post } = setup(<NewOrder company="ck" />, {
+    '/order-products': ['A', 'B'].map((id) => ({
+      id,
+      name: id,
+      sku: id,
+      selling_price: 40,
+      verified: true,
+      ready: 30,
+      unpacked: 0,
+    })),
+  })
+  await user.click(screen.getByText('New order'))
+  await user.type(screen.getByLabelText('Customer'), 'Buyer')
+  await user.type(screen.getByLabelText('Phone'), '123')
+  await user.selectOptions(await screen.findByLabelText('Product'), 'A')
+  await user.type(screen.getByLabelText('Units'), '50')
+  expect(screen.getByText(/20 beyond/)).toBeInTheDocument()
+  await user.click(screen.getByText('Add product'))
+  expect(post).not.toHaveBeenCalled()
+  await user.selectOptions(screen.getAllByLabelText('Product')[1]!, 'B')
+  await user.type(screen.getAllByLabelText('Units')[1]!, '4')
+  await user.click(screen.getByText('Confirm order'))
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/customer-orders',
+      expect.objectContaining({
+        customer: 'Buyer',
+        items: [
+          { item_id: 'A', qty: 50, price: 40 },
+          { item_id: 'B', qty: 4, price: 40 },
+        ],
+      }),
+      expect.any(String),
+    ),
+  )
+})
+it('limits invoice lines to this order and requires explicit unpacked release', async () => {
+  const invoice = vi.fn()
+  const order = { id: 'ord', order_no: 'ORD-1', status: 'confirmed' } as CustomerOrder
+  const { user, post } = setup(
+    <OrderProfile company="ck" order={order} invoice={invoice} payment={vi.fn()} canWrite />,
+    {
+      '/customer-order-shortages': [
+        {
+          id: 1,
+          item_id: 'A',
+          product_name: 'Clips',
+          ordered: 50,
+          fulfilled: 0,
+          outstanding: 50,
+          ready: 18,
+          reserved: 2,
+          unpacked: 10,
+          unit_price: 100,
+          reviewed: true,
+          verified: true,
+          revision: 3,
+        },
+        { id: 2, item_id: 'B', product_name: 'Frames', outstanding: 0 },
+      ],
+    },
+  )
+  await user.click(await screen.findByText('Release stock & create invoice'))
+  await user.selectOptions(screen.getByLabelText('Order product'), 'A')
+  expect(screen.queryByRole('option', { name: /Frames/ })).toBeNull()
+  const qty = screen.getByLabelText('Deliver units')
+  expect(qty).toHaveValue(20)
+  expect(qty).toHaveAttribute('max', '30')
+  await user.clear(qty)
+  await user.type(qty, '30')
+  const direct = screen.getByLabelText('Of which unpacked')
+  await user.clear(direct)
+  await user.type(direct, '10')
+  await user.click(screen.getByText('Release & invoice'))
+  expect(post).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('checkbox'))
+  await user.click(screen.getByText('Release & invoice'))
+  await waitFor(() => expect(invoice).toHaveBeenCalledWith('sale1'))
+  expect(post).toHaveBeenCalledWith(
+    '/order-deliveries',
+    expect.objectContaining({
+      order_id: 'ord',
+      direct_confirmed: true,
+      items: [{ item_id: 'A', qty: 30, unpacked: 10, revision: 3 }],
+    }),
+    expect.any(String),
+  )
+})
+it('sorts bulk stock by RM type and calculates loss before posting', async () => {
+  const { user, post } = setup(<FactoryPanel company="ck" area="sort" write />, {
+    '/factory/labels': [{ kind: 'Workflow' }, { kind: 'Waste', id: 'iron', name: 'Metal' }],
+    '/factory/stores': [{ id: 'bulk', store: 'Bulk RM', qty: 500, rm_type: 'ABS' }],
+    '/factory/crew': [{ id: 'e', name: 'Worker', status: 'active' }],
+  })
+  await user.click(await screen.findByText('Sort bulk RM', { selector: 'button' }))
+  await user.selectOptions(screen.getByLabelText(/Source store/), 'bulk')
+  await user.type(screen.getByLabelText('Input · kg'), '500')
+  await user.type(screen.getByLabelText('Pure · kg'), '400')
+  await user.click(screen.getByText(/Add waste/))
+  await user.selectOptions(screen.getByLabelText('Waste category'), 'iron')
+  await user.type(screen.getByLabelText('Waste kg'), '90')
+  expect(screen.getByText(/Loss · 10 kg/)).toBeInTheDocument()
+  expect(post).not.toHaveBeenCalled()
+})

@@ -1,3 +1,4 @@
+import { useDailyShortLeave } from '../components/ShortLeave'
 import { WorkTimeTimeline, OTBreakdown, EarningsBreakdown, PayrollComposition, PaymentProgress, BalanceBar, isReconciled } from '../components/Metrics'
 import { useAttendanceRefresh } from '../lib/attendanceRefresh'
 import { PayrollRun } from '../components/PayrollRun'
@@ -1292,6 +1293,8 @@ export function EmployeesPage() {
         onClose={() => setEmployeeProfile(null)}
       />
       <DailyWorkDialog
+        admin={admin}
+        canRequestLeave={canWriteWork}
         open={workOpen}
         year={year}
         record={editingWork}
@@ -3068,6 +3071,8 @@ const defaultShiftSettings: ShiftSettings = {
 }
 
 function DailyWorkDialog({
+  admin,
+  canRequestLeave,
   open,
   year,
   record,
@@ -3084,6 +3089,8 @@ function DailyWorkDialog({
 }: {
   open: boolean
   year: number
+  admin: boolean
+  canRequestLeave: boolean
   record: DailyWork | null
   attendanceRecord: AttendanceDay | null
   settings?: AttendanceSettings | undefined
@@ -3513,7 +3520,21 @@ function DailyWorkDialog({
     )()
   }
 
+  const shortLeave = useDailyShortLeave({
+    open: open && canRequestLeave, admin, company, date: workDate,
+    employee: activeEmployee?.id === employeeId ? activeEmployee : null,
+    attendanceEnabled: modern && !!settings && settings.mode !== 'off' && workDate >= settings.effective_date,
+    present: choice === 'present' && !isAbsent,
+    shift: requiresShift && !scheduledShift ? undefined : night ? 'night' : 'day',
+    restrictedDay: fullOt || !!holidayTemplate || !!rosterAssignment.data?.items[0]?.scheduled_half ||
+      rosterAssignment.data?.items[0]?.scheduled_shift === 'off' || attendanceRecord?.departure_status === 'half_day',
+    locked: !!(record?.claimed_payroll_id || record?.attendance_claimed_payroll_id || attendanceRecord?.claimed_payroll_id),
+    loadingShift: shiftQuery.isLoading || rosterAssignment.isLoading || existingAttendance.isLoading,
+    shiftError: shiftQuery.isError || rosterAssignment.isError || existingAttendance.isError,
+  })
+
   return (
+    <>
     <Dialog
       open={open}
       title={record ? 'Correct Daily Work' : 'Record Daily Work'}
@@ -3634,6 +3655,7 @@ function DailyWorkDialog({
                 <option value="">Select actual shift</option><option value="day">Day</option><option value="night">Night</option>
               </select>
             </Field>}
+            {shortLeave.panel}
           </section>
           {(!isAbsent || lookupScans || prefill) && <section className="work-fields">
             <h3>{modern && isAbsent ? 'Fingerprint scans' : 'Working hours'}</h3>
@@ -3903,6 +3925,8 @@ function DailyWorkDialog({
         </aside>
       </form>
     </Dialog>
+    {shortLeave.dialog}
+    </>
   )
 }
 

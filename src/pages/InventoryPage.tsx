@@ -1,3 +1,4 @@
+import {FactoryPanel} from '../components/Factory'
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query'
 import { Fragment, useState } from 'react'
 import {
@@ -40,7 +41,7 @@ import {
 import './inventory.css'
 
 type Stage = InventoryPosition['stage']
-type Tab = Stage | 'packing' | 'overview' | 'movements' | 'report'
+type Tab = Stage | 'pellets' | 'packing' | 'overview' | 'movements' | 'report'
 type Stock = InventoryPosition & { minimum?: Numeric; catalogue_company?: string | null }
 type Company = { company_id: string; code: string; permission_codes: string[] }
 type Row = { item: Stock; owners: Map<string, Stock> }
@@ -523,12 +524,15 @@ export function InventoryPage() {
           { value: 'bulk', label: labels.bulk, icon: PackageSearch },
           { value: 'chip', label: labels.chip, icon: Scale },
           { value: 'finished', label: labels.finished, icon: Boxes },
+          { value: 'pellets', label: 'Pellets', icon: Boxes },
           { value: 'packing', label: 'Packing', icon: Boxes },
           { value: 'movements', label: 'Stock movements', icon: History },
           ...(report ? [{ value: 'report' as const, label: 'Reports', icon: ClipboardList }] : []),
         ]}
       />
-      {tab === 'packing' ? <Packing key={scope} companies={visible} active={active.company_id} write={allowed(active,'inventory.write')} /> : error ? (
+      {tab === 'pellets' ? <>{visible.map(c=><section key={c.company_id}><h3>{c.code}</h3><PelletStock company={c.company_id}/></section>)}</> : tab === 'packing' ? <>
+        {visible.some(c=>c.company_id===active.company_id)&&allowed(active,'inventory.write')&&<FactoryPanel key={active.company_id} company={active.company_id} area="pack" write/>}
+        <Packing key={scope} companies={visible} active={active.company_id} write={allowed(active,'inventory.write')} /></> : error ? (
         <ErrorState error={error} onRetry={refresh} />
       ) : queries.some((q) => q.isLoading) ? (
         <LoadingState />
@@ -772,4 +776,12 @@ export function InventoryPage() {
       )}
     </div>
   )
+}
+
+function PelletStock({company}:{company:string}){
+ const [stock]=useQueries({queries:[{queryKey:['inventory','pellets',company],queryFn:({signal}:{signal:AbortSignal})=>all<{id:string;rm_type:string;store:string;qty:number}>('/factory/stores',company,signal)}]})
+ if(stock.isError)return <ErrorState error={stock.error}/>
+ if(!stock.data)return <LoadingState/>
+ const rows=stock.data.filter(r=>r.store==='Pellet')
+ return <Card>{rows.length?rows.map(r=><p key={r.id}>{r.rm_type} · {r.qty} kg</p>):'No pellets in stock.'}</Card>
 }

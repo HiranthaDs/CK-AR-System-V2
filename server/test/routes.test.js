@@ -19,6 +19,16 @@ POST /attendance/short-policy
 POST /attendance/short-request
 POST /attendance/short-review
 POST /attendance/short-adjust
+GET /factory/crew
+GET /factory/labels
+GET /factory/stores
+GET /factory/events
+GET /factory/qc
+GET /order-products
+GET /order-deliveries
+POST /factory
+POST /customer-orders
+POST /order-deliveries
 GET /machine-postings
 GET /production-machine-output
 GET /conversion-machine-output
@@ -503,4 +513,27 @@ it('keeps stock and order writes separate and filters employee ledger reads', as
   expect(selectPage).toHaveBeenCalledWith('short_leave_events',expect.objectContaining({
     companyId:'ck',filters:expect.arrayContaining([expect.objectContaining({column:'employee_id',value:employee_id})]),
   }))
+})
+
+it('scopes order profiles to one order and validates confirmed delivery lines',async()=>{
+  const principal={companyId:'ck',permissions:['sales.read','sales.write']}
+  const selectPage=vi.fn().mockResolvedValue({items:[]})
+  const order_id='00000000-0000-4000-8000-000000000009'
+  for(const [path,key,value] of [['/customer-order-shortages','order_no','ORD-12'],['/order-deliveries','order_id',order_id]]) {
+    const {route}=matchRoute('GET',path)
+    await route.handler({principal,query:new URLSearchParams({[key]:value}),config:{defaultPageSize:30,maxPageSize:100},gateway:{selectPage}})
+    expect(selectPage).toHaveBeenLastCalledWith(expect.any(String),expect.objectContaining({
+      companyId:'ck',filters:expect.arrayContaining([expect.objectContaining({column:key,value})])
+    }))
+  }
+  const execute=vi.fn().mockResolvedValue({})
+  const post=matchRoute('POST','/order-deliveries').route
+  const save=body=>post.handler({principal,body,params:{},headers:{'idempotency-key':'test-delivery'},gateway:{execute}})
+  const item={item_id:order_id,qty:30,unpacked:0,revision:1}
+  const payload={order_id,date:'2026-12-20',confirm:true,direct_confirmed:false,items:[item]}
+  for(const data of [{...payload,confirm:false},{...payload,items:[{...item,qty:1.5}]},{...payload,company_id:'ar'}])
+    await expect(save(data)).rejects.toMatchObject({status:422})
+  expect(execute).not.toHaveBeenCalled()
+  await save(payload)
+  expect(execute).toHaveBeenCalledWith('order.deliver',payload,'test-delivery',expect.objectContaining({companyId:'ck'}))
 })

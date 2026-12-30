@@ -86,12 +86,14 @@ function choices(values: string[]) {
 export function MachineSelect({
   company,
   conversion = false,
+  process,
   error,
   value,
   change,
 }: {
   company: string
   conversion?: boolean
+  process?: string
   error?: string | undefined
   value: string
   change: (id: string) => void
@@ -99,7 +101,8 @@ export function MachineSelect({
   const options = useOptions(company)
   const machines = useMaster<Machine>(company, '/machines')
   const available = machines.data?.filter(
-    (m) => m.status === 'Active' && m.operational_state !== 'Idle' && eligible(options.data ?? [], m.category, m.kind, conversion),
+    (m) => m.status === 'Active' && m.operational_state !== 'Idle' && eligible(options.data ?? [], m.category, m.kind, conversion)
+      && (!process || m.kind.toLowerCase().includes(({Washing:'wash',Pellet:'pellet','Hopper Dryer':'hopper'} as Record<string,string>)[process]??process.toLowerCase())),
   ) ?? []
   const unavailable = !!value && machines.isSuccess && options.isSuccess &&
     !machines.isFetching && !options.isFetching && !available.some(machine => machine.id === value)

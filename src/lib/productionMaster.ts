@@ -25,3 +25,6 @@ export function useMaster<T>(company: string, path: string, enabled = true, year
     enabled,
   })
 }
+
+export type FactoryLabel = { id: string; kind: string; name: string }
+export const useFactory = (company: string) => useMaster<FactoryLabel>(company, '/factory/labels')

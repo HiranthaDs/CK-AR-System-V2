@@ -1,3 +1,5 @@
+import { PackingEntry } from './Factory'
+import { useFactory } from '../lib/productionMaster'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Boxes, PackageCheck, AlertTriangle, Clock3, Warehouse, RefreshCw } from 'lucide-react'
@@ -111,6 +113,7 @@ function Change({ choice: { action, row }, close }: { choice: Choice; close: () 
     onSuccess: async (res) => {
       await Promise.all(
         [
+          'master',
           'fulfilment',
           'inventory',
           'customer-orders',
@@ -267,6 +270,7 @@ export function Packing({
 }) {
   const [search, setSearch] = useState('')
   const [choice, setChoice] = useState<Choice>()
+  const factory=useFactory(active)
   const [history, setHistory] = useState<Product>()
   const [page, setPage] = useState(1)
   const query = useQuery({
@@ -390,7 +394,9 @@ export function Packing({
           onChange={setPage}
         />
       </Card>
-      {choice && <Change choice={choice} close={() => setChoice(undefined)} />}
+      {choice?.action==='pack'&&factory.data?.some(row=>row.kind==='Workflow') ?
+       <PackingEntry company={active} item={choice.row.item_id} close={()=>setChoice(undefined)}/> :
+       choice && <Change choice={choice} close={() => setChoice(undefined)} />}
       {history && <HistoryPanel item={history} close={() => setHistory(undefined)} />}
     </>
   )
