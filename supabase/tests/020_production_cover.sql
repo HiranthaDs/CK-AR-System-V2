@@ -41,6 +41,7 @@ begin
     'source_item_id',material,'chip_name','Chip '||actor,'chip_type','Grinding','input_kg',100,'output_kg',90,
     'workers',jsonb_build_array(jsonb_build_object('employee_id',staff,'task','Grinding','quantity_kg',83,
       'daily_target_kg',100,'daily_pay',1500))),'convert-'||actor)->>'id')::uuid;
+  assert exists(select from machine_output_yearly where machine_id=fixture_machine and activity='Conversion' and batches=1 and input_kg=100 and output=90);
   if not exists(select 1 from public.conversions where id=batch and machine_id=fixture_machine and labor_cost=1500)
     or not exists(select 1 from public.employee_open_earnings where employee_id=staff and daily_target_kg=100 and quantity=83 and amount=1500)
     then raise exception 'Daily pay or production target mismatch'; end if;

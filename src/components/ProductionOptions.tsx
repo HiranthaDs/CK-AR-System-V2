@@ -60,20 +60,36 @@ function OptionEditor({company,field,parent,initial='',record,close,done}:Scope 
   </fieldset>
 }
 
-// Manual labels are captured transactionally by the existing machine save trigger.
-export function MachineChoice({field,parent='',value,change,company}:Omit<Scope,'field'|'parent'> & {
-  field:'machine_category'|'machine_type'|'location';parent?:string;value:string;change:(v:string)=>void
+// Display order only. The company's active options determine what is selectable.
+export const productTabs = ['Frame Stand', 'Head Clip', 'Hanger Clip']
+const preferred = [
+  'Production', 'Conversions', 'Injection Molding Machine', 'Packing Machine', 'Assembly Machine',
+  'Crusher Machine', 'Grinder Machine', 'Shredder Machine', 'Mixer Machine',
+  'Dryer / Hopper Dryer Machine', 'Pelletizer Machine', 'Other',
+  ...productTabs, 'Double Side Stand', 'Single Side Stand', 'Multi Side Stand', 'Arrow Head Stand',
+  'Head Clip Large', 'Head Clip Small', 'Arrow Head',
+  'Crocodile Clip Large', 'Crocodile Clip Small', 'Normal Hanger Clip',
+].map(keyOf)
+function rank(label:string) {
+  const index = preferred.indexOf(keyOf(label))
+  return index < 0 ? preferred.length : index
+}
+
+// Manual labels are captured transactionally by the existing master save triggers.
+export function MasterChoice({field,parent='',value,change,company,error}:Omit<Scope,'field'|'parent'> & {
+  field:'machine_category'|'machine_type'|'location'|'product_category'|'product_type';error?:string|undefined;parent?:string;value:string;change:(v:string)=>void
 }){
   const options=useOptions(company)
   const [manual,setManual]=useState(false)
   const label=labels[field]
   const entries=options.data?.filter(o=>o.active&&o.field===field&&keyOf(o.parent)===keyOf(parent))??[]
+  entries.sort((a,b)=>rank(a.label)-rank(b.label) || a.label.localeCompare(b.label,undefined,{numeric:true}))
   const custom=field!=='machine_type'||!['production','conversions'].includes(keyOf(parent))
   const selected=entries.find(o=>keyOf(o.label)===keyOf(value))?.label
   const manualKey='__manual__'
   return <div className="mo-choice">
-    <Field label={label} required error={options.error?.message}>
-      <Select required disabled={field==='machine_type'&&!parent.trim()} value={manual?manualKey:selected??value}
+    <Field label={label} required error={error??options.error?.message}>
+      <Select required disabled={options.isLoading || (!!parentOf(field)&&!parent.trim())} value={manual?manualKey:selected??value}
         onChange={event=>{
           const typing=event.target.value===manualKey
           setManual(typing)

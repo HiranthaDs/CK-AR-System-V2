@@ -93,7 +93,10 @@ describe.each(menuCases)('%s contextual actions', (tab, permission, actions) => 
       work_date: '2026-12-01', purchase_date: '2026-12-01', production_date: '2026-12-01',
       conversion_date: '2026-12-01', workers: [], lines: [], items: [],
     }
-    vi.spyOn(api, 'list').mockResolvedValue({ items: [row], total: 1, page: 1, pages: 1, page_size: 30 })
+    vi.spyOn(api, 'list').mockImplementation(path => {
+      const items = path.endsWith('-machine-output') ? [] : [row]
+      return Promise.resolve({ items, total: items.length, page: 1, pages: 1, page_size: 30 })
+    })
     render(<QueryClientProvider client={new QueryClient()}><ToastProvider>
       <ProductionPage company="ck" year={2026} permissions={permissions}/>
     </ToastProvider></QueryClientProvider>)
@@ -125,4 +128,51 @@ describe.each(menuCases)('%s contextual actions', (tab, permission, actions) => 
       expect(screen.queryByRole('button', { name })).toBeNull()
     }
   })
+})
+
+it('shows category tabs on an empty catalogue and keeps manual names across dependent choices', async () => {
+  const user = userEvent.setup()
+  const types = {
+    'Frame Stand': ['Double Side Stand', 'Single Side Stand', 'Multi Side Stand', 'Arrow Head Stand'],
+    'Head Clip': ['Head Clip Large', 'Head Clip Small', 'Arrow Head'],
+    'Hanger Clip': ['Crocodile Clip Large', 'Crocodile Clip Small', 'Normal Hanger Clip'],
+  }
+  const options = Object.entries(types).flatMap(([category, labels]) => [
+    { field: 'product_category', parent: '', label: category },
+    ...labels.map(label => ({field: 'product_type', parent: category, label})),
+  ]).map((row, id) => ({ ...row, active: true, id: String(id) }))
+  vi.spyOn(api, 'get').mockResolvedValue({ recent_daily: [] })
+  vi.spyOn(api, 'list').mockImplementation(path => {
+    const items = path === '/production-options' ? options : []
+    return Promise.resolve({ items, total: items.length, page: 1, pages: 1, page_size: 100 })
+  })
+  render(<QueryClientProvider client={new QueryClient()}><ToastProvider>
+    <ProductionPage company="ck" year={2026} permissions={['production.write']}/>
+  </ToastProvider></QueryClientProvider>)
+  await user.click(screen.getByRole('tab', { name: 'Master' }))
+  for (const name of ['All Products', ...Object.keys(types)]) expect(screen.getByRole('button', { name })).toBeEnabled()
+  await user.click(await screen.findByRole('button', { name: 'Add New Product' }))
+  const category = screen.getByRole('combobox', {name: 'Product category'})
+  const kind = () => screen.getByRole('combobox', {name: 'Product type'})
+  const name = screen.getByRole('textbox', {name: /Product name/})
+  expect(kind()).toBeDisabled()
+  for (const [group, choices] of Object.entries(types)) {
+    await user.selectOptions(category, group)
+    expect(Array.from((kind() as HTMLSelectElement).options, o => o.text)).toEqual(['Select product type', ...choices, 'Type product type'])
+    await user.selectOptions(kind(), choices[0]!)
+    if (group === 'Frame Stand') {
+      await user.type(screen.getByLabelText(/Size \(inches\)/), '24')
+      expect(name).toHaveValue('24" Double Side Stand')
+    } else {
+      expect(screen.queryByLabelText(/Size \(inches\)/)).toBeNull()
+      expect(name).toHaveValue(choices[0])
+    }
+  }
+  await user.clear(name)
+  await user.type(name, 'Custom name')
+  await user.selectOptions(category, '__manual__')
+  await user.type(screen.getByLabelText(/Enter product category/), 'Brackets')
+  await user.selectOptions(kind(), '__manual__')
+  await user.type(screen.getByLabelText(/Enter product type/), 'Metal')
+  expect(name).toHaveValue('Custom name')
 })

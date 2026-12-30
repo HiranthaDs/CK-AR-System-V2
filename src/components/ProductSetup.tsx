@@ -7,10 +7,10 @@ import { Boxes, Eye, Factory, ImagePlus, PackageOpen, Pencil, Trash2 } from 'luc
 import { z } from 'zod/v3'
 import { supabase } from '../lib/supabase'
 import { money, numberValue } from '../lib/format'
-import { OptionField } from './ProductionOptions'
+import { keyOf, MasterChoice, OptionField } from './ProductionOptions'
 import type { InventoryItem, MutationReceipt } from '../types/api'
 import { Dialog } from './Dialog'
-import { Badge, Button, Field, Input, Textarea } from './UI'
+import { Badge, Button, Field, Input, Select, Textarea } from './UI'
 
 
 export const productSchema = z.object({
@@ -23,6 +23,8 @@ export const productSchema = z.object({
   image_url: z.string().url('Product image URL is invalid.').max(1000).or(z.literal('')),
   description: z.string().max(500, 'Use no more than 500 characters.'),
   is_active: z.boolean(),
+}).refine(v => keyOf(v.product_category) !== 'frame stand' || Number(v.size_inches) > 0, {
+  path: ['size_inches'], message: 'Enter a positive size in inches.',
 })
 
 type ProductForm = z.infer<typeof productSchema>
@@ -87,12 +89,12 @@ export function ProductDialog({
       is_active: record?.is_active ?? true,
     },
   })
-  const [customName, setCustomName] = useState(!!record)
   const category = form.watch('product_category')
   const kind = form.watch('product_type')
   const size = form.watch('size_inches')
-  const frame = category.trim().toLowerCase() === 'frame stand'
+  const frame = keyOf(category) === 'frame stand'
   const suggestion = frame ? (Number(size) > 0 ? Number(size) + '" ' + kind : '') : kind
+  const [customName, setCustomName] = useState(!!record && record.name !== suggestion)
   useEffect(() => {
     if (!customName) form.setValue('name', suggestion)
   }, [form, customName, suggestion])
@@ -216,15 +218,15 @@ export function ProductDialog({
         </div>
 
         <div className="form-grid form-grid--two product-editor__fields">
-          <OptionField company={company} field="product_category" value={category}
+          <MasterChoice company={company} field="product_category" value={category}
             error={form.formState.errors.product_category?.message} change={value => {
               form.setValue('product_category', value)
               form.setValue('product_type', '')
               form.setValue('size_inches', '')
             }} />
-          <OptionField company={company} field="product_type" parent={category} value={kind}
+          <MasterChoice key={category} company={company} field="product_type" parent={category} value={kind}
             error={form.formState.errors.product_type?.message} change={value => form.setValue('product_type',value)} />
-          {frame && <OptionField company={company} field="size" value={size ?? ''} change={value => form.setValue('size_inches',value)} />}
+          {frame && <OptionField company={company} field="size" error={form.formState.errors.size_inches?.message} value={size ?? ''} change={value => form.setValue('size_inches',value)} />}
           <Button
             type="button"
             variant="ghost"
@@ -260,11 +262,12 @@ export function ProductDialog({
           >
             <Textarea rows={4} maxLength={500} {...form.register('description')} placeholder="Describe this product…" />
           </Field>
-          <Field label="Availability">
-            <label className="checkbox-line">
-              <input type="checkbox" {...form.register('is_active')} />
-              <span>Active and visible in the customer catalogue</span>
-            </label>
+          <Field label="Status" required>
+            <Select required value={String(form.watch('is_active'))}
+              onChange={event => form.setValue('is_active', event.target.value === 'true')}>
+              <option value="true">Active</option>
+              <option value="false">Inactive</option>
+            </Select>
           </Field>
         </div>
       </form>

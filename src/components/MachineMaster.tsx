@@ -14,7 +14,8 @@ import {
 import { money } from '../lib/format'
 import { machineDemo } from '../lib/machineDemo'
 import { useMaster } from '../lib/productionMaster'
-import { MachineChoice, OptionField, useOptions, eligible, keyOf } from './ProductionOptions'
+import { flowLabel } from './MachineOutput'
+import { MasterChoice, OptionField, useOptions, eligible, keyOf } from './ProductionOptions'
 import { supabase } from '../lib/supabase'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -58,6 +59,7 @@ type Posting = {
   activity: string
   status: string
   quantity: number
+  input_kg?: number
 }
 function MachinePhoto({ machine }: { machine: Machine }) {
   const photo = useQuery({
@@ -80,24 +82,28 @@ function choices(values: string[]) {
 export function MachineSelect({
   company,
   conversion = false,
+  error,
   value,
   change,
 }: {
   company: string
   conversion?: boolean
+  error?: string | undefined
   value: string
   change: (id: string) => void
 }) {
   const options = useOptions(company)
   const machines = useMaster<Machine>(company, '/machines')
+  const available = machines.data?.filter(
+    (m) => m.status === 'Active' && eligible(options.data ?? [], m.category, m.kind, conversion),
+  ) ?? []
+  const empty = machines.data && options.data && !available.length
   return (
-    <Field label="Machine" required error={machines.error?.message ?? options.error?.message}>
+    <Field label="Machine" required error={machines.error?.message ?? options.error?.message ?? (empty ? undefined : error)}
+      hint={empty ? 'No eligible machines. Check Master → Machines for ' + (conversion ? 'active Conversions machines.' : 'active Production injection molding machines.') : undefined}>
       <Select required value={value} onChange={(e) => change(e.target.value)}>
         <option value="">Select machine</option>
-        {machines.data
-          ?.filter(
-            (m) => m.status === 'Active' && eligible(options.data ?? [], m.category, m.kind, conversion),
-          )
+        {available
           .map((m) => (
             <option key={m.id} value={m.id}>
               {m.name} - {m.location}
@@ -110,14 +116,16 @@ export function MachineSelect({
 export function ProductPicker({
   company,
   id,
+  error,
   select,
 }: {
   company: string
   id: string
+  error?: string | undefined
   select: (item?: InventoryItem) => void
 }) {
-  const products =
-    useMaster<InventoryItem>(company, '/products').data?.filter((p) => p.is_active && p.product_category) ??
+  const catalogue = useMaster<InventoryItem>(company, '/products')
+  const products = catalogue.data?.filter((p) => p.is_active && p.product_category) ??
     []
   const current = products.find((p) => p.id === id)
   const [category, setCategory] = useState('')
@@ -126,7 +134,8 @@ export function ProductPicker({
   const matches = group.filter((p) => p.product_type === (current?.product_type || kind))
   return (
     <>
-      <Field label="Product category" required>
+      <Field label="Product category" required error={catalogue.error?.message}
+        hint={catalogue.data && !products.length ? 'Add an active product in Master → Products first.' : undefined}>
         <Select
           required
           value={current?.product_category || category}
@@ -143,7 +152,7 @@ export function ProductPicker({
       <Field label="Product type" required>
         <Select
           required
-          value={current?.product_type || kind}
+          disabled={!group.length} value={current?.product_type || kind}
           onChange={(e) => {
             setCategory(current?.product_category || category)
             setKind(e.target.value)
@@ -154,10 +163,10 @@ export function ProductPicker({
           {choices(group.map((p) => p.product_type || ''))}
         </Select>
       </Field>
-      <Field label="Final product name" required>
+      <Field label="Final product name" required error={error}>
         <Select
           required
-          value={current?.id || ''}
+          disabled={!matches.length} value={current?.id || ''}
           onChange={(e) => select(matches.find((p) => p.id === e.target.value))}
         >
           <option value="">Select product</option>
@@ -711,7 +720,7 @@ function MachineContent({
             >
               {mode === 'Machine' ? (
                 <>
-                  <MachineChoice
+                  <MasterChoice
                     company={company}
                     field="machine_category"
                     value={group}
@@ -721,7 +730,7 @@ function MachineContent({
                       setKind('')
                     }}
                   />
-                  <MachineChoice
+                  <MasterChoice
                     key={group}
                     company={company}
                     field="machine_type"
@@ -751,7 +760,7 @@ function MachineContent({
                       </Button>
                     )}
                   </div>
-                  <MachineChoice company={company} field="location" value={location} change={setLocation} />
+                  <MasterChoice company={company} field="location" value={location} change={setLocation} />
                   <Field
                     label="Status"
                     required
@@ -900,6 +909,17 @@ function History({
     (sum, event) => sum + Number(event.cost),
     timeline.reduce((n, a) => n + Number(a.details.cost || 0), 0),
   )
+  const operations = (sample ? [] : postings.data ?? []).filter(row =>
+    row.machine_id === machine.id && (!activity || activity === row.activity) &&
+    row.activity_date >= from && (!to || row.activity_date <= to))
+  const totals = ['Production', 'Conversion'].flatMap(kind => {
+    const posted = operations.filter(row => row.activity === kind && row.status === 'posted')
+    if (!posted.length) return []
+    const input = posted.every(row => row.input_kg != null)
+      ? posted.reduce((sum, row) => sum + Number(row.input_kg), 0) : undefined
+    const output = posted.reduce((sum, row) => sum + Number(row.quantity), 0)
+    return [kind + ' (' + posted.length + ' posted) · ' + flowLabel(input, output, kind === 'Conversion')]
+  })
   const rows = [
     ...timeline.map((a) => [
       stamp(a.recorded_at),
@@ -922,8 +942,7 @@ function History({
       event.status,
       'LKR ' + event.cost,
     ]),
-    ...(sample ? [] : (postings.data ?? []))
-      .filter((row) => row.machine_id === machine.id && (!activity || activity === row.activity))
+    ...operations
       .map((row) => [
         row.activity_date,
         row.activity,
@@ -931,7 +950,7 @@ function History({
         row.machine,
         '',
         row.status,
-        String(row.quantity ?? ''),
+        flowLabel(row.input_kg, row.quantity, row.activity === 'Conversion'),
       ]),
   ]
     .sort((a, b) => (b[0] || '').localeCompare(a[0] || ''))
@@ -945,6 +964,7 @@ function History({
     to,
     activity,
     'Service and repair LKR ' + total.toFixed(2),
+    ...totals,
   ].join(' ')
   async function report(print: boolean) {
     const preview = print ? window.open('about:blank', '_blank') : null
@@ -964,7 +984,7 @@ function History({
     autoTable(doc, {
       startY: 14 + lines.length * 5,
       head: [
-        ['Date', 'Activity', 'Details', 'Provider / machine', 'Next / fixed', 'Status', 'Cost / output'],
+        ['Date', 'Activity', 'Details', 'Provider / machine', 'Next / fixed', 'Status', 'Cost / input and output'],
       ],
       body: rows,
     })
@@ -1050,6 +1070,7 @@ function History({
           </Field>
         </div>
         <p>Filtered expenses · {money(total)}</p>
+        {totals.map(text => <p key={text}><strong>{text}</strong></p>)}
         {!sample && postings.error?.message}
         {timeline
           .filter((a) => a.details.document)

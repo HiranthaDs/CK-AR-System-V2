@@ -1,6 +1,7 @@
 import {useMaster} from '../lib/productionMaster'
 import {MasterNavigation} from '../components/MasterNavigation'
-import {MasterSettings} from '../components/ProductionOptions'
+import {MachineOutput} from '../components/MachineOutput'
+import {keyOf, MasterSettings, productTabs} from '../components/ProductionOptions'
 import {ProgressMetric} from '../components/Metrics'
 import {Machines, MachineSelect, ProductPicker} from '../components/MachineMaster'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -77,7 +78,7 @@ const workerSchema = z.object({
 })
 
 const conversionSchema = z.object({
-  machine_id: z.string().uuid(),
+  machine_id: z.string().uuid('Select an active machine.'),
   conversion_date: z.string().min(1),
   conversion_type_id: z.string().optional(),
   source_item_id: z.string().uuid('Select bulk material.'),
@@ -101,7 +102,7 @@ const productionSchema = z.object({
   reference_no: z.string().optional(),
   production_date: z.string().min(1),
   shift: z.enum(['Day', 'Night']).optional(),
-  machine_id: z.string().uuid(),
+  machine_id: z.string().uuid('Select an active machine.'),
   product_category: z.string().min(1),
   operator_employee_id: z.string().uuid('Select an operator.'),
   chip_item_id: z.string().uuid('Select converted chip stock.'),
@@ -217,9 +218,9 @@ export function ProductionPage({company,year,permissions}: {company:string; year
   const catalogue = useMaster<InventoryItem>(company, '/products', tab === 'products' && master === 'Products')
   const filtered = (catalogue.data ?? []).filter(
     (item) =>
-      (!category || category === (item.product_category || 'Unclassified')) &&
+      (!category || keyOf(category) === keyOf(item.product_category || 'Unclassified')) &&
       (!active || String(item.is_active) === active) &&
-      [item.name, item.product_type, item.sku].join(' ').toLowerCase().includes(search.trim().toLowerCase()),
+      [item.name, item.product_category, item.product_type, item.sku].join(' ').toLowerCase().includes(search.trim().toLowerCase()),
   )
   const productsQuery = {
     isLoading: catalogue.isLoading,
@@ -314,10 +315,11 @@ export function ProductionPage({company,year,permissions}: {company:string; year
   const openRun = (record?: ProductionRun, product?: InventoryItem) => { setEditingRun(record ?? null); setProductionProduct(product ?? null); setRunOpen(true) }
 
   const inMaster = tab === 'products'
+  const categories = [...new Set([...productTabs, ...(catalogue.data ?? []).map(p => p.product_category || 'Unclassified')])]
   const machineView = tab === 'products' && master === 'Machines'
   return (
     <div className={inMaster ? 'page-stack production-master' : 'page-stack'}>
-      {inMaster ? <PageHeader title="Production & conversion" description="Manage products, machines and production settings." /> : <PageHeader eyebrow="Manufacturing operations" title="Production & conversion" description="Control the finished-product master, material procurement, conversion labor, piecework rates, and production." actions={production && <div className="row-actions"><Button variant="secondary" icon={Boxes} onClick={() => { setEditingProduct(null); setProductOpen(true) }}>Add New Product</Button><Button icon={Plus} onClick={() => openRun()}>Record production</Button></div>} />}
+      {inMaster ? <PageHeader title="Production & conversion" description="Manage products, machines and production settings." /> : <PageHeader eyebrow="Manufacturing operations" title="Production & conversion" description="Control the finished-product master, material procurement, conversion labor, piecework rates, and production." actions={production && <div className="row-actions"><Button variant="secondary" icon={Boxes} onClick={() => { setEditingProduct(null); setProductOpen(true) }}>Add New Product</Button>{tab !== 'runs' && <Button icon={Plus} onClick={() => openRun()}>Record production</Button>}</div>} />}
       <Tabs value={tab} onChange={(value) => { setTab(value); setPage(1); setSearch(''); setCategory(''); setActive('') }} ariaLabel="Production sections" items={[
         { value: 'dashboard', label: 'Dashboard', icon: Gauge },
         { value: 'products', label: 'Master', icon: Boxes },
@@ -340,7 +342,7 @@ export function ProductionPage({company,year,permissions}: {company:string; year
       {machineView && <Machines key={company} company={company} write={production} admin={permissions.includes('system.admin')} />}
       {tab === 'products' && master === 'Products' && (
         <div className="toolbar">
-          {['', ...new Set(catalogue.data?.map(p => p.product_category || 'Unclassified'))].slice(0,5).map((c) => (
+          {['', ...productTabs].map((c) => (
             <Button
               key={c}
               variant={category === c ? 'primary' : 'secondary'}
@@ -362,7 +364,7 @@ export function ProductionPage({company,year,permissions}: {company:string; year
             }}
           >
             <option value="">All categories</option>
-            {[...new Set(catalogue.data?.map((p) => p.product_category || 'Unclassified'))].map((c) => (
+            {categories.map((c) => (
               <option key={c}>{c}</option>
             ))}
           </Select>
@@ -383,6 +385,7 @@ export function ProductionPage({company,year,permissions}: {company:string; year
       {tab === 'products' && master === 'Products' ? <ProductList canWrite={production} query={productsQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => { setEditingProduct(null); setProductOpen(true) }} onEdit={(product) => { setEditingProduct(product); setProductOpen(true) }} onDelete={setDeletingProduct} onProduce={(product) => openRun(undefined, product)} /> : null}
       {tab === 'purchases' ? <PurchaseList canWrite={inventory} query={purchasesQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openPurchase()} onAddRate={() => openBulkRate()} onEdit={openPurchase} onInvoice={(record) => setInvoicePurchaseId(record.id)} onReverse={(record) => setReverseTarget({ type: 'rm-purchases', id: record.id, reference: record.invoice_no ?? record.reference_no ?? record.id })} /> : null}
       {tab === 'bulk-rates' ? <BulkRateList canWrite={inventory} query={bulkRatesQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openBulkRate()} onEdit={openBulkRate} onDeactivate={setDeactivatingBulkRate} /> : null}
+      {(tab === 'conversions' || tab === 'runs') && <MachineOutput company={company} year={year} conversion={tab === 'conversions'} />}
       {tab === 'conversions' ? <ConversionList canWrite={inventory} canSetRates={rates} query={conversionsQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openConversion()} onAddType={() => setConversionTypeOpen(true)} onAddRate={() => openRate()} onEdit={openConversion} onReverse={(record) => setReverseTarget({ type: 'conversions', id: record.id, reference: record.reference_no ?? record.id })} /> : null}
       {tab === 'rates' ? <RateList canWrite={rates} query={ratesQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openRate()} onEdit={openRate} onReverse={(record) => setReverseTarget({ type: 'piecework-rates', id: record.id, reference: record.work_type ?? record.id })} /> : null}
       {tab === 'runs' ? <RunList canWrite={production} query={runsQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openRun()} onEdit={openRun} onReverse={(record) => setReverseTarget({ type: 'production', id: record.id, reference: record.reference_no ?? record.id })} /> : null}
@@ -462,7 +465,7 @@ function BulkRateList({ canWrite, query, search, setSearch, page, setPage, onAdd
 
 function ConversionList({ canWrite, canSetRates, query, search, setSearch, page, setPage, onAdd, onAddType, onAddRate, onEdit, onReverse }: { canWrite: boolean; canSetRates: boolean; query: ReturnType<typeof useQuery<Page<Conversion>>>; search: string; setSearch: (value: string) => void; page: number; setPage: (value: number) => void; onAdd: () => void; onAddType: () => void; onAddRate: () => void; onEdit: (record: Conversion) => void; onReverse: (record: Conversion) => void }) {
   const rows = query.data?.items ?? []
-  return <Card><SectionTitle title="Bulk-to-chip conversions" description="Each batch consumes bulk material, produces chip stock, and creates dated employee earnings for payroll." actions={<div className="row-actions">{canSetRates && <><Button variant="secondary" icon={Plus} onClick={onAddType}>Add type</Button><Button variant="secondary" icon={Plus} onClick={onAddRate}>Add rate</Button></>}{canWrite && <Button icon={Plus} onClick={onAdd}>New conversion</Button>}</div>} /><InlineNotice tone="success" title="Worker allocations flow to payroll">Every posted worker amount appears in Staff & payroll → Open earnings for that employee and can be claimed in a daily or monthly payroll.</InlineNotice><div className="toolbar"><SearchBox value={search} onChange={(value) => { setSearch(value); setPage(1) }} placeholder="Material, chip, worker, or reference" /></div>{query.isLoading ? <LoadingState /> : query.isError ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : rows.length ? <><TableWrap><table><thead><tr><th>Date / reference</th><th>Conversion</th><th>Conversion type</th><th className="numeric">Input</th><th className="numeric">Output</th><th className="numeric">Waste</th><th className="numeric">Labor earning</th><th>Workers</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{rows.map((row) => { const workers = row.conversion_workers ?? row.workers ?? []; const input = numberValue(row.input_kg ?? row.source_quantity_kg); const output = numberValue(row.output_kg ?? row.output_quantity_kg); return <tr key={row.id}><td><strong className="mono">{row.reference_no ?? '—'}</strong><span className="table-subtext">{shortDate(row.conversion_date ?? row.date)}</span>{row.replaces_id ? <span className="table-subtext">Correction entry</span> : null}</td><td><strong>{recordValue<string>(row, 'source_item_name', 'source_material_name') ?? row.source_item?.name ?? 'Bulk material'} → {recordValue<string>(row, 'output_item_name', 'chip_name') ?? row.output_item?.name ?? 'Chip'}</strong></td><td><strong>{row.conversion_type?.name ?? row.chip_type ?? 'Manual'}</strong></td><td className="numeric">{quantity(input)} kg</td><td className="numeric">{quantity(output)} kg</td><td className="numeric">{quantity(row.waste_quantity_kg ?? input - output)} kg</td><td className="numeric">{money(row.labor_cost ?? workers.reduce((sum, worker) => sum + numberValue(worker.amount), 0))}</td><td><Badge tone="purple">{workers.length} earning{workers.length === 1 ? '' : 's'}</Badge></td><td><Badge tone={row.status === 'reversed' ? 'danger' : 'success'}>{titleCase(row.status ?? 'posted')}</Badge>{row.reversal_reason ? <span className="table-subtext">{row.reversal_reason}</span> : null}</td><td>{canWrite && <ActionMenu><Button variant="ghost" size="small" icon={Pencil} disabled={row.status === 'reversed'} onClick={() => onEdit(row)}>Edit</Button><Button variant="ghost" size="small" icon={RotateCcw} disabled={row.status === 'reversed'} onClick={() => onReverse(row)}>Reverse</Button></ActionMenu>}</td></tr> })}</tbody></table></TableWrap><Pagination page={query.data?.page ?? page} pages={query.data?.pages ?? 0} total={query.data?.total ?? 0} onChange={setPage} /></> : <EmptyState message="No conversion batches match the current search." />}</Card>
+  return <Card><SectionTitle title="Bulk-to-chip conversions" description="Each batch consumes bulk material, produces chip stock, and creates dated employee earnings for payroll." actions={<div className="row-actions">{canSetRates && <><Button variant="secondary" icon={Plus} onClick={onAddType}>Add type</Button><Button variant="secondary" icon={Plus} onClick={onAddRate}>Add rate</Button></>}{canWrite && <Button icon={Plus} onClick={onAdd}>New conversion</Button>}</div>} /><InlineNotice tone="success" title="Worker allocations flow to payroll">Every posted worker amount appears in Staff & payroll → Open earnings for that employee and can be claimed in a daily or monthly payroll.</InlineNotice><div className="toolbar"><SearchBox value={search} onChange={(value) => { setSearch(value); setPage(1) }} placeholder="Material, chip, worker, or reference" /></div>{query.isLoading ? <LoadingState /> : query.isError ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : rows.length ? <><TableWrap><table><thead><tr><th>Date / reference</th><th>Conversion</th><th>Conversion type</th><th className="numeric">Input</th><th className="numeric">Output</th><th className="numeric">Waste</th><th className="numeric">Labor earning</th><th>Workers</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{rows.map((row) => { const workers = row.conversion_workers ?? row.workers ?? []; const input = numberValue(row.input_kg ?? row.source_quantity_kg); const output = numberValue(row.output_kg ?? row.output_quantity_kg); return <tr key={row.id}><td><strong className="mono">{row.reference_no ?? '—'}</strong><span className="table-subtext">{shortDate(row.conversion_date ?? row.date)}</span>{row.replaces_id ? <span className="table-subtext">Correction entry</span> : null}</td><td><strong>{recordValue<string>(row, 'source_item_name', 'source_material_name') ?? row.source_item?.name ?? 'Bulk material'} → {recordValue<string>(row, 'output_item_name', 'chip_name') ?? row.output_item?.name ?? 'Chip'}</strong><span className="table-subtext">{row.machine || 'No machine recorded'}</span></td><td><strong>{row.conversion_type?.name ?? row.chip_type ?? 'Manual'}</strong></td><td className="numeric">{quantity(input)} kg</td><td className="numeric">{quantity(output)} kg</td><td className="numeric">{quantity(row.waste_quantity_kg ?? input - output)} kg</td><td className="numeric">{money(row.labor_cost ?? workers.reduce((sum, worker) => sum + numberValue(worker.amount), 0))}</td><td><Badge tone="purple">{workers.length} earning{workers.length === 1 ? '' : 's'}</Badge></td><td><Badge tone={row.status === 'reversed' ? 'danger' : 'success'}>{titleCase(row.status ?? 'posted')}</Badge>{row.reversal_reason ? <span className="table-subtext">{row.reversal_reason}</span> : null}</td><td>{canWrite && <ActionMenu><Button variant="ghost" size="small" icon={Pencil} disabled={row.status === 'reversed'} onClick={() => onEdit(row)}>Edit</Button><Button variant="ghost" size="small" icon={RotateCcw} disabled={row.status === 'reversed'} onClick={() => onReverse(row)}>Reverse</Button></ActionMenu>}</td></tr> })}</tbody></table></TableWrap><Pagination page={query.data?.page ?? page} pages={query.data?.pages ?? 0} total={query.data?.total ?? 0} onChange={setPage} /></> : <EmptyState message="No conversion batches match the current search." />}</Card>
 }
 
 function RateList({ canWrite, query, search, setSearch, page, setPage, onAdd, onEdit, onReverse }: { canWrite: boolean; query: ReturnType<typeof useQuery<Page<PieceworkRate>>>; search: string; setSearch: (value: string) => void; page: number; setPage: (value: number) => void; onAdd: () => void; onEdit: (record: PieceworkRate) => void; onReverse: (record: PieceworkRate) => void }) {
@@ -613,7 +616,7 @@ function ConversionDialog({ company, open, record, mutation, onClose }: { compan
               {types.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </Select>
           </Field>
-          <MachineSelect company={company} conversion value={form.watch('machine_id')} change={id=>form.setValue('machine_id',id)}/>
+          <MachineSelect company={company} conversion value={form.watch('machine_id')} error={form.formState.errors.machine_id?.message} change={id=>form.setValue('machine_id',id,{shouldValidate:true})}/>
           <Field label="Conversion date"  required><Input type="date" {...form.register('conversion_date')} /></Field>
           <Field label="Input kg" required error={form.formState.errors.input_kg?.message} hint={availableInputKg != null ? `${quantity(availableInputKg)} kg available for this entry; a lower quantity is allowed.` : undefined}><Input aria-label="Input kg" type="number" min="0.000001" max={availableInputKg} step="0.001" {...form.register('input_kg')} /></Field>
           <Field label="Chip stock name" required className="field--span-2" error={form.formState.errors.chip_name?.message}><Input {...form.register('chip_name')} readOnly /></Field>
@@ -677,7 +680,7 @@ function ProductionDialog({ company, open, record, initialProduct, mutation, onC
         <h3 className="field--span-3">Production information</h3>
         <Field label="Production date" required><Input type="date" {...form.register('production_date')} /></Field>
         <Field label="Shift"><Select {...form.register('shift')}><option value="">Select shift</option><option value="Day">Day shift</option><option value="Night">Night shift</option></Select></Field>
-        <MachineSelect company={company} value={form.watch('machine_id')} change={id=>form.setValue('machine_id',id)}/>
+        <MachineSelect company={company} value={form.watch('machine_id')} error={form.formState.errors.machine_id?.message} change={id=>form.setValue('machine_id',id,{shouldValidate:true})}/>
         <RemoteSelect<Employee> label="Operator" endpoint="/employees" queryKey="production-operator" query={{ status: 'active' }} value={form.watch('operator_employee_id')} onChange={(value) => form.setValue('operator_employee_id', value, { shouldValidate: true })} optionValue={(employee) => employee.id} optionLabel={(employee) => `${employee.name} · ${employee.employee_no ?? 'No ID'}`} required error={form.formState.errors.operator_employee_id?.message} selectedLabel={record?.operator?.name} />
         <Field label="Working hours"><Input type="number" min="0" step="0.25" {...form.register('working_hours')} /></Field>
         <OverheadCostField inputId="production-overhead-cost"><Input id="production-overhead-cost" type="number" min="0" step="0.01" {...form.register('overhead_cost')} /></OverheadCostField>
@@ -686,8 +689,9 @@ function ProductionDialog({ company, open, record, initialProduct, mutation, onC
           key={record?.id ?? initialProduct?.id ?? 'empty'}
           company={company}
           id={form.watch('finished_item_id')}
+          error={form.formState.errors.finished_item_id?.message}
           select={(item) => {
-            form.setValue('finished_item_id', item?.id ?? '')
+            form.setValue('finished_item_id', item?.id ?? '', {shouldValidate: !!item})
             form.setValue('finished_item_name', item?.name ?? '')
             form.setValue('product_type', item?.product_type ?? '')
             form.setValue('product_category', item?.product_category ?? '')

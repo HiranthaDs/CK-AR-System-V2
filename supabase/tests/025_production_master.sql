@@ -119,7 +119,7 @@ begin
     if sqlerrm not like 'Machine unavailable%' then raise; end if;
   end;
   receipt:=public.erp_execute('production.post',payload,'run-'||actor);
-  assert exists(select from machine_postings where machine_id=fixture_machine and quantity=50);
+  assert exists(select from machine_postings where machine_id=fixture_machine and quantity=50 and input_kg=10);
   assert exists(select from production_runs where id=(receipt->>'id')::uuid and machine=previous_name and selling_price_snapshot=78.50);
   assert (select quantity_on_hand=90 from company_inventory_balances where company_id=company and item_id=material);
   assert (select quantity_on_hand=50 from company_inventory_balances where company_id=company and item_id=fixture_product);
@@ -128,6 +128,7 @@ begin
     'correction-'||actor);
   assert (select quantity_on_hand=92 from company_inventory_balances where company_id=company and item_id=material);
   assert (select count(*)=2 from production_runs where machine_id=fixture_machine and machine=previous_name);
+  assert (select batches=1 and input_kg=8 and output=50 from machine_output_yearly where machine_id=fixture_machine and activity='Production');
   perform public.erp_execute('machine.save',jsonb_build_object('company_id',company,'machine_id',fixture_machine,
     'name','Renamed '||actor,'kind','Injection Molding Machine','category','Production','location','Block B','status','Inactive'),'stop-'||actor);
   assert exists(select from production_runs where id=(receipt->>'id')::uuid and machine=previous_name);

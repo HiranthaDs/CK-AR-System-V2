@@ -40,3 +40,14 @@ describe('Supabase error mapping', () => {
     ])
   })
 })
+
+it.each([
+  ['production_options', 'id.desc', 'id.desc'],
+  ['machine_output_yearly', 'year_start.desc', 'year_start.desc,machine_id.desc'],
+])('allows and scopes %s with stable pagination', (source, order, expected) => {
+  gateway.assertSource(source)
+  expect(gateway.stableOrder(source, order).stable).toBe(expected)
+  expect(gateway.scopeFilters(source, 'ck', [])).toEqual([
+    expect.objectContaining({ column: 'company_id', operator: 'eq', value: 'ck' }),
+  ])
+})

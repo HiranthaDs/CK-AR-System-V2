@@ -9,6 +9,8 @@ GET /employees/:employee_id/production-activity
 GET /employees/:employee_id/period
 POST /employee-absences
 GET /machine-postings
+GET /production-machine-output
+GET /conversion-machine-output
 GET /production-options
 GET /machines
 GET /machine-events
@@ -376,4 +378,25 @@ describe('employee period and attendance access',()=>{
     await route.handler(ctx)
     expect(selectPage.mock.calls[1][1].select).toBe('*')
   })
+})
+
+it.each([
+  ['conversion', 'inventory.read', 'Conversion'],
+  ['production', 'production.read', 'Production'],
+])('restricts %s machine totals to the requested company, period and operation', async (path, permission, activity) => {
+  const { route } = matchRoute('GET', '/' + path + '-machine-output')
+  const selectPage = vi.fn().mockResolvedValue({ items: [] })
+  const principal = { companyId: 'ck', permissions: [permission] }
+  authorize(principal, route)
+  await route.handler({
+    principal, gateway: { selectPage }, config: { defaultPageSize: 50, maxPageSize: 100 },
+    query: new URLSearchParams({ from_date: '2026-01-01', to_date: '2026-12-31' }),
+  })
+  expect(selectPage).toHaveBeenCalledWith('machine_output_yearly', expect.objectContaining({
+    companyId: 'ck', filters: expect.arrayContaining([
+      expect.objectContaining({column: 'activity', value: activity}),
+      expect.objectContaining({column: 'year_start', operator: 'gte', value:'2026-01-01'}),
+      expect.objectContaining({column: 'year_start', operator: 'lte', value:'2026-12-31'}),
+    ]),
+  }))
 })

@@ -407,6 +407,8 @@ export interface ConversionWorker extends JsonRecord {
 }
 
 export interface Conversion extends JsonRecord {
+  machine?: string | null
+  machine_id?: Id | null
   id: Id
   reference_no: string
   conversion_date: string

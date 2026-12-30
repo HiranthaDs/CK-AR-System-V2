@@ -1205,6 +1205,19 @@ const machineCommand = z.object({
 const priority = z.enum(['Low', 'Normal', 'High', 'Critical'])
 const serviceDate = z.union([z.iso.date(),z.iso.datetime({local:true})])
 const listSpecs = [
+  ...['Production', 'Conversion'].map((activity) => [
+    'GET',
+    '/' + activity.toLowerCase() + '-machine-output',
+    [activity === 'Production' ? 'production.read' : 'inventory.read'],
+    {
+      source: 'machine_output_yearly',
+      allowed: ['year_start'],
+      defaultOrder: 'year_start',
+      dateColumn: 'year_start',
+      includeStatus: false,
+      extra: () => [f('activity', 'eq', activity)],
+    },
+  ]),
   ['GET','/employees/:employee_id/production-activity',['production.read'],{
     source:'employee_production_activity',
     allowed:['work_date'],defaultOrder:'work_date',dateColumn:'work_date',searchColumn:null,
