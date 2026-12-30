@@ -95,7 +95,7 @@ export function MachineSelect({
   const options = useOptions(company)
   const machines = useMaster<Machine>(company, '/machines')
   const available = machines.data?.filter(
-    (m) => m.status === 'Active' && eligible(options.data ?? [], m.category, m.kind, conversion),
+    (m) => m.status === 'Active' && m.operational_state !== 'Idle' && eligible(options.data ?? [], m.category, m.kind, conversion),
   ) ?? []
   const unavailable = !!value && machines.isSuccess && options.isSuccess &&
     !machines.isFetching && !options.isFetching && !available.some(machine => machine.id === value)
@@ -105,7 +105,7 @@ export function MachineSelect({
   const empty = machines.data && options.data && !available.length
   return (
     <Field label="Machine" required error={machines.error?.message ?? options.error?.message ?? (empty ? undefined : error)}
-      hint={empty ? 'No eligible machines. Check Master → Machines for ' + (conversion ? 'active Conversions machines.' : 'active Production injection molding machines.') : undefined}>
+      hint={empty ? 'No eligible machines. Start idle machines or check Master → Machines for ' + (conversion ? 'active Conversions machines.' : 'active Production injection molding machines.') : undefined}>
       <Select required value={value} onChange={(e) => change(e.target.value)}>
         <option value="">Select machine</option>
         {available

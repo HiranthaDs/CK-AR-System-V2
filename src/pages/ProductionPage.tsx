@@ -1,3 +1,4 @@
+import { allocationError } from '../../shared/conversionAllocations.js'
 import {useMaster} from '../lib/productionMaster'
 import {MasterNavigation} from '../components/MasterNavigation'
 import {MachineOutput} from '../components/MachineOutput'
@@ -90,6 +91,8 @@ const conversionSchema = z.object({
   overhead_cost: z.coerce.number().min(0),
   workers: z.array(workerSchema).min(1, 'Allocate at least one worker.'),
 }).superRefine((value, context) => {
+  const issue = allocationError(value.input_kg, value.workers)
+  if (issue) context.addIssue({ code: 'custom', path: ['workers'], message: issue })
   if (value.output_kg > value.input_kg * 1.02) {
     context.addIssue({ code: 'custom', message: 'Output may not exceed input by more than 2%.', path: ['output_kg'] })
   }
@@ -270,6 +273,9 @@ export function ProductionPage({company,year,permissions}: {company:string; year
       queryClient.invalidateQueries({ queryKey: ['lookup'] }),
       queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
       queryClient.invalidateQueries({ queryKey: ['open-earnings'] }),
+      queryClient.invalidateQueries({ queryKey: ['payroll-run'] }),
+      queryClient.invalidateQueries({ queryKey: ['employee-360'] }),
+      queryClient.invalidateQueries({ queryKey: ['employee-period'] }),
     ])
   }
 
@@ -517,6 +523,7 @@ function ConversionDialog({ company, open, record, mutation, onClose }: { compan
   const visibleRates = selectedTypeId
     ? effectiveRates.filter((rate) => rate.conversion_type_id === selectedTypeId || (!rate.conversion_type_id && rate.work_type === selectedType?.name))
     : effectiveRates
+  const allocationMessage = form.formState.errors.workers?.root?.message ?? form.formState.errors.workers?.message
   const labor = watched.workers.reduce((sum, worker) => sum + workerPay(worker), 0)
   const waste = numberValue(watched.input_kg) - numberValue(watched.output_kg)
   const availableInputKg = selectedBulk
@@ -637,8 +644,8 @@ function ConversionDialog({ company, open, record, mutation, onClose }: { compan
           {(typesQuery.isError || ratesQuery.isError) ? <SetupGuidance tone="warning" title="Some saved setup values are unavailable">Manual type, task, and rate entry remains available. Saved selections will return after the database request succeeds.</SetupGuidance> : null}
           {!ratesQuery.isLoading && !ratesQuery.isError && !effectiveRates.length ? <SetupGuidance title="No effective conversion rates for this date">Choose Manual in Rate source and enter the task and rate. Use Add rate on the Conversions page to save it for future entries.</SetupGuidance> : null}
         </div>
-        <SectionTitle title="Worker allocation & employee earnings" description="Choose Daily amount to enter the target kg and agreed pay separately. Each row creates one earning for this date." actions={<Button type="button" variant="secondary" size="small" icon={Plus} onClick={appendWorker}>Add worker</Button>} />
-        <InlineNotice tone="success" title="Ready for daily or monthly payroll">After posting, every amount below is available in Staff & payroll → Open earnings and can be included when settling that employee.</InlineNotice>
+        <SectionTitle title="Worker allocation & employee earnings" description="Split input kg between workers doing the same task. Enter a daily payment once per employee per day. Each row creates one earning for this date." actions={<Button type="button" variant="secondary" size="small" icon={Plus} onClick={appendWorker}>Add worker</Button>} />
+        <InlineNotice tone="success" title="Conversion earnings">After posting, check Open earnings. If Daily Work was saved earlier, review its production cover before verifying payroll.</InlineNotice>
         <TableWrap>
           <table className="entry-table">
             <thead><tr><th>Employee</th><th>Rate source</th><th>Task / earning</th><th className="numeric">Actual kg</th><th className="numeric">Rate / kg or daily target</th><th className="numeric">Income amount</th><th /></tr></thead>
@@ -666,7 +673,7 @@ function ConversionDialog({ company, open, record, mutation, onClose }: { compan
           </table>
         </TableWrap>
         {fields.fields.map((field, i) => form.formState.errors.workers?.[i] && <span key={field.id} role="alert" className="field__error">Worker {i + 1} · Check employee, task, quantity and pay.</span>)}
-        {form.formState.errors.workers?.message ? <span className="field__error" role="alert">{form.formState.errors.workers.message}</span> : null}
+        {allocationMessage ? <span className="field__error" role="alert">{allocationMessage}</span> : null}
       </form>
     </Dialog>
   )

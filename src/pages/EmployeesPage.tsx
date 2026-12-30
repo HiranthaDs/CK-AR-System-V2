@@ -3240,7 +3240,7 @@ function DailyWorkDialog({
     queryKey: ['open-earnings', company, employeeId, workDate, 'production'],
     queryFn: ({ signal }) => fetchStaffRows<OpenEarning>('/open-earnings', {
       employee_id: employeeId, from_date: workDate, to_date: workDate,
-    }, signal),
+    }, signal, true),
     enabled: open && !!employeeId && !!workDate && canReadCompensation && choice === 'present',
     select: rows => rows.filter(row => row.work_date === workDate && row.employee_id === employeeId &&
       ['conversion_worker','conversion_piecework'].includes(row.source_type)),
@@ -3410,7 +3410,8 @@ function DailyWorkDialog({
     : productionTotal + (otOnly ? 0 : targetAmount) + (otPay?.amount ?? 0) + fullOtTarget + (allowExtra ? allowance : 0)
   const targetMoney = (value: number | undefined) => isAbsent ? money(0)
     : recordEmployeeQuery.isFetching ? 'Loading…' : recordEmployeeQuery.isError || value == null ? '—' : money(value)
-  const needsReason = modern && !!((canAdjustOt && adjustment) || record || (prefill && !prefill.punchIds) || (pair && !isAbsent && !linkedPair))
+  const reducedCover = canCover && cover < autoCover
+  const needsReason = reducedCover || modern && !!((canAdjustOt && adjustment) || record || (prefill && !prefill.punchIds) || (pair && !isAbsent && !linkedPair))
   function confirmReset() {
     const hasDraft = extras.length || manualHours || leaveDate || coverInput !== null ||
       form.getValues('attendance_reason') || editedTimes.current.in || editedTimes.current.out || editedTimes.current.shift
@@ -3752,7 +3753,7 @@ function DailyWorkDialog({
               </div>
             </details>
           </>}
-          {needsReason && (!showManual || !adjustment) && <Field label="Reason for correction" required error={form.formState.errors.attendance_reason?.message}>
+          {needsReason && (!showManual || !adjustment) && <Field label={reducedCover ? 'Reason for reduced production cover' : 'Reason for correction'} required error={form.formState.errors.attendance_reason?.message}>
             <Input maxLength={500} {...form.register('attendance_reason')} />
           </Field>}
           {attendanceRecord?.target_pending && <Card><strong>Daily target review required</strong><p>Enter the actual performance percentage and save the correction.</p></Card>}

@@ -82,7 +82,9 @@ describe('production conversions', () => {
       const items = path === '/production-options' ? [
         {field:'machine_category', label:'Conversions', active:true},
         {field:'machine_type', parent:'Conversions', label:'Grinder Machine', active:true, conversion:true},
-      ] : path === '/machines' ? [{id:bulkId,category:'Conversions',kind:'Grinder Machine',name:'Grinder',location:'A',status:'Active'}] : path === '/conversions' ? [conversion]
+      ] : path === '/machines' ? [
+        {id:workerId,category:'Conversions',kind:'Grinder Machine',name:'Idle grinder',location:'B',status:'Active',operational_state:'Idle'},
+        {id:bulkId,category:'Conversions',kind:'Grinder Machine',name:'Grinder',location:'A',status:'Active'}] : path === '/conversions' ? [conversion]
         : path === '/conversion-types' ? [
           { id: absTypeId, name: 'ABS Bulk to ABS Chip', default_chip_name: 'ABS Chip', status: 'active' },
           { id: hipsTypeId, name: 'HIPS Bulk to HIPS Chip', default_chip_name: 'HIPS Chip', status: 'active' },
@@ -156,6 +158,7 @@ describe('production conversions', () => {
     await user.type(within(dialog).getByRole('spinbutton', { name: 'Output kg' }), '80')
     await user.type(within(dialog).getByRole('spinbutton', { name: 'Worker quantity 1' }), '80')
     await user.selectOptions(within(dialog).getByRole('combobox',{name:'Machine'}),bulkId)
+    expect(within(dialog).queryByRole('option',{name:/Idle grinder/})).toBeNull()
     await user.click(within(dialog).getByRole('button', { name: 'Post conversion & earnings' }))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Input cannot exceed the available 90 kg.')
     expect(post).not.toHaveBeenCalled()
@@ -172,6 +175,14 @@ describe('production conversions', () => {
     await user.type(within(dialog).getByLabelText('Daily pay 1'), '1500')
     expect(within(dialog).getByText(/1,500.00/)).toBeInTheDocument()
     await user.selectOptions(within(dialog).getByRole('combobox',{name:'Machine'}),bulkId)
+    const kg = within(dialog).getByLabelText('Worker quantity 1')
+    await user.clear(kg)
+    await user.type(kg,'830')
+    await user.click(within(dialog).getByRole('button',{name:'Save correction'}))
+    expect(await within(dialog).findByText(/allocations for a task cannot exceed batch input/)).toBeVisible()
+    expect(patch).not.toHaveBeenCalled()
+    await user.clear(kg)
+    await user.type(kg,'80')
     await user.click(within(dialog).getByRole('button', { name: 'Save correction' }))
 
     await waitFor(() => expect(patch).toHaveBeenCalledWith(`/conversions/${conversionId}`, expect.objectContaining({

@@ -78,9 +78,24 @@ begin
     'payroll_date',d+2,'status','payable','overtime_ids',jsonb_build_array(saved),
     'earnings',jsonb_build_array(jsonb_build_object('type','monthly_salary','description','Basic salary',
     'quantity',1,'rate',60000,'amount',60000,'account_code','WAGES_EXPENSE')));
+  begin
+    perform public.erp_execute('payroll.preview',request,'missing-target-'||actor);
+    raise exception 'Incomplete payroll preview accepted';
+  exception when unique_violation then
+    if sqlerrm not like 'Include all unpaid daily targets%' then raise; end if;
+  end;
+  request:=request||jsonb_build_object('daily_target_ids',(select jsonb_agg(id) from daily_target_entries
+    where employee_id=staff and status='posted' and target_amount>0));
+  begin
+    perform public.erp_execute('payroll.preview',request-'overtime_ids','missing-ot-'||actor);
+    raise exception 'Incomplete overtime accepted';
+  exception when unique_violation then
+    if sqlerrm not like 'Include all open overtime%' then raise; end if;
+  end;
   preview:=public.erp_execute('payroll.preview',request,'preview-'||actor);
   -- 60,000 + 5,800 approved attendance + 2,600 separate OT. Regular targets are separately claimed.
-  if (preview#>>'{totals,net}')::numeric is distinct from 68400 then raise exception 'Wrong payroll %',preview; end if;
+  -- Include LKR 125 in regular targets alongside the original OT calculation.
+  if (preview#>>'{totals,net}')::numeric is distinct from 68400 + 125 then raise exception 'Wrong payroll %',preview; end if;
   perform public.erp_execute('payroll.post',request||jsonb_build_object('expected_totals',preview->'totals'),'post-'||actor);
 end $$;
 rollback;

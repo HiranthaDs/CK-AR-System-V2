@@ -1,3 +1,4 @@
+import { allocationError } from '../shared/conversionAllocations.js'
 import { z } from 'zod'
 import { validationError } from './errors.js'
 
@@ -279,6 +280,8 @@ const conversion = z
         code: 'custom',
         message: 'output_item_id or chip_name is required',
       })
+    const issue = allocationError(value.input_kg, value.workers)
+    if (issue) ctx.addIssue({ code: 'custom', path: ['workers'], message: issue })
     if (value.output_kg > value.input_kg * 1.02)
       ctx.addIssue({
         code: 'custom',

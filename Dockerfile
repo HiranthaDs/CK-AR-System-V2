@@ -6,6 +6,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY index.html Logo.png tsconfig*.json vite.config.ts eslint.config.js ./
 COPY src ./src
+COPY shared ./shared
 
 ARG VITE_SUPABASE_URL
 # This value is public and is bundled into browser assets by Vite.
@@ -34,6 +35,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY server ./server
+COPY shared ./shared
 COPY scripts/run-api.mjs scripts/hosted-collector.mjs scripts/attendance-collector.mjs scripts/attendance-recovery.mjs scripts/rs9n-profile-sync.mjs scripts/rs9n-protocol.mjs ./scripts/
 COPY --from=build /app/dist ./dist
 

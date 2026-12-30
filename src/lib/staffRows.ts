@@ -15,7 +15,8 @@ export async function fetchStaffRows<T>(
       if (result.page !== page || !Number.isInteger(result.pages) || !Number.isInteger(result.total))
         throw Error('Could not verify all pages. Refresh the report.')
       for (const item of result.items) {
-        const id = (item as { id?: string }).id
+        const row = item as { id?: string; source_id?: string; source_type?: string }
+        const id = row.id ?? (row.source_id && row.source_type + '/' + row.source_id)
         if (!id) continue
         if (ids.has(id)) throw Error('Duplicate records across pages. Refresh the report.')
         ids.add(id)

@@ -55,9 +55,18 @@ begin
   work:=jsonb_build_object('company_id',company,'employee_id',staff,'salary_month',to_char(d,'YYYY-MM'),
     'payroll_date',d+8,'status','payable','earnings',jsonb_build_array(jsonb_build_object('type','monthly_salary',
     'description','Basic salary','quantity',1,'rate',60000,'amount',60000,'account_code','WAGES_EXPENSE')));
+  begin
+    perform public.erp_execute('payroll.preview',work,'missing-target-'||actor);
+    raise exception 'Incomplete payroll preview accepted';
+  exception when unique_violation then
+    if sqlerrm not like 'Include all unpaid daily targets%' then raise; end if;
+  end;
+  work:=work||jsonb_build_object('daily_target_ids',(select jsonb_agg(id) from daily_target_entries
+    where employee_id=staff and status='posted' and target_amount>0));
   preview:=public.erp_execute('payroll.preview',work,'preview-'||staff);
   -- 19 OT hours at 350 + 25, plus the travel allowance, less one No Pay day.
-  if (preview#>>'{totals,net}')::numeric is distinct from 66275 then
+  -- Include LKR 325 in regular targets alongside the original OT calculation.
+  if (preview#>>'{totals,net}')::numeric is distinct from 66275 + 325 then
     raise exception 'Unexpected payroll %',preview;
   end if;
   perform public.erp_execute('payroll.post',work||jsonb_build_object('expected_totals',preview->'totals'),'post-'||staff);

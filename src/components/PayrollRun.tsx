@@ -61,6 +61,16 @@ export function PayrollRun({ company, month, onClose, onPosted, onIndividual }: 
     refetchOnWindowFocus: false, gcTime: 0,
   })
 
+  const unlisted = new Set<string>()
+  if (inputs.data) {
+    const { employees, work, ot, targets } = inputs.data
+    const active = new Set(employees.map(e => e.id))
+    for (const row of [...work, ...ot, ...targets]) {
+      if (!active.has(row.employee_id) && row.status !== 'reversed' && !row.claimed_payroll_id)
+        unlisted.add(row.employee_id)
+    }
+  }
+
   async function verify() {
     if (!inputs.isSuccess || inputs.isFetching || busy) return
     setVerifiedAt(undefined)
@@ -126,6 +136,7 @@ export function PayrollRun({ company, month, onClose, onPosted, onIndividual }: 
           {ready.length && chosen.length === ready.length ? 'Clear selection' : 'Select verified'}
         </Button>
       </div>
+      {unlisted.size > 0 && <p role="alert">{unlisted.size} employees outside the active list have work to review. Check their final pay separately before closing this month.</p>}
       {inputs.isLoading && <LoadingState />}
       {inputs.isError && <ErrorState error={inputs.error} onRetry={() => void inputs.refetch()} />}
       {error && <p role="alert">{error}</p>}

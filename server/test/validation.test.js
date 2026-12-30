@@ -74,6 +74,18 @@ describe('Node request validation', () => {
     }), /Too small|greater than zero/)
   })
 
+  it('checks repeated daily payments and caps kg per normalized task', () => {
+    const worker = { employee_id: ids.employee, task: 'Bulk grinding', quantity_kg: 60, daily_target_kg: 100, daily_pay: 1500 }
+    const batch = { machine_id: ids.product, conversion_date: '2026-12-20', source_item_id: ids.item, chip_name: 'ABS Chip', input_kg: 100, output_kg: 90 }
+    const save = workers => parse(schemas.conversion, { ...batch, workers })
+    expectValidation(() => save([worker, {...worker, task:'BULK   Grinding'}]), /same worker/)
+    expectValidation(() => save([worker, {...worker, task:'Sorting'}]), /one daily/)
+    expectValidation(() => save([{...worker,quantity_kg:830}]), /input kg/)
+    expectValidation(() => save([worker, {...worker,employee_id:ids.item}]), /input kg/)
+    expect(save([worker, {...worker,employee_id:ids.item,quantity_kg:40}]).workers).toHaveLength(2)
+    expect(save([worker, {...worker,employee_id:ids.item,task:'Sorting'}]).workers).toHaveLength(2)
+  })
+
   it('accepts a saved conversion rate and rejects unsafe output yield', () => {
     const value = parse(schemas.conversion, {
       machine_id: ids.product, conversion_date: '2026-09-21', source_item_id: ids.item, chip_name: 'PP chips',
