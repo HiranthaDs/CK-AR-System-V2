@@ -343,8 +343,8 @@ export function SalesPage() {
         close={() => setNewInvoice(false)}
         direct={() => { setNewInvoice(false); setEditingSale(null); setSaleOpen(true) }}
         invoice={id => { setNewInvoice(false); setInvoiceActionId(id) }} />}
-      <SaleDialog key={me.active_company_id+String(saleOpen)} open={saleOpen} record={editingSale} mutation={saleMutation} onClose={() => { setSaleOpen(false); setEditingSale(null) }} />
-      <QuotationDialog key={me.active_company_id+String(quotationOpen)} open={quotationOpen} record={editingQuotation} mutation={quotationMutation} onClose={() => { setQuotationOpen(false); setEditingQuotation(null) }} />
+      <SaleDialog key={me.active_company_id+String(saleOpen)+(editingSale?.id ?? 'new')} open={saleOpen} record={editingSale} mutation={saleMutation} onClose={() => { setSaleOpen(false); setEditingSale(null) }} />
+      <QuotationDialog key={me.active_company_id+String(quotationOpen)+(editingQuotation?.id ?? 'new')} open={quotationOpen} record={editingQuotation} mutation={quotationMutation} onClose={() => { setQuotationOpen(false); setEditingQuotation(null) }} />
       <QuotationActionsDialog quotationId={quotationActionId} onClose={() => setQuotationActionId(null)} />
       {selectedOrder&&<CustomerOrderDialog canVerify={canVerify} initial={profileSection} company={me.active_company_id} invoice={setInvoiceActionId} payment={setPaymentSale} canWrite={canWrite} key={selectedOrder.id} order={ordersQuery.data?.items.find(o=>o.id===selectedOrder.id)??selectedOrder} mutation={orderStatusMutation} printing={printingOrderId===selectedOrder.id} onPrint={order=>void printOrder(order)} onClose={()=>setSelectedOrder(null)}/>}
       <InvoiceActionsDialog saleId={invoiceActionId} onClose={() => setInvoiceActionId(null)} />
@@ -540,6 +540,7 @@ function QuotationDialog({ open, record, mutation, onClose }: {
   })
   const fields = useFieldArray({ control: form.control, name: 'items' })
   const items = useWatch({ control: form.control, name: 'items' })
+  const customerName = useWatch({ control: form.control, name: 'customer_name' })
   const total = items.reduce((sum, line) => sum + numberValue(line.quantity) * numberValue(line.unit_price) - numberValue(line.discount), 0)
   const submit = form.handleSubmit((body) => mutation.mutate({
     ...(record ? { id: record.id } : {}),
@@ -552,15 +553,13 @@ function QuotationDialog({ open, record, mutation, onClose }: {
     },
   }))
 
-  useEffect(() => setSelectedItems({}), [open, record?.id])
-
   return <Dialog open={open} title={record ? 'Edit quotation' : 'New quotation'} description="Select a produced item or enter a manual item. Prices, discounts, and totals recalculate immediately." size="wide" onClose={onClose} closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={onClose} disabled={mutation.isPending}>Cancel</Button><Button icon={FileText} loading={mutation.isPending} onClick={() => void submit()}>Save quotation</Button></>}>
     <form className="form-stack" onSubmit={(event) => void submit(event)}>
       <div className="form-grid form-grid--three">
         <Field label="Quotation No." hint="Generated automatically when saved."><Input value={record?.quotation_no ?? 'Automatic · QT-CKP-0001'} readOnly aria-label="Quotation No." /></Field>
         <Field label="Quotation date" required error={form.formState.errors.quotation_date?.message}><Input type="date" {...form.register('quotation_date')} /></Field>
         <Field label="Valid until" required error={form.formState.errors.valid_until?.message}><Input type="date" {...form.register('valid_until')} /></Field>
-        <Field label="Customer name" required error={form.formState.errors.customer_name?.message}><CustomerInput name="customer_name" value={form.watch('customer_name')} change={(name,customer)=>{
+        <Field label="Customer name" required error={form.formState.errors.customer_name?.message}><CustomerInput name="customer_name" value={customerName} change={(name,customer)=>{
  form.setValue('customer_name',name,{shouldValidate:true})
  if(customer||picked.current){form.setValue('customer_phone',customer?.phone??'');form.setValue('customer_email',customer?.email??'');form.setValue('customer_address',customer?.address??'')}
  picked.current=!!customer
@@ -716,18 +715,17 @@ function SaleDialog({ open, record, mutation, onClose }: {
   })
   const fields = useFieldArray({ control: form.control, name: 'items' })
   const items = useWatch({ control: form.control, name: 'items' })
+  const customerName = useWatch({ control: form.control, name: 'customer_name' })
+  const paymentMethod = useWatch({ control: form.control, name: 'payment_method' })
+  const amountPaid = useWatch({ control: form.control, name: 'amount_paid' })
   const total = items.reduce((sum, line) => sum + numberValue(line.quantity) * numberValue(line.unit_price) - numberValue(line.discount), 0)
   const requested=new Map<string,number>()
   for(const line of items) if(line.item_id) requested.set(line.item_id,(requested.get(line.item_id)??0)+numberValue(line.quantity))
   const blocked=!record && (stock.isError || stock.isLoading || [...requested].some(([id,n])=>Number(n.toFixed(6))>(ready.get(id)??0)))
-  const credit=['credit','accounts_receivable'].includes(form.watch('payment_method'))
+  const credit=['credit','accounts_receivable'].includes(paymentMethod)
   const submit = form.handleSubmit((body) => {
     if(!blocked) mutation.mutate({ id: record?.id, body: { ...body, invoice_no: record?.invoice_no } })
   })
-
-  useEffect(() => {
-    setSelectedItems({})
-  }, [open, record?.id])
 
   return (
     <Dialog open={open} title={record ? 'Correct invoice' : 'Direct sale · No order'} description="Availability, weighted COGS, and all journal lines are recalculated by the server." size="wide" onClose={onClose} closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={onClose} disabled={mutation.isPending}>Cancel</Button><Button icon={ShoppingCart} disabled={blocked} loading={mutation.isPending} onClick={() => void submit()}>Save invoice</Button></>}>
@@ -735,7 +733,7 @@ function SaleDialog({ open, record, mutation, onClose }: {
         <div className="form-grid form-grid--three">
           <Field label="Invoice number" hint="Generated by month when saved; the sequence resets each new month."><Input value={record?.invoice_no ?? 'Assigned when saved'} readOnly aria-label="Invoice number" /></Field>
           <Field label="Sale date" required error={form.formState.errors.sale_date?.message}><Input type="date" {...form.register('sale_date')} /></Field>
-          <Field label="Customer name" required error={form.formState.errors.customer_name?.message}><CustomerInput name="customer_name" value={form.watch('customer_name')} change={(name,customer)=>{
+          <Field label="Customer name" required error={form.formState.errors.customer_name?.message}><CustomerInput name="customer_name" value={customerName} change={(name,customer)=>{
  form.setValue('customer_name',name,{shouldValidate:true})
  if(customer||picked.current){form.setValue('customer_phone',customer?.phone??'');}
  picked.current=!!customer
@@ -798,7 +796,7 @@ function SaleDialog({ open, record, mutation, onClose }: {
         </div>
         {blocked&&<p role="alert">{stock.isLoading?'Checking packing…':stock.isError?'Cannot check packing. Reopen to retry.':'Quantity exceeds verified packed stock after reservations. Check Packing or reduce quantity.'}</p>}
         {!credit&&total>0&&<Button variant="secondary" type="button" onClick={()=>form.setValue('amount_paid',Number(total.toFixed(2)),{shouldValidate:true})}>Pay in full</Button>}
-        <div className="form-total"><span>Balance due</span><strong>{money(total-numberValue(form.watch('amount_paid')))}</strong></div>
+        <div className="form-total"><span>Balance due</span><strong>{money(total-numberValue(amountPaid))}</strong></div>
         <div className="form-total"><span>Invoice total</span><strong>{money(total)}</strong></div>
       </form>
     </Dialog>
