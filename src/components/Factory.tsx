@@ -244,9 +244,8 @@ export function FactoryPanel({
   initialProduct?: InventoryItem | null
 }) {
   const [action, setAction] = useState<Action>()
-  const [wasteTab, setWasteTab] = useState<'Sales' | 'Invoices' | 'Stock'>('Sales')
+  const [wasteTab, setWasteTab] = useState<'Sales' | 'Invoices'>('Sales')
   const [wasteRevision, setWasteRevision] = useState(0)
-  const showSales = area === 'waste' && readSales && wasteTab !== 'Stock'
   const [sortingRevision, setSortingRevision] = useState(0)
   const [inspection, setInspection] = useState('')
   const [search, setSearch] = useState('')
@@ -300,7 +299,7 @@ export function FactoryPanel({
                 ? 'Quality control'
                 : area === 'pellets'
                   ? 'Pellet inventory'
-                  : titles[mode]
+                  : area === 'waste' ? 'Waste stock' : titles[mode]
           }
           description={
             active || material || area === 'pack'
@@ -368,12 +367,7 @@ export function FactoryPanel({
               </table>
             </TableWrap>
           ))}
-        {area === 'waste' && readSales && (
-          <MasterNavigation label="Waste sales views" secondary items={['Sales', 'Invoices', 'Stock'] as const}
-            value={wasteTab} onChange={setWasteTab} />
-        )}
-        {showSales && <WasteSales key={wasteRevision} company={company} stock={list} write={write} invoices={wasteTab === 'Invoices'} />}
-        {(area === 'stores' || material) && !showSales && (
+        {(area === 'stores' || material) && (
           <>
             <div className="toolbar">
               <SearchBox placeholder="Material or category" value={search} onChange={setSearch} />
@@ -415,6 +409,14 @@ export function FactoryPanel({
           </>
         )}
       </Card>
+      {area === 'waste' && readSales && (
+        <Card>
+          <SectionTitle title="Waste sales history" description="Most recent sales first, including reversed invoices." />
+          <MasterNavigation label="Waste sales views" secondary items={['Sales', 'Invoices'] as const}
+            value={wasteTab} onChange={setWasteTab} />
+          <WasteSales key={wasteRevision} company={company} stock={list} write={write} invoices={wasteTab === 'Invoices'} />
+        </Card>
+      )}
       {area === 'sort' && <SortingHistory key={sortingRevision} company={company} stock={list} />}
       {area === 'stores' && (
         <Card>
