@@ -3,7 +3,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import type { UseMutationResult } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
-import { Boxes, Eye, Factory, ImagePlus, PackageOpen, Pencil, Trash2 } from 'lucide-react'
+import { Boxes, Component, Eye, Factory, ImagePlus, PackageOpen, Pencil, Trash2 } from 'lucide-react'
 import { z } from 'zod/v3'
 import { supabase } from '../lib/supabase'
 import { money, numberValue } from '../lib/format'
@@ -64,11 +64,13 @@ export function ProductDialog({
   open,
   record,
   mutation,
+  onMold,
   onClose,
 }: {
   company: string
   open: boolean
   record: InventoryItem | null
+  onMold?: (productId: string) => void
   mutation: UseMutationResult<MutationReceipt, Error, ProductMutationInput>
   onClose: () => void
 }) {
@@ -109,7 +111,7 @@ export function ProductDialog({
   )
 
   const currentImage = imagePreview || savedImageUrl
-  const submit = form.handleSubmit(async (values) => {
+  const submit = (addMold = false) => form.handleSubmit(async (values) => {
     setImageError(null)
     let uploaded: { path: string; url: string } | null = null
     let productSaved = false
@@ -122,8 +124,9 @@ export function ProductDialog({
         image_url: uploaded?.url ?? values.image_url,
         description: values.description.trim(),
       }
-      await mutation.mutateAsync({ ...(record ? { id: record.id } : {}), body })
+      const saved = await mutation.mutateAsync({ ...(record ? { id: record.id } : {}), body })
       productSaved = true
+      if (addMold && saved.id && values.is_active) onMold?.(saved.id)
       const oldPath = storagePath(record?.image_url)
       if (oldPath && record?.image_url !== body.image_url) {
         await supabase.storage.from('product-images').remove([oldPath])
@@ -147,13 +150,17 @@ export function ProductDialog({
           <Button variant="secondary" onClick={onClose} disabled={mutation.isPending}>
             Cancel
           </Button>
-          <Button icon={Boxes} loading={mutation.isPending} onClick={() => void submit()}>
+          {onMold && form.watch('is_active') && (
+            <Button variant="secondary" icon={Component} disabled={mutation.isPending || form.formState.isSubmitting}
+              onClick={() => void submit(true)()}>Save & add mold</Button>
+          )}
+          <Button icon={Boxes} loading={mutation.isPending} disabled={form.formState.isSubmitting} onClick={() => void submit()()}>
             Save product
           </Button>
         </>
       }
     >
-      <form className="product-editor" onSubmit={(event) => void submit(event)}>
+      <form className="product-editor" onSubmit={(event) => void submit()(event)}>
         <div className="product-editor__image">
           <div className="product-image-preview">
             {currentImage ? (
@@ -281,12 +288,14 @@ export function ProductCards({
   products,
   onEdit,
   onDelete,
+  onMold,
   onProduce,
 }: {
   canWrite?: boolean
   products: InventoryItem[]
   onEdit: (product: InventoryItem) => void
   onDelete: (product: InventoryItem) => void
+  onMold?: (productId: string) => void
   onProduce?: (product: InventoryItem) => void
 }) {
   const [detail, setDetail] = useState<InventoryItem>()
@@ -330,6 +339,9 @@ export function ProductCards({
                   </Button>
                   {canWrite && (
                     <>
+                      {onMold && product.is_active && (
+                        <Button variant="ghost" size="small" icon={Component} onClick={() => onMold(product.id)}>Add mold</Button>
+                      )}
                       {onProduce ? (
                         <Button
                           variant="ghost"

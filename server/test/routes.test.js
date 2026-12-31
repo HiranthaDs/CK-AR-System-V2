@@ -35,6 +35,13 @@ GET /machine-postings
 GET /production-machine-output
 GET /conversion-machine-output
 GET /production-options
+GET /molds
+GET /mold-catalog
+GET /production-plans
+POST /molds
+POST /molds/update
+POST /production-plans
+POST /production-plans/cancel
 GET /machines
 GET /machine-events
 GET /machine-activity
@@ -552,4 +559,27 @@ it('checks every operations permission and takes the owner company from the auth
   expect(rpcObject).not.toHaveBeenCalled()
   await load('2026-01-02')
   expect(rpcObject).toHaveBeenCalledWith('owner_operations',{p_company_id:'ck',p_from:'2026-01-01',p_to:'2026-01-02'},expect.any(Object),expect.any(String))
+})
+
+it('restricts mold and booking writes to production and rejects forged codes and invalid periods', async () => {
+  const principal = { companyId: 'ck', permissions: ['production.write'] }
+  const execute = vi.fn().mockResolvedValue({})
+  const product_id = '00000000-0000-4000-8000-000000000009'
+  const save = (path, body) => {
+    const { route } = matchRoute('POST', path)
+    expect(() => authorize({ permissions: ['production.read'] }, route)).toThrow()
+    authorize(principal, route)
+    return route.handler({ principal, body, params: {}, headers: { 'idempotency-key': 'mold-test' }, gateway: { execute } })
+  }
+  const mold = { product_id, status: 'Active', location: 'Block A', acquired_on: '2026-12-31', quantity: 2, notes: '' }
+  const plan = { product_id, machine_id: product_id, mold_id: product_id, units: 10, notes: '',
+    starts_at: '2026-12-31T08:00:00+05:30', ends_at: '2026-12-31T10:00:00+05:30' }
+  await expect(save('/molds', { ...mold, code: '24DS-M01' })).rejects.toMatchObject({ status: 422 })
+  await expect(save('/molds', { ...mold, quantity: 1.5 })).rejects.toMatchObject({ status: 422 })
+  await expect(save('/production-plans', { ...plan, starts_at: plan.ends_at })).rejects.toMatchObject({ status: 422 })
+  expect(execute).not.toHaveBeenCalled()
+  await save('/molds', mold)
+  await save('/production-plans', plan)
+  expect(execute).toHaveBeenCalledWith('mold.create', mold, 'mold-test', expect.objectContaining({ companyId: 'ck' }))
+  expect(execute).toHaveBeenCalledWith('plan.save', plan, 'mold-test', expect.objectContaining({ companyId: 'ck' }))
 })

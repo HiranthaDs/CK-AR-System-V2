@@ -1214,6 +1214,9 @@ const machineCommand = z.object({
 const priority = z.enum(['Low', 'Normal', 'High', 'Critical'])
 const serviceDate = z.union([z.iso.date(),z.iso.datetime({local:true})])
 const listSpecs = [
+  ['GET','/mold-catalog',['production.read'],{source:'mold_catalog',allowed:['product_name'],defaultOrder:'product_name',includeStatus:false}],
+  ['GET','/molds',['production.read'],{source:'molds',allowed:['code'],defaultOrder:'code'}],
+  ['GET','/production-plans',['production.read'],{source:'production_plans',allowed:['starts_at'],defaultOrder:'starts_at',includeStatus:false}],
   ['GET','/factory/crew',['production.read','inventory.read'],{any:true,source:'factory_crew',allowed:['name'],defaultOrder:'name'}],
   ['GET','/factory/labels',['production.read','inventory.read','sales.read'],{any:true,source:'factory_labels',allowed:['name'],defaultOrder:'name',includeStatus:false,}],
   ['GET','/factory/stores',['production.read','inventory.read','sales.read'],{any:true,source:'factory_stores',allowed:['name'],defaultOrder:'name',includeStatus:false,}],
@@ -1919,7 +1922,22 @@ const factoryEntry=z.discriminatedUnion('action',[
  z.strictObject({...storeBase,action:z.literal('pack'),product:z.uuid(),output:storeQty,method:z.string().trim().min(1).max(100),crew,revision:z.int().nonnegative(),total:storeQty}),
  z.strictObject({...storeBase,action:z.literal('material_sale'),source:z.uuid(),price:storeQty,customer:z.string().trim().min(1).max(160),method:z.enum(['cash','credit','bank_transfer','cheque','other']),paid:z.number().nonnegative()})
 ])
+const moldFields = {
+  acquired_on: z.iso.date(), status: z.enum(['Active','Maintenance','Damaged','Retired']),
+  location: z.string().trim().min(1).max(120), notes: z.string().max(2000),
+}
+const existingBooking = {id:z.uuid(),revision:z.int().nonnegative()}
+const planFields = {
+  machine_id:z.uuid(),product_id:z.uuid(),mold_id:z.uuid().optional(),
+  starts_at:z.iso.datetime({offset:true}),ends_at:z.iso.datetime({offset:true}),
+  units:z.int().positive().max(2147483647),notes:z.string().max(2000),
+}
 const mutations = [
+  ['POST','/molds',['production.write'],z.strictObject({...moldFields,product_id:z.uuid(),quantity:z.int().positive().max(1000)}),'mold.create','body',201],
+  ['POST','/molds/update',['production.write'],z.strictObject({...moldFields,...existingBooking}),'mold.update','body',200],
+  ['POST','/production-plans',['production.write'],z.union([z.strictObject(planFields),z.strictObject({...planFields,...existingBooking})])
+    .refine(p=>Date.parse(p.starts_at)<Date.parse(p.ends_at), 'End time must follow start time'),'plan.save','body',200],
+  ['POST','/production-plans/cancel',['production.write'],z.strictObject(existingBooking),'plan.cancel','body',200],
   ['POST','/factory',['production.write','inventory.write','sales.write','system.admin'],factoryEntry,'factory.post','body',200,true],
   ['POST','/customer-orders',['sales.write'],z.strictObject({
     date:z.iso.date(),due:z.iso.date().optional(),customer:z.string().trim().min(1).max(160),phone:z.string().trim().min(1).max(40),

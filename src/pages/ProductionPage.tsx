@@ -1,3 +1,4 @@
+import { MoldMaster, ProductionPlans } from '../components/Molds'
 import { FactoryMaster, FactoryPanel } from '../components/Factory'
 import './inventory.css'
 import { allocationError } from '../../shared/conversionAllocations.js'
@@ -64,7 +65,7 @@ import {
   Textarea,
 } from '../components/UI'
 
-type ProductionTab = 'dashboard' | 'products' | 'purchases' | 'stores' | 'conversions' | 'qc' | 'runs'
+type ProductionTab = 'dashboard' | 'products' | 'purchases' | 'stores' | 'conversions' | 'qc' | 'plans' | 'runs'
 type ReverseTarget = { type: 'rm-purchases' | 'conversions' | 'piecework-rates' | 'production'; id: string; reference: string }
 
 const workerSchema = z.object({
@@ -179,11 +180,17 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
   const factory = useFactory(company)
   const staged = factory.data?.some(x=>x.kind==='Workflow')
   const [bulkTab,setBulkTab]=useState<'Purchases'|'Sorting'|'Waste sales'>('Purchases')
-  const masterTabs=['Products','Machines','RM types','Waste categories','Bulk RM rates','Rate master','Master Settings'] as const
+  const masterTabs=['Products','Machines','Molds','RM types','Waste categories','Bulk RM rates','Rate master','Master Settings'] as const
   const [master, setMaster] = useState<typeof masterTabs[number]>(initial==='machines'?'Machines':'Products')
+  const [moldProduct, setMoldProduct] = useState('')
+  function addMold(productId: string) {
+    setMoldProduct(productId)
+    setMaster('Molds')
+    changeSection('products')
+  }
   const [category, setCategory] = useState('')
   const [active, setActive] = useState('')
-  const [tab, setTab] = useState<ProductionTab>(initial==='stores'||initial==='qc'||initial==='runs'||initial==='conversions'||initial==='purchases'?initial:initial==='machines'?'products':'dashboard')
+  const [tab, setTab] = useState<ProductionTab>(initial==='plans'||initial==='stores'||initial==='qc'||initial==='runs'||initial==='conversions'||initial==='purchases'?initial:initial==='machines'?'products':'dashboard')
   function changeSection(value: ProductionTab) {
     setTab(value)
     setPage(1)
@@ -371,12 +378,13 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
   const machineView = tab === 'products' && master === 'Machines'
   return (
     <div className={inMaster ? 'page-stack production-master' : 'page-stack'}>
-      {inMaster ? <PageHeader title="Production & conversion" description="Manage products, machines and production settings." /> : <PageHeader eyebrow="Manufacturing operations" title="Production & conversion" description="Control the finished-product master, material procurement, conversion labor, piecework rates, and production." actions={production && <div className="row-actions"><Button variant="secondary" icon={Boxes} onClick={() => { setEditingProduct(null); setProductOpen(true) }}>Add New Product</Button>{tab !== 'runs' && <Button icon={Plus} onClick={() => openRun()}>Record production</Button>}</div>} />}
+      {inMaster ? <PageHeader title="Production & conversion" description="Manage products, machines, molds and production settings." /> : <PageHeader eyebrow="Manufacturing operations" title="Production & conversion" description="Control the finished-product master, material procurement, conversion labor, piecework rates, and production." actions={production && <div className="row-actions"><Button variant="secondary" icon={Boxes} onClick={() => { setEditingProduct(null); setProductOpen(true) }}>Add New Product</Button>{tab !== 'runs' && <Button icon={Plus} onClick={() => openRun()}>Record production</Button>}</div>} />}
       <Tabs value={tab} onChange={changeSection} ariaLabel="Production sections" items={[
         { value: 'dashboard', label: 'Dashboard', icon: Gauge },
         { value: 'purchases', label: 'Bulk RM', icon: PackagePlus },
         { value: 'conversions', label: 'Conversions', icon: Recycle },
         { value: 'stores', label: 'Stores', icon: Boxes },
+        { value: 'plans', label: 'Production plan', icon: CalendarDays },
         { value: 'runs', label: 'Production runs', icon: Factory },
         { value: 'qc', label: 'Quality Control', icon: Wrench },
         { value: 'products', label: 'Master', icon: Boxes },
@@ -392,6 +400,8 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
           onChange={value=>{setMaster(value);setPage(1);setSearch('')}}/>
       </>}
       {tab === 'products' && master === 'Master Settings' && <MasterSettings key={company} company={company} write={production} />}
+      {inMaster && master==='Molds' && <MoldMaster company={company} key={company} write={production} initialProduct={moldProduct} onDismiss={() => setMoldProduct('')} />}
+      {tab==='plans' && <ProductionPlans company={company} key={company+year} write={production} year={year} />}
       {machineView && <Machines key={company} company={company} write={production} admin={permissions.includes('system.admin')} />}
       {tab === 'products' && master === 'Products' && <>
         {catalogue.data && <div className="staff-summary attendance-summary">
@@ -412,7 +422,7 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
           <small role="status">{filtered.length} of {products.length} products</small>
         </div>
       </>}
-      {tab === 'products' && master === 'Products' ? <ProductList canWrite={production} query={productsQuery} hasFilters={hasFilters} page={page} setPage={setPage} onAdd={() => { setEditingProduct(null); setProductOpen(true) }} onEdit={(product) => { setEditingProduct(product); setProductOpen(true) }} onDelete={setDeletingProduct} onProduce={(product) => openRun(undefined, product)} /> : null}
+      {tab === 'products' && master === 'Products' ? <ProductList onMold={addMold} canWrite={production} query={productsQuery} hasFilters={hasFilters} page={page} setPage={setPage} onAdd={() => { setEditingProduct(null); setProductOpen(true) }} onEdit={(product) => { setEditingProduct(product); setProductOpen(true) }} onDelete={setDeletingProduct} onProduce={(product) => openRun(undefined, product)} /> : null}
       {inMaster && (master==='RM types'||master==='Waste categories') && <FactoryMaster key={master+company} company={company} kind={master==='RM types'?'RM':'Waste'} write={production} admin={permissions.includes('system.admin')}/>}
       {inMaster&&master==='Rate master'&&rates&&<Button onClick={()=>setConversionTypeOpen(true)}>Add conversion type</Button>}
       {tab==='purchases'&&<MasterNavigation label="Bulk RM" value={bulkTab} items={['Purchases','Sorting','Waste sales'] as const} onChange={setBulkTab}/>}
@@ -434,7 +444,7 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
       <ConversionDialog company={company} open={conversionOpen} record={editingConversion} mutation={conversionMutation} onClose={() => { setConversionOpen(false); setEditingConversion(null) }} />
       <ConversionTypeDialog open={conversionTypeOpen} record={null} onClose={() => setConversionTypeOpen(false)} />
       <PieceworkRateDialog open={rateOpen} record={editingRate} onClose={() => { setRateOpen(false); setEditingRate(null) }} />
-      {productOpen ? <ProductDialog company={company} open record={editingProduct} mutation={productMutation} onClose={() => { setProductOpen(false); setEditingProduct(null) }} /> : null}
+      {productOpen ? <ProductDialog onMold={addMold} company={company} open record={editingProduct} mutation={productMutation} onClose={() => { setProductOpen(false); setEditingProduct(null) }} /> : null}
       {runOpen && <ProductionDialog key={company} company={company} open record={editingRun} initialProduct={productionProduct} mutation={runMutation} onClose={() => { setRunOpen(false); setEditingRun(null); setProductionProduct(null) }} />}
       {deletingProduct && <DeleteProductDialog key={deletingProduct.id} product={deletingProduct} busy={deleteProductMutation.isPending} onCancel={() => setDeletingProduct(null)} onConfirm={() => deleteProductMutation.mutate(deletingProduct)} />}
       <ConfirmDialog open={Boolean(deactivatingBulkRate)} title="Deactivate this Bulk RM rate?" message={`${deactivatingBulkRate?.material_type ?? 'This rate'} will no longer be available for new purchases. Existing purchase and invoice values remain unchanged.`} destructive confirmLabel="Deactivate rate" busy={deactivateBulkRateMutation.isPending} onCancel={() => setDeactivatingBulkRate(null)} onConfirm={() => { if (deactivatingBulkRate) deactivateBulkRateMutation.mutate(deactivatingBulkRate) }} />
@@ -468,7 +478,7 @@ function ProductionDashboard({ summary, navigate }: { summary: ProductionSummary
   </div>
 }
 
-function ProductList({ canWrite, query, hasFilters, page, setPage, onAdd, onEdit, onDelete, onProduce }: {
+function ProductList({ onMold, canWrite, query, hasFilters, page, setPage, onAdd, onEdit, onDelete, onProduce }: {
   canWrite: boolean; query:{isLoading:boolean;isError:boolean;error:Error|null;refetch:()=>Promise<unknown>;data:Page<InventoryItem>|undefined}
   hasFilters: boolean
   page: number
@@ -476,13 +486,14 @@ function ProductList({ canWrite, query, hasFilters, page, setPage, onAdd, onEdit
   onAdd: () => void
   onEdit: (product: InventoryItem) => void
   onDelete: (product: InventoryItem) => void
+  onMold: (productId: string) => void
   onProduce: (product: InventoryItem) => void
 }) {
   const rows = query.data?.items ?? []
   return <Card>
     <SectionTitle title="Product catalogue" />
     {query.isLoading ? <LoadingState /> : query.isError ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : rows.length ? <>
-      <ProductCards canWrite={canWrite} products={rows} onEdit={onEdit} onDelete={onDelete} onProduce={onProduce} />
+      <ProductCards onMold={onMold} canWrite={canWrite} products={rows} onEdit={onEdit} onDelete={onDelete} onProduce={onProduce} />
       <Pagination page={query.data?.page ?? page} pages={query.data?.pages ?? 0} total={query.data?.total ?? 0} onChange={setPage} />
     </> : hasFilters ? <EmptyState message="No products match these filters." /> : <EmptyState message="No finished products have been saved yet." action={canWrite && <Button icon={Plus} onClick={onAdd}>Create first product</Button>} />}
   </Card>

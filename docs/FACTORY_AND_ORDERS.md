@@ -45,3 +45,14 @@ Apply `20261230224911_order_profiles.sql` after the owner dashboard migration an
 Open Sales → Orders and select the order. Under **Deliver & invoice**, check available quantities and select **Sell available stock**. Reduce quantities for a smaller delivery and check any unpacked units before releasing. Each delivery generates its own invoice linked to the same order. Use **Invoices & payments** to review receipts and record further payments.
 
 Sample order with 50 units requested and 30 available on [desktop](order-preview/profile.png) and [mobile](order-preview/mobile.png).
+
+## Molds and production planning
+
+Apply `20261231044232_production_molds.sql` after the order profile migration. The migration enables the PostgreSQL `btree_gist` extension for overlapping booking checks. Deploy the API and frontend together. Register the molds physically held by each company before scheduling injection molding.
+
+- Open **Production → Master → Molds** or use **Save & add mold** on an active product. Enter the number of physical copies that share the same location, acquisition date and status. Each receives a permanent code. The preview shows the next expected codes. Use the saved codes for labels if someone else adds molds at the same time.
+- Codes use the size and type initials. Products with matching prefixes share a sequence within that company. Product name changes update the displayed mold name while existing codes stay unchanged.
+- Open **Production plan → New plan**. Select a machine and period in Sri Lanka time. For injection molding, pick the product first to filter the molds or select a mold to fill in its product. The machine and mold can each have only one booking at a time. A new slot may start when the previous one ends.
+- If a tool or machine becomes unavailable, check **Needs review**. Edit the affected booking or cancel it to release the slot. Saving a plan reserves time only. Post actual output, stock and work through the existing production workflow.
+
+See the [mold list](mold-preview/molds.png), [add form](mold-preview/add.png) and production plan on [desktop](mold-preview/plan.png) and [mobile](mold-preview/plan-mobile.png).
