@@ -13,13 +13,13 @@ import {Machines, MachineSelect, ProductPicker} from '../components/MachineMaste
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
-import { useFieldArray, useForm } from 'react-hook-form'
+import { useFieldArray, useForm, useWatch } from 'react-hook-form'
 import {
   CircleCheck, CircleOff, ImageOff, Tags,
   AlertTriangle,
   Boxes,
   CalendarDays,
-  ChevronDown, ChevronRight,
+  ChevronDown,
   CircleHelp,
   Factory,
   Gauge,
@@ -399,7 +399,22 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
   const machineView = tab === 'products' && master === 'Machines'
   return (
     <div className={inMaster ? 'page-stack production-master' : 'page-stack'}>
-      {inMaster ? <PageHeader title="Production & conversion" description="Manage products, machines, molds and production settings." /> : <PageHeader eyebrow="Manufacturing operations" title="Production & conversion" description="Control the finished-product master, material procurement, conversion labor, piecework rates, and production." actions={production && <div className="row-actions"><Button variant="secondary" icon={Boxes} onClick={() => { setEditingProduct(null); setProductOpen(true) }}>Add New Product</Button>{tab !== 'runs' && <Button icon={Plus} onClick={() => openRun()}>Record production</Button>}</div>} />}
+      {inMaster ? <PageHeader title="Production & conversion" description="Manage products, machines, molds and production settings." /> : <PageHeader
+        eyebrow="Manufacturing operations"
+        title={tab === 'dashboard' ? 'Production Command Center' : 'Production & conversion'}
+        description={tab === 'dashboard'
+          ? 'Material flow, work queues and production readiness.'
+          : 'Control the finished-product master, material procurement, conversion labor, piecework rates, and production.'}
+        actions={tab === 'dashboard'
+          ? (inventory || production) && <div className="row-actions">
+            {inventory && <Button variant="secondary" icon={PackagePlus} onClick={() => openPurchase()}>Purchase RM</Button>}
+            {production && <Button icon={Plus} onClick={() => openRun()}>Record production</Button>}
+          </div>
+          : production && <div className="row-actions">
+            <Button variant="secondary" icon={Boxes} onClick={() => { setEditingProduct(null); setProductOpen(true) }}>Add New Product</Button>
+            {tab !== 'runs' && <Button icon={Plus} onClick={() => openRun()}>Record production</Button>}
+          </div>}
+      />}
       <Tabs value={tab} onChange={changeSection} ariaLabel="Production sections" items={[
         { value: 'dashboard', label: 'Dashboard', icon: Gauge },
         { value: 'purchases', label: 'Bulk RM', icon: PackagePlus },
@@ -411,7 +426,7 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
         { value: 'products', label: 'Master', icon: Boxes },
       ]} />
 
-      {tab === 'dashboard' ? summaryQuery.isLoading ? <LoadingState label="Calculating manufacturing position…" /> : summaryQuery.isError ? <ErrorState error={summaryQuery.error} onRetry={() => void summaryQuery.refetch()} /> : summaryQuery.data ? <ProductionDashboard summary={summaryQuery.data} navigate={changeSection} /> : null : null}
+      {tab === 'dashboard' ? summaryQuery.isLoading ? <LoadingState label="Calculating manufacturing position…" /> : summaryQuery.isError ? <ErrorState error={summaryQuery.error} onRetry={() => void summaryQuery.refetch()} /> : summaryQuery.data ? <ProductionDashboard summary={summaryQuery.data} /> : null : null}
       {inMaster && <>
         <header className="attendance-heading">
           <h2>Master</h2>
@@ -448,7 +463,24 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
       {inMaster&&master==='Rate master'&&rates&&<Button onClick={()=>setConversionTypeOpen(true)}>Add conversion type</Button>}
       {tab==='purchases'&&<MasterNavigation label="Bulk RM" value={bulkTab} items={['Purchases','Sorting','Waste sales'] as const} onChange={setBulkTab}/>}
       {tab==='purchases'&&bulkTab!=='Purchases'&&<FactoryPanel company={company} key={bulkTab+company} readSales={permissions.includes('sales.read')||permissions.includes('system.admin')} area={bulkTab==='Sorting'?'sort':'waste'} write={bulkTab==='Sorting'?production:permissions.includes('sales.write')||permissions.includes('system.admin')}/>}
-      {(tab==='stores'||tab==='qc'||tab==='dashboard')&&<FactoryPanel company={company} key={company+tab} area={tab==='dashboard'?'summary':tab} write={production}/>}
+      {(tab==='stores'||tab==='qc'||tab==='dashboard')&&<FactoryPanel
+        company={company}
+        key={company+tab}
+        area={tab==='dashboard'?'summary':tab}
+        write={production}
+        {...(tab === 'dashboard' ? { onNavigate: (section: 'sort' | 'qc' | 'machines') => {
+          if (section === 'sort') {
+            setBulkTab('Sorting')
+            changeSection('purchases')
+          } else if (section === 'qc') {
+            changeSection('qc')
+          } else {
+            setMaster('Machines')
+            changeSection('products')
+          }
+        } } : {})}
+      />}
+      {tab === 'dashboard' && summaryQuery.data && <ProductionActivity summary={summaryQuery.data} navigate={changeSection} />}
       {(tab==='runs'||tab==='conversions')&&factory.isError&&<ErrorState error={factory.error} onRetry={()=>void factory.refetch()}/>}
       {(tab==='runs'||tab==='conversions')&&staged===false&&permissions.includes('system.admin')&&<small>Using the original workflow. Configure staged production under Master → RM types.</small>}
       {staged&&(tab==='runs'||tab==='conversions')&&<FactoryPanel company={company} key={company+tab} area={tab==='runs'?'run':'process'} write={tab==='runs'?production:inventory} initialProduct={productionProduct}/>}
@@ -474,27 +506,36 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
   )
 }
 
-function ProductionDashboard({ summary, navigate }: { summary: ProductionSummary; navigate: (tab: ProductionTab) => void }) {
+function ProductionDashboard({ summary }: { summary: ProductionSummary }) {
+  return <div className="stats-grid stats-grid--four">
+    <StatCard label="Today's output" value={`${quantity(summary.today_output_quantity)} units`} hint={`${summary.today_runs} posted runs`} icon={Factory} tone="green" />
+    <StatCard label="Today's chip input" value={`${quantity(summary.today_input_kg)} kg`} icon={Scale} tone="blue" />
+    <StatCard label="Month production" value={`${quantity(summary.month_output_quantity)} units`} hint={`${summary.month_runs} posted runs`} icon={CalendarDays} tone="purple" />
+    <StatCard label="Live material value" value={money(numberValue(summary.bulk_value) + numberValue(summary.chip_value))} icon={Boxes} tone="amber" />
+  </div>
+}
+
+function ProductionActivity({ summary, navigate }: { summary: ProductionSummary; navigate: (tab: ProductionTab) => void }) {
   const chart = summary.recent_daily.map((row) => ({
     date: row.production_date.slice(5),
     output: numberValue(row.output_quantity),
   }))
   return <div className="page-stack">
-    <div className="stats-grid stats-grid--four">
-      <StatCard label="Today's output" value={`${quantity(summary.today_output_quantity)} units`} hint={`${summary.today_runs} posted runs`} icon={Factory} tone="green" />
-      <StatCard label="Today's chip input" value={`${quantity(summary.today_input_kg)} kg`} icon={Scale} tone="blue" />
-      <StatCard label="Month production" value={`${quantity(summary.month_output_quantity)} units`} hint={`${summary.month_runs} posted runs`} icon={CalendarDays} tone="purple" />
-      <StatCard label="Live material value" value={money(numberValue(summary.bulk_value) + numberValue(summary.chip_value))} icon={Boxes} tone="amber" />
-    </div>
-    <nav className="stock-flow" aria-label="Production workflow">
-      <button onClick={() => navigate('purchases')}><small>01 · Receive</small><strong>Bulk RM</strong><ChevronRight size={17} /></button>
-      <button onClick={() => navigate('conversions')}><small>02 · Bulk to chips</small><strong>Conversions</strong><ChevronRight size={17} /></button>
-      <button onClick={() => navigate('runs')}><small>03 · Chips to products</small><strong>Production runs</strong><ChevronRight size={17} /></button>
-      <button onClick={() => navigate('products')}><small>Products & machines</small><strong>Master</strong><ChevronRight size={17} /></button>
-    </nav>
     <div className="dashboard-grid">
       <Card className="chart-card"><SectionTitle title="Recent production" description="Finished units by production date" />{chart.length ? <div className="chart-frame"><ResponsiveContainer width="100%" height="100%"><BarChart data={chart}><CartesianGrid vertical={false} strokeDasharray="3 3" /><XAxis dataKey="date" /><YAxis /><Tooltip /><Bar dataKey="output" name="Output" fill="#2563eb" radius={[6, 6, 0, 0]} /></BarChart></ResponsiveContainer></div> : <EmptyState message="Production trends appear after runs are posted." />}</Card>
-      <Card><SectionTitle title="Current pipeline" description="Database-calculated totals across the complete catalogue" /><dl className="metric-list"><div><dt>Bulk materials</dt><dd>{summary.bulk_item_count}</dd></div><div><dt>Bulk value</dt><dd>{money(summary.bulk_value)}</dd></div><div><dt>Chip materials</dt><dd>{summary.chip_item_count}</dd></div><div><dt>Chip value</dt><dd>{money(summary.chip_value)}</dd></div></dl></Card>
+      <Card>
+        <SectionTitle title="Current pipeline" description="Database-calculated totals across the complete catalogue" />
+        <dl className="metric-list">
+          <div><dt>Bulk materials</dt><dd>{summary.bulk_item_count}</dd></div>
+          <div><dt>Bulk value</dt><dd>{money(summary.bulk_value)}</dd></div>
+          <div><dt>Chip materials</dt><dd>{summary.chip_item_count}</dd></div>
+          <div><dt>Chip value</dt><dd>{money(summary.chip_value)}</dd></div>
+        </dl>
+        <div className="production-activity-links">
+          <Button size="small" variant="secondary" onClick={() => navigate('conversions')}>View conversions</Button>
+          <Button size="small" variant="secondary" onClick={() => navigate('runs')}>View production runs</Button>
+        </div>
+      </Card>
     </div>
   </div>
 }
@@ -584,7 +625,7 @@ function ConversionDialog({ company, open, record, mutation, onClose }: { compan
       setSelectedBulk(undefined)
     }
   }, [open, record?.id]) // eslint-disable-line react-hooks/exhaustive-deps
-  const watched = form.watch()
+  const watched = useWatch({ control: form.control })
   const types = typesQuery.data ?? []
   const selectedTypeId = watched.conversion_type_id ?? ''
   const selectedType = types.find((item) => item.id === selectedTypeId)
@@ -765,7 +806,7 @@ function ConversionDialog({ company, open, record, mutation, onClose }: { compan
 function ProductionDialog({ company, open, record, initialProduct, mutation, onClose }: { company:string; open: boolean; record: ProductionRun | null; initialProduct: InventoryItem | null; mutation: ReturnType<typeof useMutation<MutationReceipt, Error, { id?: string; body: Record<string, unknown> }>>; onClose: () => void }) {
   const [selectedChip, setSelectedChip] = useState<InventoryPosition | undefined>()
   const form = useForm<ProductionValues>({ resolver: zodResolver(productionSchema), values: { id: record?.id, reference_no: record?.reference_no ?? '', production_date: record?.production_date ?? record?.date ?? localIsoDate(), shift: record?.shift === 'Day' || record?.shift === 'Night' ? record.shift : undefined, ...initialTimes(record), machine_id: recordValue<string>(record??{},'machine_id')??'', product_category: initialProduct?.product_category??String(record?.finished_item?.product_category??''), operator_employee_id: record?.operator_employee_id ?? '', chip_item_id: record?.chip_item_id ?? '', finished_item_id: record?.finished_item_id ?? initialProduct?.id ?? '', finished_item_name: record?.finished_item_name ?? record?.finished_item?.name ?? initialProduct?.name ?? record?.item_name ?? recordValue<string>(record ?? {}, 'output_item_name') ?? '', product_type: record?.finished_item?.product_type ?? initialProduct?.product_type ?? '', selling_price: numberValue(record?.finished_item?.selling_price ?? initialProduct?.selling_price), input_kg: numberValue(record?.input_kg ?? record?.raw_material_quantity_kg), output_quantity: numberValue(record?.output_quantity ?? record?.quantity ?? record?.qty), working_hours: numberValue(record?.working_hours), overhead_cost: numberValue(record?.overhead_cost), notes: record?.notes ?? '' } })
-  const watched = form.watch()
+  const watched = useWatch({ control: form.control })
   const updateHours = () => {
     const {start_time:start,end_time:end} = form.getValues()
     if(start && end) form.setValue('working_hours', productionHours(start,end), {shouldDirty:true,shouldValidate:true})

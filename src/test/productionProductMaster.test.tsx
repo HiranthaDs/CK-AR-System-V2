@@ -11,6 +11,43 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+it('renders live material queues and machine availability in the production command center', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    as_of: '2026-11-19', month: '2026-11', today_runs: 2, today_input_kg: 60,
+    today_output_quantity: 120, month_runs: 8, month_input_kg: 480,
+    month_output_quantity: 960, bulk_item_count: 1, chip_item_count: 1,
+    bulk_value: 5000, chip_value: 3000, recent_daily: [],
+  })
+  vi.spyOn(api, 'list').mockImplementation((path) => {
+    const items = path === '/factory/stores' ? [
+      { id: 'bulk-1', rm_id: 'rm-1', rm_type: 'ABS', store: 'Bulk RM', qty: 40 },
+    ] : path === '/factory/labels' ? [
+      { id: 'workflow', kind: 'Workflow', name: 'Staged production' },
+    ] : path === '/factory/qc' ? [
+      { id: 'inspection-1', reference_no: 'RUN-001', production_date: '2026-11-19', product: 'Frame stand', produced: 10, pending: 3, passed: 7, damaged: 0 },
+    ] : path === '/machines' ? [
+      { id: 'machine-1', name: 'Press 1', status: 'Active', operational_state: 'Operational' },
+      { id: 'machine-2', name: 'Press 2', status: 'Active', operational_state: 'Idle' },
+      { id: 'machine-3', name: 'Press 3', status: 'Under Repair', operational_state: 'Maintenance' },
+    ] : []
+    return Promise.resolve({ items, total: items.length, page: 1, page_size: 100, pages: items.length ? 1 : 0 })
+  })
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <ToastProvider><ProductionPage company="ck" year={2026} permissions={['production.write', 'inventory.write']} /></ToastProvider>
+    </QueryClientProvider>,
+  )
+
+  expect(await screen.findByRole('heading', { name: 'Production Command Center' })).toBeInTheDocument()
+  expect(await screen.findByText('Material flow')).toBeInTheDocument()
+  expect(screen.getByText('Work queue')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /Sort Bulk RM/ })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /Quality checks/ })).toHaveTextContent('3 pcs')
+  expect(screen.getByText('Machine availability')).toBeInTheDocument()
+  expect(screen.getByText('1 / 3 operational')).toBeInTheDocument()
+})
+
 describe('production Product Master selection', () => {
   it('uses shift and product dropdowns and fills the exact saved selling price', async () => {
     const user = userEvent.setup()

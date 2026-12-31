@@ -4,7 +4,7 @@ import { SortingReport, type SortRecord } from './SortingReport'
 import { productionHours, splitKilograms } from '../lib/productionInputs'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, ClipboardCheck, Cog, PackageSearch, Plus } from 'lucide-react'
 import { api, makeRequestId } from '../lib/api'
 import { useMaster, useFactory, type FactoryLabel as Label } from '../lib/productionMaster'
 import { BULK_RM_TYPES, useSavedFieldOptions, useRemoveSuggestion, normalizeSuggestion, mergeFieldOptions } from '../lib/fieldSuggestions'
@@ -32,6 +32,7 @@ import {
 import { useToast } from './Toast'
 import { CustomerInput, DocumentChoice } from './CustomerInput'
 import { MaterialFlow } from './MaterialFlow'
+import type { Machine } from '../lib/machineOperations'
 import './factory.css'
 
 type Store = {
@@ -242,12 +243,14 @@ export function FactoryPanel({
   write,
   initialProduct,
   readSales = true,
+  onNavigate,
 }: {
   readSales?: boolean
   company: string
   area: Action | 'stores' | 'summary' | 'pellets'
   write: boolean
   initialProduct?: InventoryItem | null
+  onNavigate?: (section: 'sort' | 'qc' | 'machines') => void
 }) {
   const [action, setAction] = useState<Action>()
   const [showHistory, setShowHistory] = useState(false)
@@ -263,7 +266,8 @@ export function FactoryPanel({
   const [store, setStore] = useState('')
   const [rm, setRm] = useState('')
   const stock = useMaster<Store>(company, '/factory/stores')
-  const qc = useMaster<Inspection>(company, '/factory/qc', area === 'qc')
+  const qc = useMaster<Inspection>(company, '/factory/qc', area === 'qc' || area === 'summary')
+  const machines = useMaster<Machine>(company, '/machines', area === 'summary')
   const labels = useFactory(company)
   const active = labels.data?.some((x) => x.kind === 'Workflow')
   const material = area === 'pellets' || area === 'pellet' || area === 'waste'
@@ -287,7 +291,61 @@ export function FactoryPanel({
   }
   if (stock.isError || labels.isError) return <ErrorState error={stock.error ?? labels.error} />
   if (!stock.data || !labels.data) return <LoadingState />
-  if (area === 'summary') return <MaterialFlow stock={list} active={!!active} />
+  if (area === 'summary') {
+    const bulkKg = list.filter((row) => row.store === 'Bulk RM').reduce((sum, row) => sum + Number(row.qty), 0)
+    const pendingQc = qc.data?.reduce((sum, row) => sum + Number(row.pending), 0) ?? 0
+    const machineRows = machines.data ?? []
+    const operational = machineRows.filter((machine) =>
+      machine.status === 'Active' && (!machine.operational_state || ['Operational', 'Unknown'].includes(machine.operational_state)),
+    ).length
+    const idle = machineRows.filter((machine) => machine.status === 'Active' && machine.operational_state === 'Idle').length
+    const unavailable = machineRows.length - operational - idle
+    return (
+      <div className="factory-command-grid">
+        <MaterialFlow stock={list} active={!!active} />
+        <aside className="factory-command-rail">
+          <Card>
+            <SectionTitle title="Work queue" description="Live stock and inspections requiring attention." />
+            <div className="factory-work-queue">
+              {bulkKg > 0 && (
+                <button type="button" className="factory-queue-item" onClick={() => onNavigate?.('sort')}>
+                  <PackageSearch size={18} />
+                  <span><strong>Sort Bulk RM</strong><small>Unprocessed material</small></span>
+                  <b>{kg(bulkKg)} <span aria-hidden="true">›</span></b>
+                </button>
+              )}
+              {qc.isLoading && <LoadingState label="Loading quality checks…" />}
+              {qc.isError && <ErrorState error={qc.error} />}
+              {qc.isSuccess && pendingQc > 0 && (
+                <button type="button" className="factory-queue-item" onClick={() => onNavigate?.('qc')}>
+                  <ClipboardCheck size={18} />
+                  <span><strong>Quality checks</strong><small>Items awaiting inspection</small></span>
+                  <b>{quantity(pendingQc, 0)} pcs <span aria-hidden="true">›</span></b>
+                </button>
+              )}
+              {qc.isSuccess && bulkKg <= 0 && pendingQc <= 0 && (
+                <p className="factory-queue-empty"><CheckCircle2 size={17} /> No open production queues.</p>
+              )}
+            </div>
+          </Card>
+          <Card>
+            <SectionTitle
+              title="Machine availability"
+              description={machines.isError ? 'Machine status could not be loaded.' : machines.isLoading ? 'Loading current status…' : `${operational} / ${machineRows.length} operational`}
+            />
+            {machines.isError ? <ErrorState error={machines.error} /> : machines.isLoading ? <LoadingState label="Loading machines…" /> : machineRows.length ? (
+              <div className="factory-machine-status">
+                <div><span><i className="factory-status-dot factory-status-dot--operational" /> Operational</span><strong>{operational}</strong></div>
+                <div><span><i className="factory-status-dot factory-status-dot--idle" /> Idle</span><strong>{idle}</strong></div>
+                <div><span><i className="factory-status-dot factory-status-dot--unavailable" /> Unavailable</span><strong>{unavailable}</strong></div>
+                <Button size="small" variant="secondary" icon={Cog} onClick={() => onNavigate?.('machines')}>Manage machines</Button>
+              </div>
+            ) : <p className="factory-queue-empty"><AlertTriangle size={17} /> No machines are registered.</p>}
+          </Card>
+        </aside>
+      </div>
+    )
+  }
   const mode = area === 'stores' ? 'opening' : area === 'pellets' ? 'pellet' : area
   return (
     <div className="page-stack">

@@ -201,7 +201,9 @@ POST /sales
 PATCH /sales/:sale_id
 DELETE /sales/:sale_id
 GET /sales/:sale_id/payments
+GET /sales/:sale_id/installments
 POST /sales/:sale_id/payments
+POST /sales/:sale_id/installments
 DELETE /sales/:sale_id/payments/:payment_id
 GET /payroll-outstanding
 GET /payroll

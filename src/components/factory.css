@@ -73,6 +73,97 @@ button.flow-node:hover {
   align-items: center;
   gap: 6px;
 }
+.factory-command-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(270px, 0.85fr);
+  align-items: start;
+  gap: 16px;
+}
+.factory-command-rail {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.factory-work-queue {
+  display: grid;
+  gap: 9px;
+}
+.factory-queue-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 11px;
+  color: var(--ink);
+  text-align: left;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.factory-queue-item:hover {
+  border-color: var(--primary);
+}
+.factory-queue-item > svg {
+  color: var(--primary);
+}
+.factory-queue-item > span {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+.factory-queue-item small,
+.factory-queue-empty {
+  color: var(--muted);
+  font-size: 12px;
+}
+.factory-queue-item > b {
+  text-align: right;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.factory-queue-item > b span {
+  color: var(--primary);
+  font-size: 18px;
+}
+.factory-queue-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 2px;
+}
+.factory-machine-status {
+  display: grid;
+  gap: 12px;
+}
+.factory-machine-status > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.factory-machine-status > div > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+.factory-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.factory-status-dot--operational { background: var(--success); }
+.factory-status-dot--idle { background: var(--subtle); }
+.factory-status-dot--unavailable { background: var(--danger); }
+.production-activity-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
 .flow-ready {
   background: #f0faf6;
   border-color: #c4ebdd;
@@ -117,6 +208,9 @@ button.flow-node:hover {
   text-align: right;
 }
 @media (max-width: 760px) {
+  .factory-command-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .factory-review {
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;

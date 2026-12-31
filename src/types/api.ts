@@ -964,6 +964,7 @@ export interface SaleLine extends JsonRecord {
 
 export interface Payment extends JsonRecord {
   id: Id
+  installment_id?: Id | null
   reference_no: string
   payment_date: string
   amount: Numeric
@@ -971,6 +972,17 @@ export interface Payment extends JsonRecord {
   notes?: string | null
   status?: string | null
   is_initial?: boolean
+}
+
+export interface SaleInstallment extends JsonRecord {
+  id: Id
+  sale_id: Id
+  installment_no: number
+  due_date: string
+  amount: Numeric
+  paid_amount: Numeric
+  balance_due: Numeric
+  status: 'pending' | 'partial' | 'paid'
 }
 
 export interface Sale extends JsonRecord {

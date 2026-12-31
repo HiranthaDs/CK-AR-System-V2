@@ -11,7 +11,7 @@ Production: [https://ck-sys-v3.vercel.app](https://ck-sys-v3.vercel.app)
 - Super-administrator account creation, activation/deactivation, and controlled removal
 - Raw-material purchasing, conversions, piecework, production, and finished stock
 - Product catalogue with Supabase Storage images and read-only WhatsApp enquiries at `/catalog/`
-- Quotations, invoices, partial receipts, balances, and server-calculated COGS
+- Quotations, invoices, partial receipts, installment schedules, balances, and server-calculated COGS
 - Employees, daily targets, overtime, payroll, paysheets, and settlements
 - Double-entry journals, warning-confirmed universal journals, ledger, financial reports, PDF Studio, immutable reversals, and audit history
 - Company-scoped destructive reset with explicit confirmation controls

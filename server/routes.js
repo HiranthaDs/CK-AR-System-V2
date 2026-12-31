@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { ApiError } from './errors.js'
 import { isUuid } from './gateway.js'
 import { parse, schemas } from './validation.js'
+import { customerOrderStatusesForBucket } from '../shared/customerOrderBuckets.js'
 
 const PAYROLL_SELECT =
   '*,payroll_details(*),payroll_payments(*),employee:employees!payrolls_employee_id_fkey(id,employee_no,name,nic,phone,address,epf_no,etf_ref,joined_date,job_role,employment_type,shift,pay_model,monthly_rate,daily_rate,ot_rate,monthly_incentive,bank_details,status)'
@@ -1639,6 +1640,13 @@ const listSpecs = [
       extra:ctx=>[
         ...(ctx.query.get('order_no')?[f('order_no','eq',ctx.query.get('order_no'))]:[]),
         ...(booleanQuery(ctx.query,'invoice_only',false)?[f('status','in','confirmed,in_progress,ready')]:[]),
+        ...(ctx.query.has('order_bucket')
+          ? (() => {
+              const statuses = customerOrderStatusesForBucket(ctx.query.get('order_bucket'))
+              if (!statuses) throw new ApiError(422, 'Invalid customer order status bucket', { code: 'request_validation_failed' })
+              return [f('status', 'in', statuses.join(','))]
+            })()
+          : []),
       ],
       allowed: ['created_at', 'order_no', 'customer_name', 'total_amount', 'status'],
       defaultOrder: 'created_at',
@@ -1699,6 +1707,18 @@ const listSpecs = [
       defaultOrder: 'payment_date',
       dateColumn: 'payment_date',
       searchColumn: 'reference_no',
+      extra: (ctx) => [f('sale_id', 'eq', requireUuid(ctx.params.sale_id, 'sale_id'))],
+    },
+  ],
+  [
+    'GET',
+    '/sales/:sale_id/installments',
+    ['sales.read'],
+    {
+      source: 'sale_installments',
+      allowed: ['installment_no', 'due_date'],
+      defaultOrder: 'installment_no',
+      includeStatus: false,
       extra: (ctx) => [f('sale_id', 'eq', requireUuid(ctx.params.sale_id, 'sale_id'))],
     },
   ],
@@ -2259,6 +2279,7 @@ const mutations = [
   ['PATCH', '/sales/:sale_id', ['sales.write'], schemas.sale, 'sale.replace', 'replace'],
   ['DELETE', '/sales/:sale_id', ['sales.write'], schemas.reverse, 'sale.reverse', 'reverse'],
   ['POST', '/sales/:sale_id/payments', ['sales.write'], schemas.salePayment, 'sale_payment.post', 'child', 201],
+  ['POST', '/sales/:sale_id/installments', ['sales.write'], schemas.saleInstallmentPlan, 'sale.installments.post', 'child', 201],
   [
     'DELETE',
     '/sales/:sale_id/payments/:payment_id',
