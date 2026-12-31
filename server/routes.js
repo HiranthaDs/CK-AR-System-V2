@@ -1598,7 +1598,10 @@ const listSpecs = [
     {
       source: 'customer_orders',
       select: CUSTOMER_ORDER_SELECT,
-      extra:ctx=>ctx.query.get('order_no')?[f('order_no','eq',ctx.query.get('order_no'))]:[],
+      extra:ctx=>[
+        ...(ctx.query.get('order_no')?[f('order_no','eq',ctx.query.get('order_no'))]:[]),
+        ...(booleanQuery(ctx.query,'invoice_only',false)?[f('status','in','confirmed,in_progress,ready')]:[]),
+      ],
       allowed: ['created_at', 'order_no', 'customer_name', 'total_amount', 'status'],
       defaultOrder: 'created_at',
       dateColumn: 'created_at',

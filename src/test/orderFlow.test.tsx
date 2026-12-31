@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
-import { NewOrder, OrderProfile } from '../components/OrderFlow'
+import { NewInvoice, NewOrder, OrderProfile } from '../components/OrderFlow'
 import { FactoryPanel } from '../components/Factory'
 import { api } from '../lib/api'
 import type { CustomerOrder } from '../types/api'
@@ -245,4 +245,115 @@ it('prefills only available units for the current order and supports a smaller r
       expect.any(String),
     ),
   )
+})
+
+const baseOrder = {
+  id: 'order-1',
+  order_no: '0001',
+  status: 'confirmed',
+  customer_name: 'Buyer A',
+  customer_phone: '0771234567',
+  order_date: '2025-01-01',
+  total_amount: 5000,
+}
+const orderLine = {
+  id: 1,
+  order_no: '0001',
+  status: 'in_progress',
+  item_id: 'A',
+  product_name: 'Clips',
+  ordered: 50,
+  outstanding: 50,
+  ready: 20,
+  reserved: 5,
+  unpacked: 5,
+  unit_price: 100,
+  verified: true,
+  reviewed: true,
+  revision: 4,
+}
+it('finds an open order across years and invoices only this shipment through the order endpoint', async () => {
+  const invoice = vi.fn()
+  const { user, post } = setup(
+    <NewInvoice company="ck" close={vi.fn()} direct={vi.fn()} invoice={invoice} />,
+    {
+      '/customer-orders': [baseOrder, { ...baseOrder, id: 'closed', order_no: '0002', status: 'completed' }],
+      '/customer-order-shortages': [
+        orderLine,
+        {
+          ...orderLine,
+          id: 2,
+          item_id: 'B',
+          product_name: 'Second item',
+          ready: 0,
+          reserved: 0,
+          unpacked: 0,
+        },
+      ],
+    },
+  )
+  await user.type(screen.getByRole('searchbox'), '#1')
+  await user.click(await screen.findByText('#0001'))
+  expect(api.list).toHaveBeenCalledWith(
+    '/customer-orders',
+    expect.objectContaining({ order_no: '0001', invoice_only: true }),
+    expect.anything(),
+  )
+  expect(api.list).toHaveBeenCalledWith(
+    '/customer-order-shortages',
+    expect.objectContaining({ order_no: '0001' }),
+    expect.anything(),
+  )
+  const qty = await screen.findByLabelText('Deliver units')
+  expect(qty).toHaveValue(30)
+  expect(screen.getByLabelText('Of which unpacked')).toHaveValue(5)
+  expect(screen.queryByRole('option', { name: /Second item/ })).toBeNull()
+  await user.clear(qty)
+  await user.type(qty, '20')
+  expect(screen.getByLabelText('Of which unpacked')).toHaveValue(0)
+  expect(screen.getByText(/30 left after delivery/)).toBeVisible()
+  await user.click(screen.getByText('Release & invoice'))
+  await waitFor(() => expect(invoice).toHaveBeenCalledWith('sale1'))
+  expect(post).toHaveBeenCalledTimes(1)
+  expect(post).toHaveBeenCalledWith(
+    '/order-deliveries',
+    expect.objectContaining({
+      order_id: 'order-1',
+      items: [{ item_id: 'A', qty: 20, unpacked: 0, revision: 4 }],
+    }),
+    expect.any(String),
+  )
+})
+it('rejects closed and mismatched orders and keeps direct sale a deliberate choice', async () => {
+  const direct = vi.fn()
+  const { user, post } = setup(
+    <NewInvoice company="ar" close={vi.fn()} direct={direct} invoice={vi.fn()} />,
+    {
+      '/customer-orders': [
+        baseOrder,
+        ...['pending', 'completed', 'cancelled'].map((status) => ({
+          ...baseOrder,
+          id: status,
+          status,
+          order_no: status,
+        })),
+      ],
+      '/customer-order-shortages': [{ ...orderLine, order_no: '0003' }],
+    },
+  )
+  await user.type(screen.getByRole('searchbox'), 'Buyer')
+  await screen.findByText('#0001')
+  expect(screen.getAllByText(/Choose →/)).toHaveLength(1)
+  expect(api.list).toHaveBeenCalledWith(
+    '/customer-orders',
+    expect.objectContaining({ q: 'Buyer', invoice_only: true }),
+    expect.anything(),
+  )
+  await user.click(screen.getByText('#0001'))
+  expect(await screen.findByText('Order unavailable')).toBeVisible()
+  expect(screen.queryByText('Release & invoice')).toBeNull()
+  await user.click(screen.getByText('Change order'))
+  await user.click(screen.getByText('Direct sale'))
+  expect(direct).toHaveBeenCalledOnce()
+  expect(post).not.toHaveBeenCalled()
 })

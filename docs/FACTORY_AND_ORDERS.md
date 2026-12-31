@@ -42,7 +42,9 @@ Sample screenshots show the [desktop work plan](owner-preview/work-plan.png), [m
 
 Apply `20261230224911_order_profiles.sql` after the owner dashboard migration and deploy the matching API and frontend. CK and AR each have their own order sequence. Existing numbers stay unchanged. New numbers use at least four digits and continue from 9999 to 10000. Use the company and order number together when looking up an order.
 
-Open Sales → Orders and select the order. Under **Deliver & invoice**, check available quantities and select **Sell available stock**. Reduce quantities for a smaller delivery and check any unpacked units before releasing. Each delivery generates its own invoice linked to the same order. Use **Invoices & payments** to review receipts and record further payments.
+In **Sales → New invoice**, [choose an order](order-preview/invoice-order.png) by customer name or order number. The picker includes confirmed, in-progress and ready orders for the current company, including previous years. Check the customer, PO and order number. Review the [delivery quantities](order-preview/invoice-delivery.png) and remove any lines that will ship later. **Release & invoice** creates one unpaid invoice and releases only the selected units. Use Receipts to collect full or partial payment. **Direct sale** creates an invoice without an order and leaves order balances unchanged.
+
+You can also open Sales → Orders and select the order. Under **Deliver & invoice**, check available quantities and select **Sell available stock**. Reduce quantities for a smaller delivery and check any unpacked units before releasing. Each delivery generates its own invoice linked to the same order. Use **Invoices & payments** to review receipts and record further payments.
 
 Sample order with 50 units requested and 30 available on [desktop](order-preview/profile.png) and [mobile](order-preview/mobile.png).
 

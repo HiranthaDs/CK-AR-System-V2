@@ -5,7 +5,7 @@ import { Plus, Trash2, Truck, ReceiptText, ClipboardList, Printer } from 'lucide
 import { api, makeRequestId } from '../lib/api'
 import { fetchStaffRows } from '../lib/staffRows'
 import { useMaster } from '../lib/productionMaster'
-import { localIsoDate, money, quantity, shortDate } from '../lib/format'
+import { localIsoDate, money, quantity, shortDate, titleCase } from '../lib/format'
 import type { CustomerOrder, Sale } from '../types/api'
 import { CustomerInput, DocumentChoice } from './CustomerInput'
 import { Dialog } from './Dialog'
@@ -17,6 +17,7 @@ import {
   InlineNotice,
   Input,
   LoadingState,
+  Pagination,
   Select,
   TableWrap,
   Textarea,
@@ -308,6 +309,199 @@ type Props = {
   invoice: (id: string) => void
   payment: (sale: Sale) => void
 }
+const canInvoice = (status: string) => ['confirmed', 'in_progress', 'ready'].includes(status)
+const canRelease = (p: Progress) =>
+  p.outstanding > 0 && p.reviewed && p.verified && (packed(p) > 0 || p.unpacked > 0)
+
+function useOrderProgress(company: string, order: CustomerOrder) {
+  return useQuery({
+    queryKey: ['fulfilment', company, 'order', order.id],
+    queryFn: ({ signal }) =>
+      fetchStaffRows<Progress>('/customer-order-shortages', { order_no: order.order_no }, signal, true),
+  })
+}
+
+export function NewInvoice({
+  company,
+  close,
+  direct,
+  invoice,
+}: Pick<Props, 'company' | 'invoice'> & { close: () => void; direct: () => void }) {
+  const [selected, select] = useState<CustomerOrder>()
+  const [search, setSearch] = useState('')
+  const [page, setPage] = useState(1)
+  const [busy, setBusy] = useState(false)
+  const term = search.trim()
+  const number = /^#?\d+$/.test(term)
+    ? term.replace(/^#/, '').padStart(4, '0')
+    : /^#?ORD-/i.test(term)
+      ? term.replace(/^#/, '').toUpperCase()
+      : ''
+  const orders = useQuery({
+    queryKey: ['customer-orders', company, 'invoice', term, page],
+    queryFn: ({ signal }) =>
+      api.list<CustomerOrder>(
+        '/customer-orders',
+        {
+          invoice_only: true,
+          page,
+          page_size: 8,
+          descending: true,
+          ...(number ? { order_no: number } : { q: term }),
+        },
+        signal,
+      ),
+    enabled: !selected,
+  })
+  const rows = orders.data?.items.filter((o) => canInvoice(o.status)) ?? []
+  return (
+    <Dialog
+      open
+      size="wide"
+      title={selected ? 'New invoice · Order #' + selected.order_no : 'New invoice'}
+      description={
+        selected
+          ? 'Check the quantities being delivered now. Prices come from this order.'
+          : 'Select an open order. For a sale without an order, choose Direct sale.'
+      }
+      onClose={close}
+      closeDisabled={busy}
+      footer={
+        <>
+          <Button variant="secondary" disabled={busy} onClick={close}>
+            Cancel
+          </Button>
+          {selected ? (
+            <Button variant="secondary" disabled={busy} onClick={() => select(undefined)}>
+              Change order
+            </Button>
+          ) : (
+            <Button variant="secondary" icon={ReceiptText} onClick={direct}>
+              Direct sale
+            </Button>
+          )}
+        </>
+      }
+    >
+      {selected ? (
+        <InvoiceDelivery
+          key={selected.id}
+          company={company}
+          order={selected}
+          invoice={invoice}
+          setBusy={setBusy}
+        />
+      ) : (
+        <div className="order-flow">
+          <Field label="Find an order">
+            <Input
+              type="search"
+              autoComplete="off"
+              maxLength={100}
+              placeholder="Order number or customer name"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value)
+                setPage(1)
+              }}
+            />
+          </Field>
+          {orders.isError ? (
+            <ErrorState error={orders.error} onRetry={() => void orders.refetch()} />
+          ) : orders.isPending ? (
+            <LoadingState label="Finding open orders…" />
+          ) : !rows.length ? (
+            <InlineNotice title="No matching open orders">
+              Check the number or name. Pending orders must be confirmed in Sales → Orders first.
+            </InlineNotice>
+          ) : (
+            <div className="invoice-orders">
+              {rows.map((o) => (
+                <button key={o.id} type="button" onClick={() => select(o)}>
+                  <span>
+                    <b>#{o.order_no}</b>
+                    <small>{shortDate(o.order_date || o.created_at)}</small>
+                  </span>
+                  <span>
+                    <b>{o.customer_name}</b>
+                    <small>
+                      {[o.customer_phone, o.customer_po && 'PO ' + o.customer_po].filter(Boolean).join(' · ')}
+                    </small>
+                  </span>
+                  <span>
+                    <b>{money(o.total_amount)}</b>
+                    <small>Order total · {titleCase(o.status)}</small>
+                  </span>
+                  <span>Choose →</span>
+                </button>
+              ))}
+              <Pagination
+                page={page}
+                pages={orders.data.pages}
+                total={orders.data.total}
+                onChange={setPage}
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </Dialog>
+  )
+}
+
+function InvoiceDelivery({
+  company,
+  order,
+  invoice,
+  setBusy,
+}: Pick<Props, 'company' | 'order' | 'invoice'> & { setBusy: (value: boolean) => void }) {
+  const progress = useOrderProgress(company, order)
+  if (progress.isError) return <ErrorState error={progress.error} onRetry={() => void progress.refetch()} />
+  if (!progress.data) return <LoadingState label="Checking delivery quantities…" />
+  const rows = progress.data
+  if (!rows.length || rows.some((p) => p.order_no !== order.order_no || !canInvoice(p.status)))
+    return <InlineNotice title="Order unavailable">Choose an open order to continue.</InlineNotice>
+  const available = rows.filter(canRelease)
+  const blocked = rows.filter((p) => p.outstanding > 0 && !canRelease(p))
+  return (
+    <div className="order-flow">
+      <div className="order-flow__bill">
+        <strong>
+          {order.customer_name} · {order.customer_phone}
+        </strong>
+        <span>
+          {[order.customer_address, order.customer_po && 'PO ' + order.customer_po, order.payment_terms]
+            .filter(Boolean)
+            .join(' · ')}
+        </span>
+      </div>
+      {blocked.length > 0 && (
+        <InlineNotice title="Items awaiting release">
+          {blocked
+            .map(
+              (p) =>
+                p.product_name +
+                ' · ' +
+                (!p.reviewed
+                  ? 'review earlier deliveries in Orders'
+                  : !p.verified
+                    ? 'verify stock in Packing'
+                    : 'out of stock'),
+            )
+            .join(' / ')}
+        </InlineNotice>
+      )}
+      {available.length ? (
+        <DeliveryForm expanded rows={available} order={order} invoice={invoice} setBusy={setBusy} />
+      ) : (
+        <InlineNotice title="Nothing to invoice">
+          No outstanding items have verified stock ready for release.
+        </InlineNotice>
+      )}
+    </div>
+  )
+}
+
 export function OrderProfile({
   company,
   order,
@@ -327,11 +521,7 @@ export function OrderProfile({
     action: 'reserve' | 'release' | 'review' | 'schedule'
   }>()
 
-  const progress = useQuery({
-    queryKey: ['fulfilment', company, 'order', order.id],
-    queryFn: ({ signal }) =>
-      fetchStaffRows<Progress>('/customer-order-shortages', { order_no: order.order_no }, signal, true),
-  })
+  const progress = useOrderProgress(company, order)
   const history = useQuery({
     queryKey: ['fulfilment', company, 'deliveries', order.id],
     queryFn: ({ signal }) =>
@@ -360,9 +550,9 @@ export function OrderProfile({
   const delivered = rows.reduce((s, p) => s + Number(p.fulfilled), 0)
   const reviewed = rows.length > 0 && rows.every((p) => p.reviewed)
   const pending = rows.filter((p) => p.outstanding > 0)
-  const eligible = pending.filter((p) => p.reviewed && p.verified && (packed(p) > 0 || p.unpacked > 0))
+  const eligible = pending.filter(canRelease)
   const status = rows[0]?.status ?? order.status
-  const open = ['confirmed', 'in_progress', 'ready'].includes(status)
+  const open = canInvoice(status)
   const tabs: ProfileSection[] = ['Overview', 'Deliver & invoice', 'Invoices & payments', 'Order details']
   const summary = section === 'Overview'
   const delivery = section === 'Deliver & invoice'
@@ -597,11 +787,13 @@ export function OrderProfile({
   )
 }
 function DeliveryForm({
+  setBusy,
   expanded,
   rows,
   order,
   invoice,
 }: {
+  setBusy?: (busy: boolean) => void
   expanded: boolean
   rows: Progress[]
   order: CustomerOrder
@@ -634,18 +826,22 @@ function DeliveryForm({
         onSubmit={(e) => {
           e.preventDefault()
           if (post.isPending) return
-          post.mutate({
-            order_id: order.id,
-            date: new FormData(e.currentTarget).get('date'),
-            confirm: true,
-            direct_confirmed: direct,
-            items: lines.map((l) => ({
-              item_id: l.item_id,
-              qty: +l.qty,
-              unpacked: +l.unpacked,
-              revision: product(l.item_id)?.revision,
-            })),
-          })
+          setBusy?.(true)
+          post.mutate(
+            {
+              order_id: order.id,
+              date: new FormData(e.currentTarget).get('date'),
+              confirm: true,
+              direct_confirmed: direct,
+              items: lines.map((l) => ({
+                item_id: l.item_id,
+                qty: +l.qty,
+                unpacked: +l.unpacked,
+                revision: product(l.item_id)?.revision,
+              })),
+            },
+            { onSettled: () => setBusy?.(false) },
+          )
         }}
       >
         <div className="form-total">
@@ -656,6 +852,10 @@ function DeliveryForm({
             Use all available stock
           </Button>
         </div>
+        <small>
+          This creates an unpaid invoice for this delivery only. Record full or partial payments under
+          Receipts.
+        </small>
         <Field label="Delivery date">
           <Input
             name="date"
@@ -681,8 +881,8 @@ function DeliveryForm({
                     const row = product(e.target.value)
                     update({
                       item_id: e.target.value,
-                      qty: row && packed(row) ? String(Math.min(row.outstanding, packed(row))) : '',
-                      unpacked: '0',
+                      qty: row ? String(Math.min(row.outstanding, packed(row) || row.unpacked)) : '',
+                      unpacked: row && !packed(row) ? String(Math.min(row.outstanding, row.unpacked)) : '0',
                     })
                   }}
                 >
@@ -703,7 +903,10 @@ function DeliveryForm({
                   min={1}
                   max={limit}
                   value={l.qty}
-                  onChange={(e) => update({ qty: e.target.value })}
+                  onChange={(e) => {
+                    const qty = e.target.value
+                    update({ qty, unpacked: String(p ? Math.max(0, Number(qty) - packed(p)) : 0) })
+                  }}
                 />
               </Field>
               <Field label="Of which unpacked">
@@ -727,7 +930,8 @@ function DeliveryForm({
               {p && (
                 <small>
                   {quantity(packed(p))} packed · {quantity(p.unpacked)} unpacked · {money(p.unit_price)} each
-                  · {quantity(Math.max(0, p.outstanding - Number(l.qty)))} left after delivery
+                  · {money(Number(l.qty) * Number(p.unit_price))} this line ·{' '}
+                  {quantity(Math.max(0, p.outstanding - Number(l.qty)))} left after delivery
                 </small>
               )}
             </section>

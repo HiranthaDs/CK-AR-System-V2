@@ -584,3 +584,17 @@ it('restricts mold and booking writes to production and rejects forged codes and
   expect(execute).toHaveBeenCalledWith('mold.create', mold, 'mold-test', expect.objectContaining({ companyId: 'ck' }))
   expect(execute).toHaveBeenCalledWith('plan.save', plan, 'mold-test', expect.objectContaining({ companyId: 'ck' }))
 })
+
+it('restricts invoice searches to open orders in the selected company without affecting the order list', async () => {
+  const {route}=matchRoute('GET','/customer-orders')
+  const principal={companyId:'ar',permissions:['sales.read']}
+  const selectPage=vi.fn().mockResolvedValue({items:[]})
+  const load=query=>route.handler({principal,query:new URLSearchParams(query),config:{defaultPageSize:30,maxPageSize:100},gateway:{selectPage}})
+  await load({order_no:'0001',invoice_only:'true'})
+  expect(selectPage).toHaveBeenLastCalledWith('customer_orders',expect.objectContaining({companyId:'ar',filters:expect.arrayContaining([
+    expect.objectContaining({column:'order_no',value:'0001'}),
+    expect.objectContaining({column:'status',operator:'in',value:'confirmed,in_progress,ready'}),
+  ])}))
+  await load({})
+  expect(selectPage).toHaveBeenLastCalledWith('customer_orders',expect.objectContaining({filters:[]}))
+})

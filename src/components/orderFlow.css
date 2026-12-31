@@ -142,3 +142,34 @@
 .order-profile .employee-profile-hero p {
   overflow-wrap: anywhere;
 }
+
+.invoice-orders > button {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr 1.4fr auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 14px;
+  font: inherit;
+  font-size: .9rem;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.invoice-orders > button + button { margin-top: 8px; }
+.invoice-orders > button:is(:hover, :focus-visible) {
+  background: var(--surface-soft);
+  border-color: var(--primary);
+}
+.invoice-orders > button span { min-width: 0; overflow-wrap: anywhere; }
+.invoice-orders > button small { display: block; color: var(--muted); margin-top: 4px; }
+.invoice-orders > button span:last-child { color: var(--primary); font-weight: 700; }
+.invoice-orders > button span:nth-child(3) { text-align: right; }
+@media (max-width: 680px) {
+  .invoice-orders > button { grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
+  .invoice-orders > button span:nth-child(3) { text-align: left; }
+  .order-flow__release .form-total { flex-wrap: wrap; gap: 10px; }
+}
