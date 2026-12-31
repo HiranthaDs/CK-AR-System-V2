@@ -1,6 +1,12 @@
 /* global document, location, window, history, URL, fetch, AbortSignal, setInterval */
 import { enquiry, whatsapp } from './enquiry.js'
 
+// Render hosts the static site separately. Its SPA rewrite returns HTML for /api/*.
+const apiBase = (import.meta.env.VITE_API_URL || '/api/v1').trim().replace(/\/$/, '')
+const catalogUrl = location.hostname === 'ck-ar-system-v2.onrender.com' && apiBase === '/api/v1'
+  ? 'https://ck-ar-system-v2-api.onrender.com/api/v1/public/catalog'
+  : apiBase + '/public/catalog'
+
 const find = (selector) => document.querySelector(selector)
 const search = find('input')
 const dialog = find('dialog')
@@ -226,10 +232,10 @@ async function refresh() {
   find('#retry').hidden = true
   if (!ready) status.textContent = 'Loading products…'
   try {
-    const response = await fetch('/api/v1/public/catalog', {
+    const response = await fetch(catalogUrl, {
       cache: 'no-store',
       credentials: 'omit',
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(60000),
     })
     if (!response.ok) throw new Error()
     const data = await response.json()
