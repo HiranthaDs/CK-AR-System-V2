@@ -90,6 +90,9 @@ export type AttendanceSummary = {
     available: number | null
     late: number
     eligible: number
+    grace?: number | null
+    paid_short?: number | null
+    unpaid_short?: number | null
     deductible: number
     covering_for: string | null
     covered_on: string | null
@@ -1012,7 +1015,9 @@ export function LateRegister({ report }: { report: AttendanceSummary }) {
           .map((d) => (
             <tr key={d.date}>
               <td>{shortDate(d.date)}</td>
-              <td>{formatDuration(d.late)}</td>
+              <td>{formatDuration(d.late)}
+                {d.grace != null && <small className="table-subtext">Grace {d.grace} min · Paid leave {d.paid_short} min · Unpaid {d.unpaid_short} min</small>}
+              </td>
               <td>{d.eligible == null ? '—' : formatDuration(d.eligible)}</td>
               <td>{formatDuration(d.consumed)}</td>
               <td>{formatDuration(d.available)}</td>

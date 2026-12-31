@@ -53,6 +53,11 @@ export function AttendanceReview({ row, onClose }: { row: AttendanceDay; onClose
         </Card>}
         <Card><span>Calculated deduction</span><strong>{money(row.calculated_deduction)}</strong></Card>
         {row.departure_status && <Card><span>Departure</span><strong>{row.departure_status.replaceAll('_',' ')}</strong></Card>}
+        {row.leave_impact && <Card><span>Short leave & grace</span>
+          <strong>{row.leave_impact.paid} min paid · {row.leave_impact.unpaid} min unpaid</strong>
+          <small>Raw late {row.late_minutes} min · Leave {row.leave_impact.late_leave} min · Grace {row.leave_impact.grace} min · Before monthly allowance {row.leave_impact.eligible} min</small>
+          {row.leave_impact.unpaid > 0 && <small>Unpaid leave included in calculation · {money(row.leave_impact.unpaid_amount)}</small>}
+        </Card>}
         {row.late_allowance_used != null && <Card><span>Monthly late allowance</span><strong>{formatDuration(row.late_allowance_used)} used · {formatDuration(row.late_allowance_remaining)} left</strong></Card>}
         <Card><span>Current deduction</span><strong>{money(row.deduction)}</strong></Card>
       </div>

@@ -1948,6 +1948,9 @@ const mutations = [
     order_id:z.uuid(),date:z.iso.date(),confirm:z.literal(true),direct_confirmed:z.boolean(),
     items:z.array(z.strictObject({item_id:z.uuid(),qty:z.int().positive(),unpacked:z.int().nonnegative(),revision:z.int().positive()})).min(1).max(100)
   }),'order.deliver','body',201],
+  ['POST','/attendance/short-payroll',['system.admin'],z.strictObject({
+    policy_id:z.uuid(),from_date:z.iso.date(),reference:z.string().trim().min(3).max(500),confirmed:z.literal(true),
+  }),'leave.payroll','body',200],
   ['POST','/attendance/short-policy',['system.admin'],z.object({
     effective_from:z.iso.date(), effective_to:z.iso.date(), tracking:z.boolean(), category:z.string().trim().min(1).max(80),
     allowance:z.int().min(1).max(10080),minimum:z.int().positive(),step:z.int().positive(),shift:z.enum(['all','day','night']),

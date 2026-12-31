@@ -616,6 +616,7 @@ export interface AttendanceDay extends JsonRecord {
   late_allowance_remaining?: number
   departure_status?: string
   departure_deduction?: Numeric
+  leave_impact?: { policy_id: string; paid: number; unpaid: number; grace: number; late_leave: number; early_leave: number; eligible: number; unpaid_amount: number } | null
   deductible_minutes?: number
   no_pay_rate?: Numeric
   overtime_amount: Numeric

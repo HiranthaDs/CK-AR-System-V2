@@ -16,6 +16,7 @@ POST /customer-order-fulfilment
 GET /attendance/short-policies
 GET /attendance/short-events
 POST /attendance/short-policy
+POST /attendance/short-payroll
 POST /attendance/short-request
 POST /attendance/short-review
 POST /attendance/short-adjust
@@ -514,7 +515,7 @@ it('requires scoped approval rights and minute precision for short leave', async
 
 it('keeps stock and order writes separate and filters employee ledger reads', async () => {
   const principal={companyId:'ck',permissions:['sales.read','employees.write']}
-  for (const url of ['/inventory/packing','/customer-order-fulfilment','/attendance/short-policy','/attendance/short-adjust'])
+  for (const url of ['/inventory/packing','/customer-order-fulfilment','/attendance/short-policy','/attendance/short-payroll','/attendance/short-adjust'])
     expect(()=>authorize(principal,matchRoute('POST',url).route)).toThrow()
   const employee_id='00000000-0000-4000-8000-000000000009'
   const selectPage=vi.fn().mockResolvedValue({items:[]})

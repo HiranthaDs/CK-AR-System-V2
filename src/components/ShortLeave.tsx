@@ -1,6 +1,15 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Clock3, CheckCircle2, Hourglass, CalendarClock } from 'lucide-react'
+import {
+  Clock3,
+  CheckCircle2,
+  Hourglass,
+  CalendarClock,
+  Plus,
+  Copy,
+  ShieldCheck,
+  CalendarDays,
+} from 'lucide-react'
 import { api, makeRequestId } from '../lib/api'
 import { fetchStaffRows, salaryMonthRange } from '../lib/staffRows'
 import { formatDuration, shortDate, titleCase, localIsoDate } from '../lib/format'
@@ -31,7 +40,7 @@ const choices = {
   shift: ['Shift', 'all', 'day', 'night'],
   approval: ['Request approval', 'pending', 'supervisor', 'automatic'],
   carry: ['Carry forward', 'pending', 'none', 'manual'],
-  treatment: ['Proposed pay treatment', 'pending', 'paid', 'unpaid'],
+  treatment: ['Pay treatment', 'pending', 'paid', 'unpaid'],
   frequency: ['Grace frequency', 'pending', 'day', 'shift', 'period', 'never'],
   late_method: ['When grace is exceeded', 'pending', 'excess', 'full'],
   interaction: ['Grace with short leave', 'pending', 'combine', 'leave_only'],
@@ -45,6 +54,8 @@ type Policy = Record<keyof typeof choices, string> & {
   effective_to: string
   category: string
   tracking: boolean
+  payroll_from?: string | null
+  payroll_approval?: string | null
   reason: string
   grace: number
   allow_mid: boolean
@@ -60,7 +71,7 @@ const summary = (p: Policy) =>
     p.approval + ' approval',
   ].join(' · ')
 const notice =
-  'Tracking only. No change to punches, current late allowance, deductions, overtime or paysheets.'
+  'Requests hold minutes. Confirm actual use after attendance is recorded. Only payroll-enabled dates affect deductions.'
 function usePolicies(company: string, enabled = true) {
   return useQuery({
     enabled,
@@ -78,7 +89,11 @@ function useSave(company: string, done: () => void) {
       api.post('/attendance/short-' + path, payload, key),
     onSuccess: async () => {
       setKey(makeRequestId())
-      await client.invalidateQueries({ queryKey: ['short-leave', company] })
+      await Promise.all(
+        ['short-leave', 'attendance-days', 'employee-period', 'payroll-run', 'payroll'].map((name) =>
+          client.invalidateQueries({ queryKey: [name, company] }),
+        ),
+      )
       toast.success('Short leave saved')
       done()
     },
@@ -103,9 +118,25 @@ const labels = {
   early: 'Early departure',
   break: 'Break',
 }
-function Coverage({ grace }: { grace: number }) {
+function Coverage({
+  grace,
+  method,
+  interaction,
+  frequency,
+}: {
+  grace: number
+  method: string
+  interaction: string
+  frequency: string
+}) {
   const [values, set] = useState(sampleShift)
-  const preview = previewCoverage({ ...values, grace })
+  const preview = previewCoverage({
+    ...values,
+    grace,
+    full: method === 'full',
+    combine: interaction === 'combine',
+    eligible: frequency !== 'never' && values.eligible,
+  })
   const time = (n: number) =>
     String(Math.floor(n / 60) % 24).padStart(2, '0') +
     ':' +
@@ -124,24 +155,16 @@ function Coverage({ grace }: { grace: number }) {
           </Field>
         ))}
       </div>
-      <div className="toolbar">
-        {(
-          [
-            ['eligible', 'Grace available'],
-            ['combine', 'Combine with leave'],
-            ['full', 'Full late time if exceeded'],
-          ] as const
-        ).map(([k, label]) => (
-          <label className="work-check" key={k}>
-            <input
-              type="checkbox"
-              checked={values[k]}
-              onChange={(e) => set({ ...values, [k]: e.target.checked })}
-            />
-            {label}
-          </label>
-        ))}
-      </div>
+      {frequency === 'period' && (
+        <label className="work-check">
+          <input
+            type="checkbox"
+            checked={values.eligible}
+            onChange={(e) => set({ ...values, eligible: e.target.checked })}
+          />
+          First late arrival in this policy period
+        </label>
+      )}
       {!preview ? (
         <p role="alert">Check shift times, both punches and interval boundaries.</p>
       ) : (
@@ -165,10 +188,9 @@ function Coverage({ grace }: { grace: number }) {
             ))}
           </div>
           <p>
-            Regular work {formatDuration(preview.totals.regular)} · Break{' '}
-            {formatDuration(preview.totals.break)} · Scheduled {formatDuration(preview.scheduled)} · Late{' '}
-            {preview.raw} min · Grace limit {grace} min · Uncovered{' '}
-            {preview.totals.late + preview.totals.early} min before monthly allowance and rounding.
+            Regular work {formatDuration(preview.totals.regular)} · Break {formatDuration(preview.totals.break)}{' '}
+            · Scheduled {formatDuration(preview.scheduled)} · Late {preview.raw} min · Grace limit {grace} min ·
+            Uncovered {preview.totals.late + preview.totals.early} min before monthly allowance and rounding.
           </p>
         </div>
       )}
@@ -176,191 +198,556 @@ function Coverage({ grace }: { grace: number }) {
   )
 }
 
-export function LeavePolicy({ company, admin }: { company: string; admin: boolean }) {
-  const policies = usePolicies(company)
-  const [validation, setValidation] = useState('')
-  const [draft, setDraft] = useState<Policy>()
+const options: Record<string, string> = {
+  pending: 'Choose a rule',
+  all: 'All shifts',
+  day: 'Each day',
+  shift: 'Each shift',
+  period: 'First late arrival in period',
+  never: 'No grace',
+  full: 'Charge full uncovered time',
+  excess: 'Charge excess only',
+  combine: 'Combine overlapping intervals once',
+  leave_only: 'Skip grace when leave covers lateness',
+  automatic: 'Automatic approval',
+  supervisor: 'Supervisor review',
+  none: 'No carry forward',
+  manual: 'Manual adjustment',
+}
+const optionText = (key: string, value: string) =>
+  key === 'shift' && value !== 'all' ? titleCase(value) + ' shift' : (options[value] ?? titleCase(value))
+const windows = [
+  ['allow_late', 'Late arrival'],
+  ['allow_mid', 'Mid-shift'],
+  ['allow_early', 'Early departure'],
+] as const
+function policyStatus(p: Policy, today: string) {
+  if (!p.tracking) return 'Draft'
+  if (p.effective_to < today) return 'Ended'
+  if (p.effective_from > today) return 'Scheduled'
+  return 'Active'
+}
+function PolicyDetails({ policy: p }: { policy: Policy }) {
+  return (
+    <div className="leave-details">
+      <div>
+        <small>Allowance</small>
+        <strong>
+          {p.allowance} min · {titleCase(p.treatment)}
+        </strong>
+        <small>
+          Minimum {p.minimum} · Steps of {p.step} min
+        </small>
+      </div>
+      <div>
+        <small>Eligibility</small>
+        <strong>
+          {p.category === 'all' ? 'All employees' : p.category} · {optionText('shift', p.shift)}
+        </strong>
+        <small>
+          {windows
+            .filter(([k]) => p[k])
+            .map(([, label]) => label)
+            .join(', ') || 'Intervals pending'}
+        </small>
+      </div>
+      <div>
+        <small>Late grace</small>
+        <strong>
+          {p.frequency === 'never' ? 'No grace' : p.grace + ' min · ' + optionText('frequency', p.frequency)}
+        </strong>
+        <small>{optionText('late_method', p.late_method)}</small>
+      </div>
+    </div>
+  )
+}
+function ActivatePay({ company, policy: p, close }: { company: string; policy: Policy; close: () => void }) {
+  const save = useSave(company, close)
+  return (
+    <Dialog
+      open
+      title="Enable payroll rules"
+      size="large"
+      description={period(p)}
+      closeDisabled={save.isPending}
+      onClose={close}
+      footer={
+        <>
+          <Button variant="secondary" onClick={close} disabled={save.isPending}>
+            Cancel
+          </Button>
+          <Button type="submit" form="approve-leave" loading={save.isPending}>
+            Enable payroll
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="form-stack leave-policy"
+        id="approve-leave"
+        onSubmit={(event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          const fields = new FormData(event.currentTarget)
+          if (!save.isPending)
+            save.mutate({
+              path: 'payroll',
+              payload: {
+                policy_id: p.id,
+                from_date: fields.get('from_date'),
+                reference: fields.get('reference'),
+                confirmed: fields.has('confirmed'),
+              },
+            })
+        }}
+      >
+        <PolicyDetails policy={p} />
+        <p>
+          {optionText('interaction', p.interaction)}. This replaces shift late grace. The existing monthly
+          allowance and rounding apply to the remaining late time. OT and punch times stay unchanged.
+        </p>
+        <p>
+          {p.treatment === 'paid'
+            ? 'Confirmed paid leave covers matching late or early minutes.'
+            : 'Confirmed unpaid leave is charged once at the attendance hourly rate for the actual minutes used.'}{' '}
+          Pending or unconfirmed requests must be resolved before posting.
+        </p>
+        <Field
+          label="Apply payroll from"
+          required
+          hint="Open attendance will be recalculated from this date through the period end. Posted salary months are locked."
+        >
+          <Input type="date" required name="from_date" min={p.effective_from} max={p.effective_to} />
+        </Field>
+        <Field label="Payroll approval reference" required>
+          <Input name="reference" required minLength={3} maxLength={500} />
+        </Field>
+        <label className="work-check">
+          <input type="checkbox" name="confirmed" required />
+          The client approved these rules, dates and their effect on pay. This activation cannot be edited.
+        </label>
+        {save.isError && <p role="alert">{save.error.message}</p>}
+      </form>
+    </Dialog>
+  )
+}
+function PolicyEditor({
+  company,
+  source,
+  periods,
+  close,
+}: {
+  company: string
+  source: Policy | null
+  periods: Policy[]
+  close: () => void
+}) {
   const [tracking, setTracking] = useState(false)
-  const [grace, setGrace] = useState(15)
-  const save = useSave(company, () => {
-    setValidation('')
-    setGrace(15)
-    setDraft(undefined)
-    setTracking(false)
+  const [draft, setDraft] = useState({
+    effective_from: source && !source.tracking ? source.effective_from : '',
+    effective_to: source && !source.tracking ? source.effective_to : '',
+    category: source?.category ?? 'all',
+    shift: source?.shift ?? 'all',
+    allowance: String(source?.allowance ?? 120),
+    minimum: String(source?.minimum ?? ''),
+    step: String(source?.step ?? ''),
+    approval: source?.approval ?? 'pending',
+    carry: source?.carry ?? 'pending',
+    treatment: source?.treatment ?? 'pending',
+    frequency: source?.frequency ?? 'pending',
+    late_method: source?.late_method ?? 'pending',
+    interaction: source?.interaction ?? 'pending',
+    grace: String(source?.grace ?? 15),
+    allow_late: source?.allow_late ?? false,
+    allow_mid: source?.allow_mid ?? false,
+    allow_early: source?.allow_early ?? false,
+    reason: '',
+  })
+  const save = useSave(company, close)
+  const field = (key: keyof typeof draft) => ({
+    name: key,
+    value: String(draft[key]),
+    onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+      setDraft({ ...draft, [key]: event.target.value }),
+  })
+  const dropdown = (key: keyof typeof choices) => (
+    <Field label={choices[key][0]!} key={key}>
+      <Select {...field(key)}>
+        {choices[key].slice(1).map((v) => (
+          <option key={v} value={v}>
+            {optionText(key, v)}
+          </option>
+        ))}
+      </Select>
+    </Field>
+  )
+  const allowance = Number(draft.allowance),
+    minimum = Number(draft.minimum),
+    step = Number(draft.step),
+    grace = Number(draft.grace)
+  const days = 1 + (Date.parse(draft.effective_to) - Date.parse(draft.effective_from)) / 86400000
+  const overlapping = periods.find(
+    (p) => p.tracking && p.effective_from <= draft.effective_to && p.effective_to >= draft.effective_from,
+  )
+  const pending = (Object.keys(choices) as (keyof typeof choices)[]).filter((k) => draft[k] === 'pending')
+  const dateIssue =
+    days <= 0
+      ? 'End date cannot precede the start date.'
+      : days > 366
+        ? 'Choose a period of up to 366 days.'
+        : tracking && overlapping
+          ? 'Already tracking ' + period(overlapping)
+          : ''
+  const durationIssue =
+    minimum > allowance
+      ? 'Minimum exceeds the allowance.'
+      : step && (allowance % step || minimum % step)
+        ? 'Minimum and allowance must be multiples of the increment.'
+        : ''
+  const issue =
+    dateIssue ||
+    durationIssue ||
+    (tracking && pending.length
+      ? 'Select ' + pending.map((k) => choices[k][0]).join(', ') + '.'
+      : tracking && !windows.some(([k]) => draft[k])
+        ? 'Select a permitted leave interval.'
+        : '')
+  const ready =
+    draft.frequency !== 'pending' &&
+    draft.interaction !== 'pending' &&
+    draft.late_method !== 'pending' &&
+    draft.grace !== ''
+  const example = previewCoverage({
+    ...sampleShift,
+    grace,
+    full: draft.late_method === 'full',
+    combine: draft.interaction === 'combine',
+    eligible: draft.frequency !== 'never',
   })
   return (
-    <div className="form-stack short-leave">
-      <SectionTitle title="Short leave & late arrival" description={notice} />
-      {policies.isError ? (
-        <ErrorState error={policies.error} />
-      ) : !policies.data ? (
-        <LoadingState />
-      ) : policies.data.length === 0 ? (
-        <EmptyState message="No configured periods. Short leave is off." />
-      ) : (
-        policies.data.map((p) => (
-          <Card key={p.id}>
-            <Badge tone={p.tracking ? 'success' : 'warning'}>{p.tracking ? 'Tracking' : 'Draft'}</Badge>{' '}
-            <strong>{summary(p)}</strong>
-            <p>
-              {[
-                p.allow_late && 'Late arrival',
-                p.allow_mid && 'Mid-shift',
-                p.allow_early && 'Early departure',
-              ]
-                .filter(Boolean)
-                .join(' / ') || 'Intervals pending'}{' '}
-              · Grace {p.grace} min · {p.frequency} · {p.late_method} · {titleCase(p.interaction)} · Carry{' '}
-              {p.carry} · {p.treatment}
-            </p>
-            <p>{p.reason}</p>
-            {admin && (
-              <Button
-                variant="secondary"
-                size="small"
-                onClick={() => {
-                  setDraft(p)
-                  setGrace(p.grace)
-                  setTracking(false)
-                }}
-              >
-                Use as template
-              </Button>
-            )}
-          </Card>
-        ))
-      )}
-      {admin && (
-        <Card>
-          <form
-            key={draft?.id ?? 'new'}
-            className="form-stack"
-            onChange={() => setValidation('')}
-            onSubmit={(e) => {
-              e.preventDefault()
-              const form = e.currentTarget
-              const f = new FormData(form)
-              const payload = {
-                ...Object.fromEntries(f),
-                tracking,
-                grace,
-                allowance: Number(f.get('allowance')),
-                minimum: Number(f.get('minimum')),
-                step: Number(f.get('step')),
-                allow_late: f.has('allow_late'),
-                allow_mid: f.has('allow_mid'),
-                allow_early: f.has('allow_early'),
-              }
-              const from = f.get('effective_from'),
-                to = f.get('effective_to')
-              if (typeof from !== 'string' || typeof to !== 'string' || from > to)
-                return setValidation('End date must follow the start date.')
-              if (
-                payload.minimum > payload.allowance ||
-                payload.minimum % payload.step ||
-                payload.allowance % payload.step
-              )
-                return setValidation(
-                  'Check allowance, minimum and increment. Both durations must be multiples of the increment.',
-                )
-              if (tracking && Object.keys(choices).some((k) => !f.get(k) || f.get(k) === 'pending'))
-                return setValidation('Choose a value for each pending policy before starting tracking.')
-              if (tracking && !payload.allow_mid && !payload.allow_late && !payload.allow_early)
-                return setValidation('Choose at least one permitted leave interval.')
-              if (!save.isPending) save.mutate({ path: 'policy', payload }, { onSuccess: () => form.reset() })
-            }}
-          >
-            <SectionTitle
-              title="New policy period"
-              description="Specify each period explicitly. Tracking periods cannot overlap or be edited. Minimum and allowance must be multiples of the step."
-            />
-            <div className="form-grid">
+    <form
+      className="form-stack"
+      onSubmit={(event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        if (!issue && !save.isPending)
+          save.mutate({
+            path: 'policy',
+            payload: {
+              ...draft,
+              minimum,
+              allowance,
+              step,
+              grace,
+              tracking,
+              category: draft.category.trim(),
+              reason: draft.reason.trim(),
+            },
+          })
+      }}
+    >
+      <SectionTitle
+        title={source ? 'Copy policy' : 'New policy period'}
+        description="Set one allowance period for this company. Dates are inclusive."
+        actions={
+          <Button type="button" variant="secondary" disabled={save.isPending} onClick={close}>
+            Back to policies
+          </Button>
+        }
+      />
+      <div className="leave-editor">
+        <div className="form-stack">
+          <Card>
+            <h3>Period & eligibility</h3>
+            <div className="form-grid form-grid--two">
               <Field label="Effective from" required>
-                <Input type="date" name="effective_from" required defaultValue={draft?.effective_from} />
+                <Input required type="date" {...field('effective_from')} />
               </Field>
-              <Field label="Effective through" required>
-                <Input type="date" name="effective_to" required defaultValue={draft?.effective_to} />
+              <Field label="Effective through" required error={dateIssue || undefined}>
+                <Input required type="date" {...field('effective_to')} />
               </Field>
-              <Field label="Employment type" hint="Exact type or all">
-                <Input name="category" required defaultValue={draft?.category ?? 'all'} />
+              <Field label="Employment type" required hint="Select a type, enter an exact type or use all.">
+                <Input required list="leave-types" maxLength={80} {...field('category')} />
               </Field>
-              {(
-                [
-                  ['allowance', 'Allowance · min'],
-                  ['minimum', 'Minimum · min'],
-                  ['step', 'Increment · min'],
-                ] as const
-              ).map(([k, label]) => (
-                <Field key={k} label={label} required>
-                  <Input
-                    type="number"
-                    name={k}
-                    min={1}
-                    max={10080}
-                    required
-                    defaultValue={draft?.[k] ?? (k === 'allowance' ? 120 : undefined)}
-                  />
-                </Field>
-              ))}
-              <Field label="Grace · min" required>
-                <Input
-                  type="number"
-                  min={0}
-                  max={180}
+              <datalist id="leave-types">
+                {['all', 'Permanent', 'Contract', 'Temporary', 'Casual', 'Part time', 'Manpower'].map((t) => (
+                  <option value={t} key={t} />
+                ))}
+              </datalist>
+              {dropdown('shift')}
+            </div>
+          </Card>
+          <Card>
+            <h3>Short leave</h3>
+            <div className="form-grid form-grid--three">
+              {(['allowance', 'minimum', 'step'] as const).map((k) => (
+                <Field
+                  label={{ allowance: 'Allowance', minimum: 'Minimum', step: 'Increment' }[k] + ' · min'}
+                  key={k}
                   required
-                  value={Number.isNaN(grace) ? '' : grace}
-                  onChange={(e) => setGrace(e.target.valueAsNumber)}
-                />
-              </Field>
-              {(Object.keys(choices) as (keyof typeof choices)[]).map((k) => (
-                <Field key={k} label={choices[k][0]!}>
-                  <Select name={k} defaultValue={draft?.[k]}>
-                    {choices[k].slice(1).map((v) => (
-                      <option disabled={tracking && v === 'pending'} key={v} value={v}>
-                        {titleCase(v)}
-                      </option>
-                    ))}
-                  </Select>
+                >
+                  <Input type="number" required min={1} max={10080} {...field(k)} />
                 </Field>
               ))}
             </div>
-            <div className="toolbar">
-              {(
-                [
-                  ['allow_late', 'Late arrival'],
-                  ['allow_mid', 'Mid-shift'],
-                  ['allow_early', 'Early departure'],
-                ] as const
-              ).map(([k, label]) => (
+            {durationIssue && <p role="alert">{durationIssue}</p>}
+            <div className="leave-checks">
+              {windows.map(([k, label]) => (
                 <label className="work-check" key={k}>
-                  <input type="checkbox" name={k} defaultChecked={draft?.[k]} />
+                  <input
+                    type="checkbox"
+                    checked={draft[k]}
+                    onChange={(e) => setDraft({ ...draft, [k]: e.target.checked })}
+                  />
                   {label}
                 </label>
               ))}
             </div>
-            <Field label={tracking ? 'Client approval reference' : 'Draft notes'} required>
-              <Input name="reason" required minLength={3} maxLength={500} />
-            </Field>
-            <label className="work-check">
-              <input type="checkbox" checked={tracking} onChange={(e) => setTracking(e.target.checked)} />
-              Client confirmed all selections. Enable tracking only for these dates.
-            </label>
-            {validation ? (
-              <p role="alert">{validation}</p>
+            <div className="form-grid form-grid--two">
+              {dropdown('approval')}
+              {dropdown('carry')}
+              {dropdown('treatment')}
+            </div>
+          </Card>
+          <Card>
+            <h3>Late arrival & deductions</h3>
+            <div className="form-grid form-grid--two">
+              <Field label="Grace · min" required>
+                <Input required min={0} max={180} type="number" {...field('grace')} />
+              </Field>
+              {dropdown('frequency')}
+              {dropdown('late_method')}
+              {dropdown('interaction')}
+            </div>
+            <small>
+              Grace starts at shift start. Full time uses raw lateness to check the threshold. Both methods
+              exclude confirmed leave from the late charge.
+            </small>
+          </Card>
+        </div>
+        <aside className="form-stack">
+          <Card className="leave-preview">
+            <Badge tone="info">Policy preview</Badge>
+            <h3>
+              {allowance} min · {formatDuration(allowance)}
+            </h3>
+            <p>
+              {days > 0
+                ? days + ' days · ' + shortDate(draft.effective_from) + ' – ' + shortDate(draft.effective_to)
+                : 'Choose the effective dates'}
+            </p>
+            <p>
+              {minimum > 0 && !durationIssue
+                ? Math.floor(allowance / minimum) + ' requests at the minimum duration'
+                : 'Set the minimum and increment'}
+            </p>
+            {ready && example ? (
+              <>
+                <strong>45 min late · 30 min leave at shift start</strong>
+                <div className="leave-example">
+                  <span>
+                    Leave <b>30 min</b>
+                  </span>
+                  <span>
+                    Extra grace <b>{example.totals.grace} min</b>
+                  </span>
+                  <span>
+                    Uncovered <b>{example.totals.late} min</b>
+                  </span>
+                </div>
+                <small>
+                  Before monthly allowance and rounding.{' '}
+                  {draft.treatment === 'unpaid' ? 'Unpaid leave is charged separately once.' : ''}
+                </small>
+              </>
             ) : (
-              save.isError && <p role="alert">{save.error.message}</p>
+              <small>Choose the late rules to preview the effect of overlapping leave and grace.</small>
             )}
-            <Button type="submit" loading={save.isPending}>
+          </Card>
+          <Card>
+            <h3>Save policy</h3>
+            <div className="leave-mode">
+              <Button
+                type="button"
+                size="small"
+                aria-pressed={!tracking}
+                variant={tracking ? 'ghost' : 'primary'}
+                onClick={() => setTracking(false)}
+              >
+                Draft
+              </Button>
+              <Button
+                type="button"
+                size="small"
+                aria-pressed={tracking}
+                variant={tracking ? 'primary' : 'ghost'}
+                onClick={() => setTracking(true)}
+              >
+                Tracking only
+              </Button>
+            </div>
+            <Field label={tracking ? 'Client approval reference' : 'Draft notes'} required>
+              <Input required minLength={3} maxLength={500} {...field('reason')} />
+            </Field>
+            {tracking && (
+              <label className="work-check">
+                <input type="checkbox" required />
+                The client confirmed this policy for tracking.
+              </label>
+            )}
+            <small>Payroll needs separate approval. Saving here does not change pay or OT.</small>
+            {issue ? <p role="alert">{issue}</p> : save.isError && <p role="alert">{save.error.message}</p>}
+            <Button type="submit" disabled={!!issue} loading={save.isPending}>
               {tracking ? 'Start tracking' : 'Save draft'}
             </Button>
-          </form>
-        </Card>
+          </Card>
+        </aside>
+      </div>
+      {ready && (
+        <details className="leave-simulator">
+          <summary>Check a custom shift example</summary>
+          <Coverage
+            grace={grace}
+            method={draft.late_method}
+            interaction={draft.interaction}
+            frequency={draft.frequency}
+          />
+        </details>
       )}
-      <Coverage grace={grace} />
-    </div>
+    </form>
   )
 }
 
+export function LeavePolicy({ company, admin }: { company: string; admin: boolean }) {
+  const policies = usePolicies(company)
+  const [editor, setEditor] = useState<Policy | null | undefined>()
+  const [approval, setApproval] = useState<Policy>()
+  const [filter, setFilter] = useState('All')
+  if (policies.isError) return <ErrorState error={policies.error} onRetry={() => void policies.refetch()} />
+  if (!policies.data) return <LoadingState />
+  const today = localIsoDate()
+  const rows = policies.data
+  const active = rows.find((p) => policyStatus(p, today) === 'Active')
+  const visible = rows.filter((p) => filter === 'All' || policyStatus(p, today) === filter)
+  return (
+    <div className="form-stack short-leave leave-policy">
+      {admin && editor !== undefined ? (
+        <PolicyEditor
+          company={company}
+          source={editor}
+          periods={rows}
+          close={() => {
+            setEditor(undefined)
+            setFilter('All')
+          }}
+        />
+      ) : (
+        <>
+          <SectionTitle
+            title="Short leave & late arrival"
+            description="Manage leave minutes, late grace and payroll approval by period."
+            actions={
+              admin ? (
+                <Button icon={Plus} onClick={() => setEditor(null)}>
+                  New policy
+                </Button>
+              ) : undefined
+            }
+          />
+          <div className="staff-summary attendance-summary leave-cards">
+            <StatCard
+              label="Current allowance"
+              icon={Clock3}
+              tone="blue"
+              value={active ? active.allowance + ' min' : 'Off'}
+              hint={active ? period(active) : 'No active period'}
+            />
+            <StatCard
+              label="Late grace"
+              icon={CalendarClock}
+              tone="amber"
+              value={active && active.frequency !== 'never' ? active.grace + ' min' : 'Off'}
+              hint={active ? optionText('frequency', active.frequency) : 'No leave policy'}
+            />
+            <StatCard
+              label="Payroll"
+              icon={ShieldCheck}
+              tone="green"
+              value={active?.payroll_from && active.payroll_from <= today ? 'Enabled' : 'Unchanged'}
+              hint={active?.payroll_from ? 'From ' + shortDate(active.payroll_from) : 'Existing rules'}
+            />
+            <StatCard
+              label="Scheduled"
+              icon={CalendarDays}
+              tone="purple"
+              value={rows.filter((p) => policyStatus(p, today) === 'Scheduled').length}
+            />
+          </div>
+          <div className="leave-mode">
+            {['All', 'Active', 'Scheduled', 'Draft', 'Ended'].map((s) => (
+              <Button
+                key={s}
+                size="small"
+                variant={filter === s ? 'primary' : 'ghost'}
+                aria-pressed={filter === s}
+                onClick={() => setFilter(s)}
+              >
+                {s}
+              </Button>
+            ))}
+          </div>
+          {!visible.length && (
+            <EmptyState
+              message={
+                rows.length ? 'No matching policy periods.' : 'No periods configured. Short leave is off.'
+              }
+            />
+          )}
+          {visible.map((p) => (
+            <Card key={p.id}>
+              <div className="leave-period">
+                <div className="row-actions">
+                  <strong>{period(p)}</strong>
+                  <Badge tone={p.tracking ? 'success' : 'warning'}>{policyStatus(p, today)}</Badge>
+                  {p.tracking && (
+                    <Badge tone={p.payroll_from ? 'purple' : 'info'}>
+                      {p.payroll_from ? 'Payroll from ' + shortDate(p.payroll_from) : 'Tracking only'}
+                    </Badge>
+                  )}
+                </div>
+                {admin && (
+                  <div className="row-actions">
+                    <Button size="small" variant="secondary" icon={Copy} onClick={() => setEditor(p)}>
+                      Use as template
+                    </Button>
+                    {p.tracking && !p.payroll_from && (
+                      <Button size="small" icon={ShieldCheck} onClick={() => setApproval(p)}>
+                        Enable payroll
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+              <PolicyDetails policy={p} />
+              <details>
+                <summary>Rules & approval history</summary>
+                <p>
+                  {optionText('approval', p.approval)} · {optionText('carry', p.carry)} ·{' '}
+                  {optionText('interaction', p.interaction)}
+                </p>
+                <p>{p.reason}</p>
+                {p.payroll_approval && <p>Payroll approval · {p.payroll_approval}</p>}
+              </details>
+            </Card>
+          ))}
+          {admin && approval && (
+            <ActivatePay company={company} policy={approval} close={() => setApproval(undefined)} />
+          )}
+        </>
+      )}
+    </div>
+  )
+}
 const actions = {
   request: 'Request short leave',
   approved: 'Approve',
@@ -391,9 +778,7 @@ function ChangeLeave({
   const [start, setStart] = useState(''),
     [end, setEnd] = useState('')
   const duration =
-    start && end
-      ? (Date.parse('2000-01-01T' + end + 'Z') - Date.parse('2000-01-01T' + start + 'Z')) / 60000
-      : 0
+    start && end ? (Date.parse('2000-01-01T' + end + 'Z') - Date.parse('2000-01-01T' + start + 'Z')) / 60000 : 0
   const minutes = duration < 0 ? duration + 1440 : duration
   const invalid =
     kind === 'request' && (minutes > remaining || minutes < policy.minimum || minutes % policy.step !== 0)
@@ -437,8 +822,8 @@ function ChangeLeave({
             <strong>{remaining} minutes available</strong>
             {workDate && (
               <small>
-                Submitting this request holds minutes immediately, even if you close Daily Work without
-                saving. Save Daily Work separately.
+                Submitting this request holds minutes immediately, even if you close Daily Work without saving.
+                Save Daily Work separately.
               </small>
             )}
             <Field label="Shift start date" required>
@@ -633,7 +1018,10 @@ export function useDailyShortLeave({
           </div>
         ))}
         <small aria-live="polite">
-          {issue || 'Saved separately from Daily Work. Leave tracking does not change pay or OT.'}
+          {issue ||
+            (policy?.payroll_from && date >= policy.payroll_from
+              ? 'Save Daily Work separately. Confirm used leave before payroll. OT stays unchanged.'
+              : 'Saved separately from Daily Work. Tracking only for this date.')}
         </small>
         {failed && enabled && (
           <Button
@@ -767,6 +1155,11 @@ export function ShortLeave({
               ))}
             </Select>
             <span>{summary(policy)}</span>
+            <Badge tone={policy.payroll_from ? 'purple' : 'info'}>
+              {policy.payroll_from
+                ? 'Payroll from ' + shortDate(policy.payroll_from) + ' · ' + titleCase(policy.treatment)
+                : 'Tracking only'}
+            </Badge>
           </div>
           {employee && !eligible && <Badge tone="warning">Check employee status and eligibility</Badge>}
           <div className="stats-grid stats-grid--four">
@@ -791,8 +1184,8 @@ export function ShortLeave({
                 aria-label="Held and used minutes"
               />
               <small>
-                Opening carry {balance.carried} · Adjustments {balance.adjusted} · Cancelled{' '}
-                {balance.cancelled} · Rejected {balance.rejected} min
+                Opening carry {balance.carried} · Adjustments {balance.adjusted} · Cancelled {balance.cancelled}{' '}
+                · Rejected {balance.rejected} min
               </small>
             </>
           )}
@@ -908,7 +1301,7 @@ export function ShortLeave({
           <Card>
             <SectionTitle
               title={'Current late history · ' + month}
-              description="Existing allowance used and deductible time. Proposed grace is inactive."
+              description="Check each attendance day for applied grace and short leave before monthly allowance and rounding."
             />
             <LateRegister report={report.data} />
           </Card>
