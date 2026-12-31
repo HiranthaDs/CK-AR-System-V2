@@ -17,7 +17,7 @@ type Option = {
 }
 const path='/production-options'
 export const keyOf=(s:string)=>s.trim().replace(/\s+/g,' ').toLowerCase()
-export const useOptions=(company:string)=>useMaster<Option>(company,path)
+export const useOptions=(company:string, enabled=true)=>useMaster<Option>(company,path,enabled)
 const parentOf=(field:Kind)=>field==='machine_type'?'machine_category':field==='product_type'?'product_category':null
 export function eligible(rows:Option[],category:string,kind:string,conversion:boolean){
   if (conversion ? keyOf(category)!=='conversions' : keyOf(category)!=='production'||keyOf(kind)!=='injection molding machine') return false

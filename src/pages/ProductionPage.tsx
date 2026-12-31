@@ -6,7 +6,8 @@ import { allocationError } from '../../shared/conversionAllocations.js'
 import { useFactory, useMaster } from '../lib/productionMaster'
 import {MasterNavigation} from '../components/MasterNavigation'
 import {MachineOutput} from '../components/MachineOutput'
-import {keyOf, MasterSettings, productTabs} from '../components/ProductionOptions'
+import { mergeFieldOptions } from '../lib/fieldSuggestions'
+import {keyOf, MasterSettings, productTabs, useOptions} from '../components/ProductionOptions'
 import {ProgressMetric} from '../components/Metrics'
 import {Machines, MachineSelect, ProductPicker} from '../components/MachineMaster'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -251,7 +252,9 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
     queryFn: ({ signal }) => api.list<ProductionRun>('/production', { ...period, page, page_size: pageSize, q: search }, signal),
     enabled: tab === 'runs',
   })
-  const catalogue = useMaster<InventoryItem>(company, '/products', tab === 'products' && master === 'Products')
+  const viewingProducts = tab === 'products' && master === 'Products'
+  const catalogue = useMaster<InventoryItem>(company, '/products', viewingProducts)
+  const options = useOptions(company, viewingProducts)
   const [check, setCheck] = useState('')
   const products = catalogue.data ?? []
   const checks = [
@@ -267,11 +270,20 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
     setSearch('')
     setPage(1)
   }
-  const hasFilters = Boolean(active || check || category || search)
+  const savedCategories = (options.data ?? [])
+    .filter(option => option.active && option.field === 'product_category' && !option.parent)
+    .map(option => option.label)
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+  // Keep existing products filterable even when their category has been retired.
+  const categories = mergeFieldOptions(['All Products', ...productTabs], [
+    ...savedCategories, ...products.map(p => p.product_category?.trim() || 'Unclassified'),
+  ])
+  const selectedCategory = categories.find(label => keyOf(label) === keyOf(category)) ?? ''
+  const hasFilters = Boolean(active || check || selectedCategory || search)
   const filtered = products.filter(
     (item) =>
       (!selectedCheck || selectedCheck.matches(item)) &&
-      (!category || keyOf(category) === keyOf(item.product_category || 'Unclassified')) &&
+      (!selectedCategory || keyOf(selectedCategory) === keyOf(item.product_category?.trim() || 'Unclassified')) &&
       (!active || String(item.is_active) === active) &&
       [item.name, item.product_category, item.product_type, item.sku].join(' ').toLowerCase().includes(search.trim().toLowerCase()),
   )
@@ -351,7 +363,16 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
     mutationFn: ({ id, body }: { id?: string; body: ProductValues }) => id
       ? api.patch<MutationReceipt, ProductValues>(`/products/${id}`, body)
       : api.post<MutationReceipt, ProductValues>('/products', body),
-    onSuccess: async () => { setProductOpen(false); setEditingProduct(null); await invalidate(); toast.success('Product saved', 'The product is ready for production, quotations, and invoices.') },
+    onSuccess: async (_, { id, body }) => {
+      setProductOpen(false)
+      setEditingProduct(null)
+      if (!id && viewingProducts) {
+        resetProducts()
+        setCategory(body.product_category)
+      }
+      await invalidate()
+      toast.success('Product saved', 'The product is ready for production, quotations, and invoices.')
+    },
     onError: (error) => {
       const duplicate = error.message.includes('finished_configuration') || error.message.includes('already exists')
       toast.error('Product not saved', duplicate ? 'Check All Products, including inactive items. Edit the existing product to reactivate it.' : error.message)
@@ -375,7 +396,6 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
   const openRun = (record?: ProductionRun, product?: InventoryItem) => { if(staged){setProductionProduct(product??null);changeSection('runs');return} setEditingRun(record ?? null); setProductionProduct(product ?? null); setRunOpen(true) }
 
   const inMaster = tab === 'products'
-  const categories = [...new Set([...productTabs, ...(catalogue.data ?? []).map(p => p.product_category || 'Unclassified')])]
   const machineView = tab === 'products' && master === 'Machines'
   return (
     <div className={inMaster ? 'page-stack production-master' : 'page-stack'}>
@@ -411,8 +431,8 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
           <StatCard label="Inactive" icon={CircleOff} tone="slate" value={products.filter(p => !p.is_active).length} pressed={active === 'false'} onClick={() => resetProducts('false')} />
           {checks.map(c => <StatCard key={c.key} label={c.label} icon={c.icon} tone={c.tone} value={products.filter(c.matches).length} pressed={check === c.key} onClick={() => resetProducts('', check === c.key ? '' : c.key)} />)}
         </div>}
-        <MasterNavigation secondary label="Product categories" items={['All Products', ...categories]}
-          value={category || 'All Products'} onChange={v => { setCategory(v === 'All Products' ? '' : v); setPage(1) }} />
+        <MasterNavigation secondary label="Product categories" items={categories}
+          value={selectedCategory || 'All Products'} onChange={v => { setCategory(v === 'All Products' ? '' : v); setPage(1) }} />
         <div className="toolbar product-filters">
           <SearchBox value={search} onChange={v => { setSearch(v); setPage(1) }} placeholder="Search products by name, type or SKU" />
           <Select aria-label="Product status" value={active} onChange={e => { setActive(e.target.value); setPage(1) }}>
