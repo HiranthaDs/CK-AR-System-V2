@@ -296,7 +296,7 @@ export function SettingsPage() {
       setEditingProduct(null)
       await queryClient.invalidateQueries({ queryKey: ['master'] })
       await queryClient.invalidateQueries({ queryKey: ['products'] })
-      toast.success('Product saved', 'The product is available in production, sales, and the customer order portal.')
+      toast.success('Product saved', 'Product Master has been updated.')
     },
     onError: (error) => toast.error('Product was not saved', error instanceof Error ? error.message : 'Try again.'),
   })
@@ -416,7 +416,8 @@ export function SettingsPage() {
   const typeNames = new Map(conversionTypes.map((item) => [item.id, item.name]))
   const closeTypeDialog = () => { setTypeDialogOpen(false); setEditingType(null) }
   const closeRateDialog = () => { setRateDialogOpen(false); setEditingRate(null) }
-  const catalogueLink = `${window.location.origin}/catalog`
+  const ckCatalogue = me.active_company_code === 'CK'
+  const catalogueLink = `${window.location.origin}/catalog/`
   const catalogCredential = catalogCredentialQuery.data?.credential ?? null
   const activeCatalogAction = catalogAction?.companyId === me.active_company_id ? catalogAction.action : null
   const activeNewCatalogLink = newCatalogLink?.companyId === me.active_company_id ? newCatalogLink : null
@@ -470,7 +471,7 @@ export function SettingsPage() {
         <a href="#setup-guide">Guide</a>
         <a href="#setup-products">Products</a>
         <a href="#setup-conversions">Conversions</a>
-        {me.permission_codes.includes('system.admin') && <a href="#setup-api">Catalogue API</a>}
+        {ckCatalogue && me.permission_codes.includes('system.admin') && <a href="#setup-api">Catalogue API</a>}
         {me.is_super_admin && <a href="#setup-danger">Danger zone</a>}
       </nav>
       <Card className="settings-overview">
@@ -566,13 +567,15 @@ export function SettingsPage() {
         <SectionTitle
           title="Products & customer catalogue"
           description="Manage customer-ready product details here or from Production. Stock quantities and costs are never shown on the public link."
-          actions={<div className="row-actions"><Button variant="secondary" icon={Copy} onClick={() => void copyCatalogueLink()}>Copy customer link</Button><Button icon={Plus} onClick={() => { setEditingProduct(null); setProductOpen(true) }}>Add product</Button></div>}
+          actions={<div className="row-actions">{ckCatalogue && <Button variant="secondary" icon={Copy} onClick={() => void copyCatalogueLink()}>Copy customer link</Button>}<Button icon={Plus} onClick={() => { setEditingProduct(null); setProductOpen(true) }}>Add product</Button></div>}
         />
+        {ckCatalogue && <>
         <div className="catalogue-share-bar">
-          <div><Boxes size={21} /><span><strong>One reusable customer link</strong><small>New products and edits appear automatically.</small></span></div>
+          <div><Boxes size={21} /><span><strong>One reusable customer link</strong><small>Approved active CK products update automatically.</small></span></div>
           <a className="button button--secondary" href={catalogueLink} target="_blank" rel="noreferrer"><ExternalLink size={17} /> Open catalogue</a>
         </div>
         <Input value={catalogueLink} readOnly aria-label="Customer catalogue link" onFocus={(event) => event.currentTarget.select()} />
+        </>}
         {productsQuery.isLoading ? <LoadingState label="Loading products…" /> : productsQuery.isError ? <ErrorState error={productsQuery.error} onRetry={() => void productsQuery.refetch()} /> : productsQuery.data?.items.length ? <ProductCards products={productsQuery.data.items} onEdit={(product) => { setEditingProduct(product); setProductOpen(true) }} onDelete={setDeletingProduct} /> : <EmptyState message="No products have been added yet." action={<Button icon={Plus} onClick={() => setProductOpen(true)}>Add first product</Button>} />}
       </Card>
 
@@ -597,7 +600,7 @@ export function SettingsPage() {
         </div>
       </Card>
 
-      {me.permission_codes.includes('system.admin') ? <Card id="setup-api" className="catalog-api-settings">
+      {ckCatalogue && me.permission_codes.includes('system.admin') ? <Card id="setup-api" className="catalog-api-settings">
         <SectionTitle
           title="Future & partner websites · Live Catalog API"
           description="Connect any static website directly to the same Supabase catalogue. Changes made in this admin portal appear automatically without maintaining another database or website backend."
@@ -605,10 +608,10 @@ export function SettingsPage() {
         />
         {catalogCredentialQuery.isLoading ? <LoadingState label="Loading catalogue API settings…" /> : catalogCredentialQuery.isError ? <ErrorState error={catalogCredentialQuery.error} onRetry={() => void catalogCredentialQuery.refetch()} /> : <div className="form-stack">
           <InlineNotice tone="success" title="One public link · no website backend · no secret key">
-            Use a normal browser fetch request. The response includes public company details and every active product&apos;s ID, SKU, name, category, image, price, description, unit, and update time. It never includes stock quantities, costs, staff, accounting, customers, or write access.
+            Only approved, active CK products and public specifications appear here.
           </InlineNotice>
           <InlineNotice tone="warning" title="This catalogue URL is intentionally public">
-            Anyone who has the link can read the published product catalogue and company contact details. Disable it below if a partner should no longer have access.
+            Anyone who has the link can read the published product catalogue and company name. Disable it below if a partner should no longer have access.
           </InlineNotice>
           <div className="catalog-api-fields">
             <Field label="Public website data URL" hint="GET · works from plain HTML, React, Next.js, WordPress, Shopify custom code, and other browser websites"><div className="copy-field"><Input value={websiteCatalogApiUrl || 'Enable the website API to create the link'} readOnly onFocus={(event) => event.currentTarget.select()} /><Button variant="secondary" icon={Copy} disabled={!websiteCatalogApiUrl} onClick={() => void copySettingValue('Website API URL', websiteCatalogApiUrl)}>Copy URL</Button></div></Field>

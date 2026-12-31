@@ -1,9 +1,10 @@
+import { SaleActions } from '../components/SaleActions'
 import { useMaster } from '../lib/productionMaster'
 import './inventory.css'
 import {CustomerInput} from '../components/CustomerInput'
 import { NewInvoice, NewOrder, OrderProfile, type ProfileSection } from '../components/OrderFlow'
 import { FactoryPanel } from '../components/Factory'
-import {PaymentProgress} from '../components/Metrics'
+import { InvoiceActionsDialog } from '../components/InvoiceActionsDialog'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useFieldArray, useForm } from 'react-hook-form'
@@ -11,13 +12,12 @@ import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Banknote, ClipboardList, Download, ExternalLink, FileBarChart, FileText, MessageCircle, Pencil, Plus, Printer, ReceiptText, RotateCcw, ShoppingCart, Trash2, WalletCards } from 'lucide-react'
 import { z } from 'zod/v3'
-import { api, makeRequestId } from '../lib/api'
+import { api } from '../lib/api'
 import { localIsoDate, money, numberValue, quantity, shortDate, titleCase } from '../lib/format'
-import { invoiceWhatsAppMessage, normalizeWhatsAppPhone, saleLineName, suggestedUnitPrice } from '../lib/salesInvoice'
+import { paymentMethods, statusTone, saleLines, normalizeWhatsAppPhone, saleLineName, suggestedUnitPrice } from '../lib/salesInvoice'
 import { downloadQuotationPdf, printQuotationPdf, quotationWhatsAppMessage, shareQuotationPdf } from '../lib/quotationPdf'
-import { downloadSalesInvoicePdf, printSalesInvoicePdf, shareSalesInvoicePdf } from '../lib/salesInvoicePdf'
 import { printCustomerOrderPdf } from '../lib/customerOrderPdf'
-import type { CompanyProfile, CustomerOrder, CustomerOrderStatus, InventoryPosition, MutationReceipt, Page, Payment, Quotation, Sale } from '../types/api'
+import type { CompanyProfile, CustomerOrder, CustomerOrderStatus, InventoryPosition, MutationReceipt, Page, Quotation, Sale } from '../types/api'
 import { Shortages } from '../components/Fulfilment'
 import { useAppContext } from '../layout/AppShell'
 import { useToast } from '../components/Toast'
@@ -48,7 +48,7 @@ import {
 type SalesTab = 'waste' | 'pellet' | 'shortages' | 'orders' | 'invoices' | 'quotations' | 'outstanding' | 'report'
 const salesTabs: SalesTab[] = ['waste','pellet','orders','shortages', 'invoices', 'quotations', 'outstanding', 'report']
 
-const paymentMethods = ['cash', 'bank_transfer', 'cheque', 'credit', 'accounts_receivable', 'other'] as const
+
 const lineSchema = z.object({
   item_id: z.string().uuid('Select a finished item.'),
   quantity: z.coerce.number().positive('Quantity must be greater than zero.'),
@@ -68,13 +68,6 @@ const saleSchema = z.object({
 }).refine((sale) => sale.amount_paid <= Number(sale.items.reduce((sum, line) => sum + line.quantity * line.unit_price - line.discount, 0).toFixed(2)), {
   message: 'Initial payment cannot exceed the invoice total.',
   path: ['amount_paid'],
-})
-
-const paymentSchema = z.object({
-  payment_date: z.string().min(1, 'Select a payment date.'),
-  amount: z.coerce.number().positive('Amount must be greater than zero.'),
-  method: z.enum(paymentMethods),
-  notes: z.string().max(1000),
 })
 
 const quotationLineSchema = z.object({
@@ -107,7 +100,7 @@ const quotationSchema = z.object({
 }).refine((quotation) => quotation.valid_until >= quotation.quotation_date, { message: 'Valid until cannot be before the quotation date.', path: ['valid_until'] })
 
 type SaleValues = z.infer<typeof saleSchema>
-type PaymentValues = z.infer<typeof paymentSchema>
+
 type QuotationValues = z.infer<typeof quotationSchema>
 const pageSize = 30
 
@@ -118,20 +111,6 @@ function dateAfter(days: number) {
   return new Date(value.getTime() - offset * 60_000).toISOString().slice(0, 10)
 }
 
-function saleLines(sale: Sale) {
-  return sale.sale_items ?? []
-}
-
-function salePayments(sale: Sale) {
-  return sale.sale_payments ?? []
-}
-
-function statusTone(status: string | null | undefined) {
-  if (status === 'paid' || status === 'posted') return 'success' as const
-  if (status === 'partial') return 'warning' as const
-  if (status === 'reversed') return 'danger' as const
-  return 'neutral' as const
-}
 
 export function SalesPage() {
   const { year, me } = useAppContext()
@@ -166,7 +145,7 @@ export function SalesPage() {
   const [printingOrderId, setPrintingOrderId] = useState<string | null>(null)
   const [paymentSale, setPaymentSale] = useState<Sale | null>(null)
   const [reverseSale, setReverseSale] = useState<Sale | null>(null)
-  const [reversePayment, setReversePayment] = useState<{ sale: Sale; payment: Payment } | null>(null)
+
 
   const dateQuery = { from_date: `${year}-01-01`, to_date: `${year}-12-31` }
   const salesQuery = useQuery({
@@ -252,15 +231,6 @@ export function SalesPage() {
     },
     onError: (error) => toast.error('Invoice was not saved', error instanceof Error ? error.message : 'Try again.'),
   })
-  const paymentMutation = useMutation({
-    mutationFn: ({ saleId, body, requestId }: { saleId: string; body: PaymentValues; requestId:string }) => api.post<MutationReceipt, PaymentValues>(`/sales/${saleId}/payments`, body, requestId),
-    onSuccess: async () => {
-      setPaymentSale(null)
-      await invalidate()
-      toast.success('Receipt posted', 'The invoice balance and accounting ledger are current.')
-    },
-    onError: (error) => toast.error('Receipt was not posted', error instanceof Error ? error.message : 'Try again.'),
-  })
   const editQuotationMutation = useMutation({
     mutationFn: (quotationId: string) => api.get<Quotation>(`/quotations/${quotationId}`),
     onSuccess: (quotation) => { setEditingQuotation(quotation); setQuotationOpen(true) },
@@ -295,17 +265,6 @@ export function SalesPage() {
     },
     onError: (error) => toast.error('Order status was not updated', error instanceof Error ? error.message : 'Try again.'),
   })
-  const reverseSaleMutation = useMutation({
-    mutationFn: (sale: Sale) => api.delete<MutationReceipt, { reason: string }>(`/sales/${sale.id}`, { reason: 'Reversed from sales workspace' }),
-    onSuccess: async () => { setReverseSale(null); await invalidate(); toast.success('Invoice reversed', 'All stock and accounting effects were offset.') },
-    onError: (error) => toast.error('Unable to reverse invoice', error instanceof Error ? error.message : 'Try again.'),
-  })
-  const reversePaymentMutation = useMutation({
-    mutationFn: ({ sale, payment }: { sale: Sale; payment: Payment }) => api.delete<MutationReceipt, { reason: string }>(`/sales/${sale.id}/payments/${payment.id}`, { reason: 'Receipt reversed from sales workspace' }),
-    onSuccess: async () => { setReversePayment(null); setPaymentSale(null); await invalidate(); toast.success('Receipt reversed', 'The invoice balance was restored.') },
-    onError: (error) => toast.error('Unable to reverse receipt', error instanceof Error ? error.message : 'Try again.'),
-  })
-
   const pageData = tab === 'outstanding' ? outstandingQuery.data : tab === 'report' ? reportQuery.data : tab === 'quotations' || tab === 'orders' || tab === 'shortages' || tab === 'waste' || tab === 'pellet' ? undefined : salesQuery.data
   const visibleRows = (pageData?.items ?? []).filter(sale => sale.status !== 'reversed')
   const visibleRevenue = visibleRows.reduce((sum, sale) => sum + numberValue(sale.total_amount), 0)
@@ -326,7 +285,7 @@ export function SalesPage() {
 
   return (
     <div className="page-stack">
-      <PageHeader eyebrow={`${year} sales`} title="Sales & receivables" description="Receive customer orders, create quotations and invoices, settle balances, and inspect receivables." actions={<div className="row-actions"><Button variant="secondary" icon={ExternalLink} onClick={() => window.open('/catalog', '_blank', 'noopener,noreferrer')}>Customer catalogue</Button>{canWrite && <>
+      <PageHeader eyebrow={`${year} sales`} title="Sales & receivables" description="Receive customer orders, create quotations and invoices, settle balances, and inspect receivables." actions={<div className="row-actions">{me.active_company_code === 'CK' && <Button variant="secondary" icon={ExternalLink} onClick={() => window.open('/catalog/', '_blank', 'noopener,noreferrer')}>Customer catalogue</Button>}{canWrite && <>
         {tab === 'orders' ? <NewOrder company={me.active_company_id}/> :
           <Button variant="secondary" icon={FileText} onClick={() => { setEditingQuotation(null); setQuotationOpen(true) }}>New quotation</Button>}
         <Button variant={tab === 'orders' ? 'secondary' : 'primary'} icon={Plus} onClick={() => setNewInvoice(true)}>New invoice</Button>
@@ -377,10 +336,7 @@ export function SalesPage() {
       <QuotationActionsDialog quotationId={quotationActionId} onClose={() => setQuotationActionId(null)} />
       {selectedOrder&&<CustomerOrderDialog canVerify={canVerify} initial={profileSection} company={me.active_company_id} invoice={setInvoiceActionId} payment={setPaymentSale} canWrite={canWrite} key={selectedOrder.id} order={ordersQuery.data?.items.find(o=>o.id===selectedOrder.id)??selectedOrder} mutation={orderStatusMutation} printing={printingOrderId===selectedOrder.id} onPrint={order=>void printOrder(order)} onClose={()=>setSelectedOrder(null)}/>}
       <InvoiceActionsDialog saleId={invoiceActionId} onClose={() => setInvoiceActionId(null)} />
-      <PaymentDialog key={paymentSale?.id??'no-sale'} canWrite={canWrite} sale={paymentSale} mutation={paymentMutation} onReverse={(payment) => { if (paymentSale) setReversePayment({ sale: paymentSale, payment }) }} onClose={() => setPaymentSale(null)} />
-
-      <ConfirmDialog open={Boolean(reverseSale)} title="Reverse this invoice?" message={`${reverseSale?.invoice_no ?? 'This invoice'} will remain in the audit trail. Only this invoice's stock, revenue, COGS, and receipts will be offset atomically; other invoices remain unchanged.`} destructive confirmLabel="Post reversal" busy={reverseSaleMutation.isPending} onCancel={() => setReverseSale(null)} onConfirm={() => { if (reverseSale) reverseSaleMutation.mutate(reverseSale) }} />
-      <ConfirmDialog open={Boolean(reversePayment)} title="Reverse this receipt?" message={`${reversePayment?.payment.reference_no ?? 'This receipt'} will remain visible. Only this receipt's accounting effect and its parent invoice balance will be updated; other receipts and invoices remain unchanged.`} destructive confirmLabel="Reverse receipt" busy={reversePaymentMutation.isPending} onCancel={() => setReversePayment(null)} onConfirm={() => { if (reversePayment) reversePaymentMutation.mutate(reversePayment) }} />
+      <SaleActions canWrite={canWrite} paymentSale={paymentSale} reverseSale={reverseSale} setPaymentSale={setPaymentSale} setReverseSale={setReverseSale} invalidate={invalidate} />
       <ConfirmDialog open={Boolean(cancelQuotation)} title="Cancel this quotation?" message={`${cancelQuotation?.quotation_no ?? 'This quotation'} will remain visible in quotation history and can no longer be edited. No other quotation, invoice, stock, or accounting record will be changed.`} destructive confirmLabel="Cancel quotation" busy={cancelQuotationMutation.isPending} onCancel={() => setCancelQuotation(null)} onConfirm={() => { if (cancelQuotation) cancelQuotationMutation.mutate(cancelQuotation) }} />
     </div>
   )
@@ -799,137 +755,6 @@ function SaleDialog({ open, record, mutation, onClose }: {
         <div className="form-total"><span>Balance due</span><strong>{money(total-numberValue(form.watch('amount_paid')))}</strong></div>
         <div className="form-total"><span>Invoice total</span><strong>{money(total)}</strong></div>
       </form>
-    </Dialog>
-  )
-}
-
-function escapeInvoiceHtml(value: unknown) {
-  const text = typeof value === 'string'
-    ? value
-    : typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint'
-      ? `${value}`
-      : ''
-  return text
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#039;')
-}
-
-function printInvoice(sale: Sale) {
-  const popup = window.open('', '_blank')
-  if (!popup) return false
-  popup.opener = null
-  const rows = saleLines(sale).map((line) => {
-    const lineTotal = numberValue(line.line_total) || (
-      numberValue(line.quantity) * numberValue(line.unit_price) - numberValue(line.discount)
-    )
-    return `<tr>
-      <td>${escapeInvoiceHtml(saleLineName(line))}</td>
-      <td class="number">${escapeInvoiceHtml(quantity(line.quantity, 3))}</td>
-      <td class="number">${escapeInvoiceHtml(money(line.unit_price))}</td>
-      <td class="number">${escapeInvoiceHtml(money(line.discount))}</td>
-      <td class="number"><strong>${escapeInvoiceHtml(money(lineTotal))}</strong></td>
-    </tr>`
-  }).join('')
-  popup.document.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Invoice ${escapeInvoiceHtml(sale.invoice_no)}</title><style>
-    *{box-sizing:border-box}body{margin:0;padding:36px;color:#172033;font:14px Arial,sans-serif}.sheet{max-width:900px;margin:0 auto}.head{display:flex;justify-content:space-between;gap:24px;border-bottom:3px solid #2457d6;padding-bottom:20px}.brand{font-size:25px;font-weight:800;color:#173e9b}.meta{text-align:right}.meta h1{margin:0 0 8px;font-size:24px}.meta p,.customer p{margin:4px 0;color:#566278}.customer{display:flex;justify-content:space-between;gap:24px;padding:24px 0}.customer strong{display:block;margin-bottom:6px;font-size:16px}table{width:100%;border-collapse:collapse}th,td{padding:11px 10px;border-bottom:1px solid #dde3ec;text-align:left}th{background:#f3f6fb;color:#566278;font-size:11px;text-transform:uppercase}.number{text-align:right}.totals{width:min(100%,360px);margin:22px 0 0 auto}.total-row{display:flex;justify-content:space-between;padding:7px 0}.total-row.grand{margin-top:5px;padding-top:12px;border-top:2px solid #172033;font-size:18px}.footer{margin-top:54px;padding-top:16px;border-top:1px solid #dde3ec;color:#69758a;font-size:12px}@media print{body{padding:0}@page{size:A4;margin:16mm}}
-  </style></head><body><main class="sheet"><header class="head"><div><div class="brand">CK SYS</div><p>Sales invoice</p></div><div class="meta"><h1>INVOICE</h1><p><strong>${escapeInvoiceHtml(sale.invoice_no)}</strong></p><p>${escapeInvoiceHtml(shortDate(sale.sale_date))}</p><p>${escapeInvoiceHtml(sale.reference_no)}</p>${sale.order_no?`<p>Order #${escapeInvoiceHtml(sale.order_no)}</p>`:''}</div></header><section class="customer"><div><strong>Bill to</strong><p>${escapeInvoiceHtml(sale.customer_name)}</p><p>${escapeInvoiceHtml(sale.customer_phone || 'No phone number')}</p></div><div class="meta"><strong>Status</strong><p>${escapeInvoiceHtml(titleCase(sale.payment_status ?? 'unpaid'))}</p></div></section><table><thead><tr><th>Item</th><th class="number">Quantity</th><th class="number">Unit price</th><th class="number">Discount</th><th class="number">Amount</th></tr></thead><tbody>${rows}</tbody></table><section class="totals"><div class="total-row"><span>Paid</span><strong>${escapeInvoiceHtml(money(sale.paid_amount))}</strong></div><div class="total-row"><span>Balance due</span><strong>${escapeInvoiceHtml(money(sale.balance_due))}</strong></div><div class="total-row grand"><span>Total</span><strong>${escapeInvoiceHtml(money(sale.total_amount))}</strong></div></section><footer class="footer">Thank you for your business.</footer></main></body></html>`)
-  popup.document.close()
-  popup.focus()
-  window.setTimeout(() => popup.print(), 150)
-  return true
-}
-
-function InvoiceActionsDialog({ saleId, onClose }: { saleId: string | null; onClose: () => void }) {
-  const toast = useToast()
-  const [busy, setBusy] = useState<'share' | 'print' | 'download' | null>(null)
-  const invoiceQuery = useQuery({
-    queryKey: ['sales', 'invoice', saleId],
-    queryFn: ({ signal }) => api.get<Sale>(`/sales/${saleId}`, undefined, signal),
-    enabled: Boolean(saleId),
-  })
-  const companyQuery = useQuery({
-    queryKey: ['company-profile'],
-    queryFn: ({ signal }) => api.get<CompanyProfile>('/company-profile', undefined, signal),
-    enabled: Boolean(saleId),
-    staleTime: 60_000,
-  })
-  const sale = invoiceQuery.data
-  const whatsappPhone = normalizeWhatsAppPhone(sale?.customer_phone)
-  const input = sale && companyQuery.data ? { sale, company: companyQuery.data } : null
-  const sendWhatsApp = async () => {
-    if (!input) return
-    setBusy('share')
-    try {
-      const result = await shareSalesInvoicePdf(input, invoiceWhatsAppMessage(input.sale))
-      if (result === 'downloaded') {
-        if (whatsappPhone) window.open(`https://wa.me/${whatsappPhone}?text=${encodeURIComponent(invoiceWhatsAppMessage(input.sale))}`, '_blank', 'noopener,noreferrer')
-        toast.success('Invoice PDF downloaded', whatsappPhone ? 'WhatsApp opened. Attach the downloaded invoice PDF.' : 'Attach the downloaded PDF in WhatsApp.')
-      }
-    } catch (error) {
-      if (!(error instanceof DOMException && error.name === 'AbortError')) toast.error('Invoice could not be shared', error instanceof Error ? error.message : 'Try again.')
-    } finally { setBusy(null) }
-  }
-  const print = async () => {
-    if (!input) return
-    setBusy('print')
-    try { if (!await printSalesInvoicePdf(input) && !printInvoice(input.sale)) toast.error('Print preview did not open', 'Allow pop-ups for this site and try again.') }
-    catch (error) { toast.error('Invoice could not be prepared', error instanceof Error ? error.message : 'Try again.') }
-    finally { setBusy(null) }
-  }
-  const download = async () => {
-    if (!input) return
-    setBusy('download')
-    try { await downloadSalesInvoicePdf(input); toast.success('Invoice downloaded', `${input.sale.invoice_no} was saved as a PDF.`) }
-    catch (error) { toast.error('Invoice could not be downloaded', error instanceof Error ? error.message : 'Try again.') }
-    finally { setBusy(null) }
-  }
-
-  return (
-    <Dialog
-      open={Boolean(saleId)}
-      title={sale ? `Invoice ${sale.invoice_no}` : 'Saved invoice'}
-      description="Review, print, download, or send the saved invoice as a PDF."
-      size="large"
-      onClose={onClose}
-      closeDisabled={Boolean(busy)}
-      footer={<><Button variant="secondary" onClick={onClose} disabled={Boolean(busy)}>Close</Button><Button variant="secondary" icon={MessageCircle} loading={busy === 'share'} disabled={!input || Boolean(busy && busy !== 'share')} onClick={() => void sendWhatsApp()}>WhatsApp</Button><Button variant="secondary" icon={Printer} loading={busy === 'print'} disabled={!input || Boolean(busy && busy !== 'print')} onClick={() => void print()}>Print</Button><Button icon={Download} loading={busy === 'download'} disabled={!input || Boolean(busy && busy !== 'download')} onClick={() => void download()}>Save PDF / Download</Button></>}
-    >
-      {invoiceQuery.isLoading || companyQuery.isLoading ? <LoadingState label="Preparing invoice…" /> : invoiceQuery.isError || companyQuery.isError ? <ErrorState error={invoiceQuery.error ?? companyQuery.error} onRetry={() => { void invoiceQuery.refetch(); void companyQuery.refetch() }} /> : sale ? (
-        <div className="invoice-preview">
-          <div className="invoice-preview__header"><div><span className="eyebrow">Sales invoice{sale.order_no&&` · Order #${sale.order_no}`}</span><h3>{sale.customer_name}</h3><p>{sale.customer_phone || 'No customer phone number saved'}</p><p>{titleCase(sale.payment_method || 'accounts_receivable')}</p></div><div><strong className="mono">{sale.invoice_no}</strong><span>{shortDate(sale.sale_date)}</span><Badge tone={sale.status === 'reversed' ? 'danger' : sale.document_status === 'completed' ? 'success' : 'info'}>{titleCase(sale.status === 'reversed' ? 'reversed' : sale.document_status ?? 'issued')}</Badge><Badge tone={statusTone(sale.payment_status)}>{titleCase(sale.payment_status ?? 'unpaid')}</Badge></div></div>
-          <TableWrap><table><thead><tr><th>Item</th><th className="numeric">Qty</th><th className="numeric">Unit price</th><th className="numeric">Discount</th><th className="numeric">Amount</th></tr></thead><tbody>{saleLines(sale).map((line) => <tr key={line.id}><td><strong>{saleLineName(line)}</strong><span className="table-subtext">{line.item?.sku || line.item_id.slice(0, 8)}</span></td><td className="numeric">{quantity(line.quantity, 3)}</td><td className="numeric">{money(line.unit_price)}</td><td className="numeric">{money(line.discount)}</td><td className="numeric"><strong>{money(line.line_total)}</strong></td></tr>)}</tbody></table></TableWrap>
-          <PaymentProgress net={sale.total_amount} paid={sale.paid_amount} due={sale.balance_due} reversed={sale.status==='reversed'}/>
-          <div className="invoice-preview__totals"><span>Paid <strong>{money(sale.paid_amount)}</strong></span><span>Balance <strong>{money(sale.balance_due)}</strong></span><span>Total <strong>{money(sale.total_amount)}</strong></span></div>
-          {!whatsappPhone ? <InlineNotice tone="warning" title="WhatsApp needs a phone number">Add a valid customer phone number to this invoice to enable WhatsApp.</InlineNotice> : null}
-        </div>
-      ) : null}
-    </Dialog>
-  )
-}
-
-function PaymentDialog({ canWrite, sale, mutation, onReverse, onClose }: {
-  canWrite: boolean
-  sale: Sale | null
-  mutation: ReturnType<typeof useMutation<MutationReceipt, Error, { saleId: string; body: PaymentValues; requestId:string }>>
-  onReverse: (payment: Payment) => void
-  onClose: () => void
-}) {
-  const [requestId] = useState(makeRequestId)
-  const form = useForm<PaymentValues>({ resolver: zodResolver(paymentSchema), values: { payment_date: localIsoDate(), amount: numberValue(sale?.balance_due), method: 'cash', notes: '' } })
-  const submit = form.handleSubmit((body) => { if(sale&&body.amount>numberValue(sale.balance_due)){form.setError('amount',{message:'Amount exceeds the outstanding balance.'});return} if (sale) mutation.mutate({ saleId: sale.id, body, requestId }) })
-  return (
-    <Dialog open={Boolean(sale)} title={`Receipts · ${sale?.invoice_no ?? ''}`} description={`Current balance: ${money(sale?.balance_due)}`} size="large" onClose={onClose} closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={onClose}>Close</Button>{canWrite && <><Button icon={Banknote} loading={mutation.isPending} disabled={!sale || numberValue(sale.balance_due) <= 0} onClick={() => void submit()}>Post receipt</Button></>}</>}>
-      {canWrite && <form className="form-grid form-grid--two" onSubmit={(event) => void submit(event)}>
-        <Field label="Payment date" required error={form.formState.errors.payment_date?.message}><Input type="date" {...form.register('payment_date')} /></Field>
-        <Field label="Amount" required hint={'Remaining after receipt · '+money(numberValue(sale?.balance_due)-numberValue(form.watch('amount')))} error={form.formState.errors.amount?.message}><Input type="number" min="0.01" max={numberValue(sale?.balance_due) || undefined} step="0.01" {...form.register('amount')} /></Field>
-        <Field label="Method" required><Select {...form.register('method')}>{paymentMethods.filter((method) => method !== 'credit' && method !== 'accounts_receivable').map((method) => <option value={method} key={method}>{titleCase(method)}</option>)}</Select></Field>
-        <Field label="Notes"><Textarea rows={2} {...form.register('notes')} /></Field>
-      </form>}
-      <SectionTitle title="Receipt history" />
-      {sale && salePayments(sale).length ? <TableWrap><table><thead><tr><th>Date / reference</th><th>Method</th><th className="numeric">Amount</th><th>Status</th><th /></tr></thead><tbody>{salePayments(sale).map((payment) => <tr key={payment.id}><td><strong className="mono">{payment.reference_no}</strong><span className="table-subtext">{shortDate(payment.payment_date)}</span></td><td>{titleCase(payment.method)}</td><td className="numeric">{money(payment.amount)}</td><td><Badge tone={statusTone(payment.status)}>{titleCase(payment.status ?? 'posted')}</Badge></td><td>{canWrite && <Button size="small" variant="ghost" icon={RotateCcw} disabled={payment.status === 'reversed'} onClick={() => onReverse(payment)}>Reverse</Button>}</td></tr>)}</tbody></table></TableWrap> : <EmptyState message="No receipts have been posted for this invoice." />}
     </Dialog>
   )
 }

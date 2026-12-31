@@ -5,13 +5,13 @@ import { useEffect, useMemo, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { Boxes, Component, Eye, Factory, ImagePlus, PackageOpen, Pencil, Trash2 } from 'lucide-react'
 import { z } from 'zod/v3'
+import { companyPortals } from '../lib/companyPortal'
 import { supabase } from '../lib/supabase'
 import { money, numberValue } from '../lib/format'
 import { keyOf, MasterChoice } from './ProductionOptions'
 import type { InventoryItem, MutationReceipt } from '../types/api'
 import { Dialog } from './Dialog'
 import { Badge, Button, Field, Input, Select, Textarea } from './UI'
-
 
 export const productSchema = z.object({
   sku: z.string().max(80).optional(),
@@ -22,6 +22,13 @@ export const productSchema = z.object({
   selling_price: z.coerce.number().positive('Selling price must be greater than zero.'),
   image_url: z.string().url('Product image URL is invalid.').max(1000).or(z.literal('')),
   description: z.string().max(500, 'Use no more than 500 characters.'),
+  show_in_catalog: z.boolean(),
+  catalog_colours: z.string().max(300),
+  catalog_material: z.string().max(150),
+  catalog_dimensions: z.string().max(150),
+  catalog_packaging: z.string().max(300),
+  catalog_specs: z.string().max(1000),
+  catalog_images: z.array(z.string()).max(5),
   is_active: z.boolean(),
 }).refine(v => keyOf(v.product_category) !== 'frame stand' || Number(v.size_inches) > 0, {
   path: ['size_inches'], message: 'Enter a positive size in inches.',
@@ -74,6 +81,8 @@ export function ProductDialog({
   mutation: UseMutationResult<MutationReceipt, Error, ProductMutationInput>
   onClose: () => void
 }) {
+  const isCK = company.toLowerCase() === 'ck' || company === companyPortals.ck.companyId
+  const [photos, setPhotos] = useState<File[]>([])
   const [imageFile, setImageFile] = useState<File | null>(null)
   const [imageError, setImageError] = useState<string | null>(null)
   const imagePreview = useMemo(() => (imageFile ? URL.createObjectURL(imageFile) : ''), [imageFile])
@@ -88,6 +97,13 @@ export function ProductDialog({
       selling_price: numberValue(record?.selling_price),
       image_url: record?.image_url ?? '',
       description: record?.description ?? '',
+      show_in_catalog: isCK && !!record?.show_in_catalog,
+      catalog_colours: record?.catalog_colours ?? '',
+      catalog_dimensions: record?.catalog_dimensions ?? '',
+      catalog_material: record?.catalog_material ?? '',
+      catalog_packaging: record?.catalog_packaging ?? '',
+      catalog_specs: record?.catalog_specs ?? '',
+      catalog_images: record?.catalog_images ?? [],
       is_active: record?.is_active ?? true,
     },
   })
@@ -114,11 +130,14 @@ export function ProductDialog({
   const submit = (addMold = false) => form.handleSubmit(async (values) => {
     setImageError(null)
     let uploaded: { path: string; url: string } | null = null
+    const gallery: { path: string; url: string }[] = []
     let productSaved = false
     try {
       uploaded = imageFile ? await uploadProductImage(imageFile) : null
+      for (const file of photos) gallery.push(await uploadProductImage(file))
       const body = {
         ...values,
+        catalog_images: [...values.catalog_images, ...gallery.map(photo => photo.url)],
         size_inches: frame ? Number(values.size_inches) : undefined,
         sku: values.sku || undefined,
         image_url: uploaded?.url ?? values.image_url,
@@ -127,11 +146,12 @@ export function ProductDialog({
       const saved = await mutation.mutateAsync({ ...(record ? { id: record.id } : {}), body })
       productSaved = true
       if (addMold && saved.id && values.is_active) onMold?.(saved.id)
-      const oldPath = storagePath(record?.image_url)
-      if (oldPath && record?.image_url !== body.image_url) {
-        await supabase.storage.from('product-images').remove([oldPath])
-      }
+      const removed = [record?.image_url, ...(record?.catalog_images ?? [])]
+        .filter(url => url && url !== body.image_url && !body.catalog_images.includes(url))
+        .map(storagePath).filter((path): path is string => !!path)
+      if (removed.length) await supabase.storage.from('product-images').remove(removed)
     } catch (error) {
+      if (!productSaved && gallery.length) await supabase.storage.from('product-images').remove(gallery.map(photo => photo.path))
       if (uploaded && !productSaved) await supabase.storage.from('product-images').remove([uploaded.path])
       setImageError(error instanceof Error ? error.message : 'The product image could not be saved.')
     }
@@ -142,7 +162,7 @@ export function ProductDialog({
       open={open}
       onClose={onClose}
       title={record ? 'Edit product' : 'Add product'}
-      description="Create a customer-ready product once, then reuse it in production, quotations, invoices, and the order portal."
+      description="Create a customer-ready product once, then reuse it in production, quotations and invoices."
       size="wide"
       closeDisabled={mutation.isPending}
       footer={
@@ -216,7 +236,7 @@ export function ProductDialog({
               Selected: {imageFile.name}
             </small>
           ) : null}
-          <small>One image only · Square (1:1) recommended · JPG, PNG, or WebP · maximum 5 MB</small>
+          <small>Cover image · Square (1:1) recommended · JPG, PNG, or WebP · maximum 5 MB</small>
           {imageError ? (
             <span className="field__error" role="alert">
               {imageError}
@@ -254,7 +274,7 @@ export function ProductDialog({
           <Field
             label="Selling price"
             required
-            hint="Shown in quotations and the customer portal."
+            hint="Used for quotations and invoices."
             error={form.formState.errors.selling_price?.message}
           >
             <Input type="number" min="0.01" step="0.01" {...form.register('selling_price')} />
@@ -270,6 +290,36 @@ export function ProductDialog({
           >
             <Textarea rows={4} maxLength={500} {...form.register('description')} placeholder="Describe this product…" />
           </Field>
+          {isCK && <>
+            <label className="field--span-2">
+              <input type="checkbox" {...form.register('show_in_catalog')} /> Show in Public Catalogue
+              <small> Only active products appear. Check all public text and images for confidential details.</small>
+            </label>
+            <Field label="Available colours"><Input maxLength={300} placeholder="Blue, green, white" {...form.register('catalog_colours')} /></Field>
+            <Field label="Material"><Input maxLength={150} {...form.register('catalog_material')} /></Field>
+            <Field label="Dimensions"><Input maxLength={150} placeholder={frame ? 'Defaults to frame size' : 'Include units'} {...form.register('catalog_dimensions')} /></Field>
+            <Field label="Packaging"><Input maxLength={300} {...form.register('catalog_packaging')} /></Field>
+            <Field label="Public specifications" className="field--span-2">
+              <Textarea rows={2} maxLength={1000} {...form.register('catalog_specs')} />
+            </Field>
+            <Field label="Gallery photos" className="field--span-2" hint="Up to five additional images, 5 MB each.">
+              <input type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={event => {
+                const files = Array.from(event.target.files ?? [])
+                if (files.length + form.getValues('catalog_images').length > 5) {
+                  event.target.value = ''
+                  setPhotos([])
+                  setImageError('Choose up to five gallery photos in total.')
+                } else {
+                  setPhotos(files)
+                  setImageError(null)
+                }
+              }} />
+            </Field>
+            {form.watch('catalog_images').map((url,index) => <button key={url} type="button"
+              onClick={() => form.setValue('catalog_images',form.getValues('catalog_images').filter(photo => photo !== url))}>
+              <img width="48" src={url} alt="" /> Remove photo {index + 1}
+            </button>)}
+          </>}
           <Field label="Status" required>
             <Select required value={String(form.watch('is_active'))}
               onChange={event => form.setValue('is_active', event.target.value === 'true')}>
@@ -321,6 +371,7 @@ export function ProductCards({
                   {product.size_inches ? product.size_inches + '″' : ''}
                 </span>
                 <h3>{product.name}</h3>
+                {product.show_in_catalog && product.is_active && <Badge tone="success">Public catalogue</Badge>}
                 <span className="mono product-admin-card__sku">{product.sku || 'Auto SKU'}</span>
               </div>
               <p>{product.description || 'No description has been added yet.'}</p>

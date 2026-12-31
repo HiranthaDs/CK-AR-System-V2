@@ -149,3 +149,12 @@ button.flow-node:hover {
     padding: 10px;
   }
 }
+
+.sorting-garbage {
+  display: grid;
+  gap: 4px;
+  padding: 12px 16px;
+  border-left: 4px solid #d99019;
+  background: #d9901918;
+  border-radius: 6px;
+}

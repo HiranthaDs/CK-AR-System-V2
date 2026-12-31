@@ -2,7 +2,16 @@ import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), {
+    name: 'catalog-directory',
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        if (request.url?.split('?')[0] !== '/catalog') return next()
+        response.writeHead(302, { Location: request.url.replace('/catalog', '/catalog/') })
+        response.end()
+      })
+    },
+  }],
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
@@ -23,6 +32,7 @@ export default defineConfig({
     strictPort: true,
   },
   build: {
+    rollupOptions: { input: ['index.html', 'catalog/index.html'] },
     sourcemap: true,
     target: 'es2022',
   },

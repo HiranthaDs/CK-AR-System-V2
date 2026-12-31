@@ -1,7 +1,16 @@
 import type { InventoryPosition, Sale, SaleLine } from '../types/api'
 import { money, numberValue, quantity, shortDate } from './format'
 
-function saleLines(sale: Sale) {
+export function statusTone(status: string | null | undefined) {
+  if (status === 'paid' || status === 'posted') return 'success' as const
+  if (status === 'partial') return 'warning' as const
+  if (status === 'reversed') return 'danger' as const
+  return 'neutral' as const
+}
+
+export const paymentMethods = ['cash', 'bank_transfer', 'cheque', 'credit', 'accounts_receivable', 'other'] as const
+
+export function saleLines(sale: Sale) {
   return sale.sale_items ?? []
 }
 

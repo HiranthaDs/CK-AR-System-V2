@@ -218,6 +218,15 @@ it('shows category tabs on an empty catalogue and keeps manual names across depe
   await add('Product type','Metal')
   expect(post).toHaveBeenCalledWith('/production-options',expect.objectContaining({parent:'Brackets',field:'product_type',label:'Metal'}))
   expect(name).toHaveValue('Custom name')
+  const publish = screen.getByRole('checkbox', { name: /Show in Public Catalogue/ })
+  expect(publish).not.toBeChecked()
+  await user.click(publish)
+  await user.type(screen.getByLabelText('Available colours'), 'Blue, Green')
+  fireEvent.change(screen.getByLabelText(/Selling price/), {target:{value:'110'}})
+  await user.click(screen.getByRole('button', {name:'Save product'}))
+  await waitFor(() => expect(post).toHaveBeenCalledWith('/products',expect.objectContaining({
+    show_in_catalog: true, catalog_colours: 'Blue, Green', name: 'Custom name',
+  })))
 })
 
 it('combines catalogue checks with custom categories and status without granting write access', async () => {

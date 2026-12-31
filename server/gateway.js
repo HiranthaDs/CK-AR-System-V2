@@ -513,8 +513,8 @@ export class SupabaseGateway {
     return value
   }
 
-  async publicCatalog(requestId) {
-    const data = await this.serviceRpc('erp_public_catalog', {}, { requestId, retrySafe: true })
+  async publicCatalog(requestId, companyId = null) {
+    const data = await this.serviceRpc('erp_public_catalog', { p_company_id: companyId }, { requestId, retrySafe: true })
     if (!Array.isArray(data))
       throw new ApiError(502, 'Catalogue returned an invalid result', {
         code: 'invalid_upstream',
@@ -539,23 +539,6 @@ export class SupabaseGateway {
         headers: { 'WWW-Authenticate': 'CatalogKey' },
       })
     return companyId
-  }
-
-  async submitPublicOrder(payload, idempotencyKey, requestId) {
-    const data = await this.serviceRpc(
-      'erp_submit_public_order',
-      {
-        p_payload: payload,
-        p_request_key: idempotencyKey,
-      },
-      { requestId, retrySafe: true, idempotencyKey },
-    )
-    const value = unwrap(data)
-    if (!value || typeof value !== 'object' || Array.isArray(value))
-      throw new ApiError(502, 'Order submission returned an invalid result', {
-        code: 'invalid_upstream',
-      })
-    return value
   }
 
   async serviceRpc(functionName, payload, { requestId, retrySafe, idempotencyKey }) {

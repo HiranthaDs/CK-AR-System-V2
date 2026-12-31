@@ -427,7 +427,7 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
       {inMaster && (master==='RM types'||master==='Waste categories') && <FactoryMaster key={master+company} company={company} kind={master==='RM types'?'RM':'Waste'} write={production} admin={permissions.includes('system.admin')}/>}
       {inMaster&&master==='Rate master'&&rates&&<Button onClick={()=>setConversionTypeOpen(true)}>Add conversion type</Button>}
       {tab==='purchases'&&<MasterNavigation label="Bulk RM" value={bulkTab} items={['Purchases','Sorting','Waste sales'] as const} onChange={setBulkTab}/>}
-      {tab==='purchases'&&bulkTab!=='Purchases'&&<FactoryPanel company={company} key={bulkTab+company} area={bulkTab==='Sorting'?'sort':'waste'} write={bulkTab==='Sorting'?production:permissions.includes('sales.write')||permissions.includes('system.admin')}/>}
+      {tab==='purchases'&&bulkTab!=='Purchases'&&<FactoryPanel company={company} key={bulkTab+company} readSales={permissions.includes('sales.read')||permissions.includes('system.admin')} area={bulkTab==='Sorting'?'sort':'waste'} write={bulkTab==='Sorting'?production:permissions.includes('sales.write')||permissions.includes('system.admin')}/>}
       {(tab==='stores'||tab==='qc'||tab==='dashboard')&&<FactoryPanel company={company} key={company+tab} area={tab==='dashboard'?'summary':tab} write={production}/>}
       {(tab==='runs'||tab==='conversions')&&factory.isError&&<ErrorState error={factory.error} onRetry={()=>void factory.refetch()}/>}
       {(tab==='runs'||tab==='conversions')&&staged===false&&permissions.includes('system.admin')&&<small>Using the original workflow. Configure staged production under Master → RM types.</small>}

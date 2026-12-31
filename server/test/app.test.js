@@ -38,7 +38,7 @@ describe('Node API handler', () => {
       verifyCatalogCredential: vi.fn(async () => COMPANY_ID),
       publicCatalog: vi.fn(async () => [{
         id: '00000000-0000-4000-8000-000000000003', sku: 'PRD-1', name: 'Frame stand',
-        category: 'Frame Stand', image_url: 'https://example.com/frame.webp', selling_price: 1200,
+        category: 'Frame Stand', image_url: 'https://example.com/frame.webp', selling_price: 1200, cost: 500, supplier: "internal", margin: 700,
         description: 'A strong display stand.',
       }]),
     }
@@ -244,6 +244,18 @@ describe('Node API handler', () => {
     expect((await response.json()).code).toBe('http_error')
   })
 
+  it('allows anonymous reads only and strips private product fields', async () => {
+    const response = await fetch(origin + '/api/v1/public/catalog')
+    expect(response.status).toBe(200)
+    expect((await response.json()).items).toEqual([{
+      id: '00000000-0000-4000-8000-000000000003', sku: 'PRD-1', name: 'Frame stand',
+      category: 'Frame Stand', image_url: 'https://example.com/frame.webp', description: 'A strong display stand.',
+    }])
+    for (const path of ['catalog', 'orders']) {
+      expect((await fetch(origin + '/api/v1/public/' + path, { method: 'POST' })).ok).toBe(false)
+    }
+  })
+
   it('protects the external catalogue with scoped API headers', async () => {
     const missing = await fetch(`${origin}/api/v1/integrations/catalog/products`)
     expect(missing.status).toBe(401)
@@ -255,9 +267,10 @@ describe('Node API handler', () => {
     })
     expect(accepted.status).toBe(200)
     expect(await accepted.json()).toEqual(expect.objectContaining({
-      api_version: '1.0', catalog_id: apiId,
+      api_version: '2.0', catalog_id: apiId,
       items: [expect.objectContaining({ name: 'Frame stand', image_url: 'https://example.com/frame.webp' })],
     }))
+    expect(gateway.publicCatalog).toHaveBeenCalledWith(expect.any(String), COMPANY_ID)
     expect(gateway.verifyCatalogCredential).toHaveBeenCalledWith(apiId, apiKey, expect.any(String))
   })
 

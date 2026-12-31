@@ -40,6 +40,7 @@ export function createStaticHandler(directory) {
       return
     }
 
+    if (pathname === '/catalog' || pathname === '/catalog/') pathname = '/catalog/index.html'
     const requested = resolve(root, `.${pathname}`)
     const contained = requested === root || requested.startsWith(`${root}${sep}`)
     const file = contained && await isFile(requested) ? requested : index

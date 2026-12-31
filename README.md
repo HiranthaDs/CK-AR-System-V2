@@ -10,7 +10,7 @@ Production: [https://ck-sys-v3.vercel.app](https://ck-sys-v3.vercel.app)
 - Supabase Auth sign-in, recovery OTP/link flows, and secure password changes
 - Super-administrator account creation, activation/deactivation, and controlled removal
 - Raw-material purchasing, conversions, piecework, production, and finished stock
-- Product catalogue with Supabase Storage images and public customer order requests
+- Product catalogue with Supabase Storage images and read-only WhatsApp enquiries at `/catalog/`
 - Quotations, invoices, partial receipts, balances, and server-calculated COGS
 - Employees, daily targets, overtime, payroll, paysheets, and settlements
 - Double-entry journals, warning-confirmed universal journals, ledger, financial reports, PDF Studio, immutable reversals, and audit history
@@ -43,7 +43,7 @@ The browser never receives `SUPABASE_SECRET_KEY` and never writes ERP tables dir
 - npm
 - A Supabase project with every migration in `supabase/migrations/` applied
 - A Supabase publishable key
-- A rotated server-only `sb_secret_...` key for public catalogue/order RPCs and in-app account creation
+- A rotated server-only `sb_secret_...` key for public catalogue RPCs and in-app account creation
 
 ## Apply the database
 
@@ -95,9 +95,9 @@ npm run manual:screenshots
 npm run manual:build
 ```
 
-## Future website product API
+## Public CK catalogue and partner website API
 
-Company administrators enable the Live Catalog API at the very bottom of Settings and copy the generated public URL. A static or partner website calls Supabase directly, so it needs no separate backend, database, Supabase key, or private API key:
+The standalone [CK catalogue](docs/WEBSITE_CATALOG_API.md#ck-customer-website) uses the Node API directly. For partner sites, CK administrators enable the Live Catalog API at the very bottom of Settings and copy the generated public URL. A static or partner website calls Supabase directly, so it needs no separate backend, database, Supabase key, or private API key:
 
 ```js
 const response = await fetch('https://PROJECT.supabase.co/functions/v1/website-catalog?catalog_id=CATALOG_ID')
@@ -108,11 +108,11 @@ console.log(catalog.company)
 console.log(catalog.items)
 ```
 
-The CORS-enabled, versioned response reads the same live Supabase data managed by this admin portal. It contains public company details plus each active product's ID, SKU, name, category, one Storage image URL, selling price, short description, unit, and update time. It never exposes stock, cost, worker, customer, accounting, credential, or write data. Regenerating or disabling the link invalidates the old URL.
+The CORS-enabled, versioned response reads the same live Supabase data managed by this admin portal. It includes the CK company name and approved active CK products with public descriptions, specifications and photos. Regenerating or disabling the link invalidates the old URL.
 
 See [Website Catalog API](docs/WEBSITE_CATALOG_API.md) for plain HTML and React examples, the response contract, and deployment checks.
 
-The database migration and Supabase-hosted endpoint are deployed once per Supabase project (they are already deployed for the linked CK SYS project):
+The database migration and Supabase-hosted endpoint are deployed once per Supabase project:
 
 ```bash
 npx supabase@2.122.1 db push --linked
@@ -127,7 +127,7 @@ The checked-in `vercel.json` does all routing:
 
 - `/api/v1/*` is routed to the single Node Function in `api/handler.js`.
 - React files are built into `dist/`.
-- Non-API deep links such as `/ck/dashboard`, `/ar/login`, and `/catalog` receive the SPA entry point.
+- ERP routes receive the SPA entry point. Serve `/catalog/` from `dist/catalog/index.html`.
 
 Use [deploy.env.example](deploy.env.example) when configuring the Vercel project. Set Production variables from the Supabase project that holds the ERP records. Set Preview variables from the staging project.
 
@@ -138,7 +138,7 @@ Use [deploy.env.example](deploy.env.example) when configuring the Vercel project
 | `VITE_API_URL` | Browser build | Set to `/api/v1` or omit; this is the default |
 | `SUPABASE_URL` | Node Function | Optional override. Match `VITE_SUPABASE_URL` when set |
 | `SUPABASE_PUBLISHABLE_KEY` | Node Function | Optional override. Use a key from that same project |
-| `SUPABASE_SECRET_KEY` | Node Function only | Required for catalogue/order RPCs, account creation, and the fingerprint collector |
+| `SUPABASE_SECRET_KEY` | Node Function only | Required for catalogue RPCs, account creation, and the fingerprint collector |
 | `SUPABASE_SCHEMA` | Node Function | Optional; defaults to `public` |
 | `APP_ENV` | Node Function | Set to `production` |
 
@@ -180,7 +180,7 @@ https://YOUR_DOMAIN/api/v1/health/ready
 https://YOUR_DOMAIN/login
 https://YOUR_DOMAIN/ck/login
 https://YOUR_DOMAIN/ar/login
-https://YOUR_DOMAIN/catalog
+https://YOUR_DOMAIN/catalog/
 ```
 
 Then sign in and test both CK and AR company selection, one read screen, one reversible write, file upload, quotation/invoice PDF generation, payroll, accounting reports, audit export, account administration, and password recovery.

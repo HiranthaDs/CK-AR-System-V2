@@ -4,8 +4,9 @@ WORKDIR /app
 
 COPY package.json package-lock.json ./
 RUN npm ci
-COPY index.html Logo.png tsconfig*.json vite.config.ts eslint.config.js ./
+COPY index.html Logo.png AR.png tsconfig*.json vite.config.ts eslint.config.js ./
 COPY src ./src
+COPY catalog ./catalog
 COPY shared ./shared
 
 ARG VITE_SUPABASE_URL

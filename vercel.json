@@ -13,7 +13,11 @@
       "destination": "https://ck-ar-system-v2-api.onrender.com/api/v1/:path*"
     },
     {
-      "source": "/((?!api/).*)",
+      "source": "/catalog",
+      "destination": "/catalog/index.html"
+    },
+    {
+      "source": "/((?!api/|catalog/).*)",
       "destination": "/index.html"
     }
   ],

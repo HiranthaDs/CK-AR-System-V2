@@ -228,12 +228,20 @@ function catalogCredential(ctx, requestKey) {
   }
 }
 
+// Strip unknown fields even if a future database response grows.
+const catalogItem = z.object({
+  id: z.string().uuid(), sku: z.string(), name: z.string(), category: z.string(),
+  type: z.string().nullish(), description: z.string().nullish(), image_url: z.string().nullish(),
+  images: z.array(z.string()).optional(), colours: z.string().nullish(), dimensions: z.string().nullish(),
+  material: z.string().nullish(), specifications: z.string().nullish(), packaging: z.string().nullish(),
+})
+
 function catalogPayload(items, catalogId) {
   return {
-    api_version: '1.0',
+    api_version: '2.0',
     catalog_id: catalogId,
     generated_at: new Date().toISOString(),
-    items,
+    items: z.array(catalogItem).parse(items),
   }
 }
 
@@ -1005,15 +1013,11 @@ add('GET', '/health/ready', { public: true }, async (ctx) => {
   }
 })
 
-add('GET', '/public/catalog', { public: true }, async (ctx) => ({
-  body: catalogPayload(await ctx.gateway.publicCatalog(ctx.requestId), 'public'),
-}))
-add('POST', '/public/orders', { public: true }, async (ctx) => {
-  const payload = body(ctx, schemas.publicOrder)
-  delete payload.website
-  return {
-    status: 201,
-    body: await ctx.gateway.submitPublicOrder(payload, idempotency(ctx), ctx.requestId),
+add('GET', '/public/catalog', { public: true }, async (ctx) => {
+  try {
+    return { body: catalogPayload(await ctx.gateway.publicCatalog(ctx.requestId), 'public') }
+  } catch {
+    throw new ApiError(503, 'The catalogue is temporarily unavailable.', { code: 'catalog_unavailable' })
   }
 })
 
@@ -1026,9 +1030,9 @@ add('GET', '/integrations/catalog/products', { public: true }, async (ctx) => {
       headers: { 'WWW-Authenticate': 'CatalogKey' },
     })
   }
-  await ctx.gateway.verifyCatalogCredential(apiId, apiKey, ctx.requestId)
+  const companyId = await ctx.gateway.verifyCatalogCredential(apiId, apiKey, ctx.requestId)
   return {
-    body: catalogPayload(await ctx.gateway.publicCatalog(ctx.requestId), apiId),
+    body: catalogPayload(await ctx.gateway.publicCatalog(ctx.requestId, companyId), apiId),
   }
 })
 
@@ -1221,6 +1225,21 @@ const listSpecs = [
   ['GET','/factory/labels',['production.read','inventory.read','sales.read'],{any:true,source:'factory_labels',allowed:['name'],defaultOrder:'name',includeStatus:false,}],
   ['GET','/factory/stores',['production.read','inventory.read','sales.read'],{any:true,source:'factory_stores',allowed:['name'],defaultOrder:'name',includeStatus:false,}],
   ['GET','/factory/events',['production.read','inventory.read'],{any:true,source:'factory_events',allowed:['work_date'],defaultOrder:'work_date',includeStatus:false,}],
+  ['GET', '/factory/sorting', ['production.read', 'inventory.read'], {
+    any: true, source: 'factory_events', allowed: ['created_at'], defaultOrder: 'created_at',
+    includeStatus: false, dateColumn: 'work_date',
+    extra: ({ query }) => [
+      f('process', 'eq', 'sort'),
+      ...(query.get('rm_id') ? [f('rm_id', 'eq', requireUuid(query.get('rm_id'), 'rm_id'))] : []),
+    ],
+  }],
+  ['GET', '/factory/waste-sales', ['sales.read'], {
+    source: 'sales',
+    select: '*,sale_items!inner(*,item:inventory_items!sale_items_item_id_fkey!inner(id,name,sku,unit,bin:factory_bins!factory_bins_id_fkey!inner(store,detail))),sale_payments(*)',
+    extra: () => [f('sale_items.item.bin.store', 'eq', 'Waste')],
+    allowed: ['created_at', 'sale_date'], defaultOrder: 'created_at',
+    dateColumn: 'sale_date', searchColumn: 'invoice_no',
+  }],
   ['GET','/factory/qc',['production.read'],{any:true,source:'factory_qc',allowed:['production_date'],defaultOrder:'production_date',includeStatus:false,}],
   ['GET','/sales-customers',['sales.read'],{source:'sales_customer_directory',allowed:['name'],defaultOrder:'name',includeStatus:false}],
   ['GET','/operation-choices',['sales.read','inventory.read'],{any:true,source:'operation_choices',allowed:['label'],defaultOrder:'label',includeStatus:false}],

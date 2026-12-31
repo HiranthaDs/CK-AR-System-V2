@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>CK Plastic · Product Catalogue</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./catalog.js"></script>
+  </head>
+  <body>
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="chat" viewBox="0 0 24 24">
+        <path d="M3.6 17.2a10 10 0 1 1 3.6 3.5L2 22Z" />
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M8 6.6c.5-.2 1-.1 1.2.4l1 2.2c.3.7-.6 1.4-1 1.9.9 1.7 2 2.6 3.8 3.4l1.3-1.4c.2-.2.5-.2.9 0l2.3 1.1c.5.3.3 1.4-.1 2-1 1.4-2.6 1.6-4.8.7-2.5-1-4.7-3-6-5.7C5.8 9.4 6.2 7.3 8 6.6Z"
+        />
+      </symbol>
+      <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6" /></symbol>
+    </svg>
+    <main>
+      <header>
+        <div class="brand">
+          <button id="menu" aria-label="Browse categories" aria-expanded="false" aria-controls="categories">
+            <svg viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18" /></svg>
+          </button>
+          <a class="logo" href="/catalog/"><img src="./logo.png" alt="CK Plastic" /></a>
+          <nav id="categories" aria-label="Product categories" hidden></nav>
+        </div>
+        <label class="search">
+          <input type="search" placeholder="Search products, codes, colours…" aria-label="Search products" />
+          <svg viewBox="0 0 24 24">
+            <circle cx="10" cy="10" r="7" />
+            <path d="m16 16 5 5" />
+          </svg>
+        </label>
+        <a id="contact" target="_blank" rel="noopener noreferrer" aria-label="Contact CK Plastic on WhatsApp"
+          ><svg><use href="#chat" /></svg><span>WhatsApp</span></a
+        >
+      </header>
+      <div class="panel">
+        <section class="hero">
+          <div>
+            <h1>Plastic essentials<br />for <em>every day.</em></h1>
+            <p>
+              Explore CK Plastic’s range of clips, frame stands and more. Choose a product to enquire on
+              WhatsApp.
+            </p>
+            <a class="browse" href="#products"
+              >View products
+              <i
+                ><svg><use href="#arrow" /></svg></i
+            ></a>
+          </div>
+          <img src="./hero.webp" alt="" fetchpriority="high" />
+        </section>
+        <section id="products" aria-label="Products">
+          <div id="filters" aria-label="Filter by category"></div>
+          <p id="status" role="status">Loading products…</p>
+          <button id="retry" hidden>Try again</button>
+          <div id="grid"></div>
+        </section>
+      </div>
+    </main>
+    <dialog aria-labelledby="name">
+      <button id="close" aria-label="Close product details">×</button>
+      <div id="detail"></div>
+    </dialog>
+  </body>
+</html>

@@ -1,6 +1,9 @@
+import { WasteSales } from './WasteSales'
+import { MasterNavigation } from './MasterNavigation'
+import { SortingReport, type SortRecord } from './SortingReport'
 import { productionHours, splitKilograms } from '../lib/productionInputs'
 import { useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { api, makeRequestId } from '../lib/api'
 import { useMaster, useFactory, type FactoryLabel as Label } from '../lib/productionMaster'
@@ -19,6 +22,7 @@ import {
   Field,
   Input,
   LoadingState,
+  Pagination,
   SearchBox,
   SectionTitle,
   Select,
@@ -231,13 +235,19 @@ export function FactoryPanel({
   area,
   write,
   initialProduct,
+  readSales = true,
 }: {
+  readSales?: boolean
   company: string
   area: Action | 'stores' | 'summary' | 'pellets'
   write: boolean
   initialProduct?: InventoryItem | null
 }) {
   const [action, setAction] = useState<Action>()
+  const [wasteTab, setWasteTab] = useState<'Sales' | 'Invoices' | 'Stock'>('Sales')
+  const [wasteRevision, setWasteRevision] = useState(0)
+  const showSales = area === 'waste' && readSales && wasteTab !== 'Stock'
+  const [sortingRevision, setSortingRevision] = useState(0)
   const [inspection, setInspection] = useState('')
   const [search, setSearch] = useState('')
   const [store, setStore] = useState('')
@@ -358,7 +368,12 @@ export function FactoryPanel({
               </table>
             </TableWrap>
           ))}
-        {(area === 'stores' || material) && (
+        {area === 'waste' && readSales && (
+          <MasterNavigation label="Waste sales views" secondary items={['Sales', 'Invoices', 'Stock'] as const}
+            value={wasteTab} onChange={setWasteTab} />
+        )}
+        {showSales && <WasteSales key={wasteRevision} company={company} stock={list} write={write} invoices={wasteTab === 'Invoices'} />}
+        {(area === 'stores' || material) && !showSales && (
           <>
             <div className="toolbar">
               <SearchBox placeholder="Material or category" value={search} onChange={setSearch} />
@@ -400,6 +415,7 @@ export function FactoryPanel({
           </>
         )}
       </Card>
+      {area === 'sort' && <SortingHistory key={sortingRevision} company={company} stock={list} />}
       {area === 'stores' && (
         <Card>
           <SectionTitle
@@ -460,9 +476,125 @@ export function FactoryPanel({
           selected={inspection}
           initialProduct={initialProduct ?? null}
           close={() => setAction(undefined)}
+          onSaved={() => {
+            if (action === 'waste') {
+              setWasteTab('Sales')
+              setWasteRevision((value) => value + 1)
+            }
+            if (action === 'sort') setSortingRevision((value) => value + 1)
+            setAction(undefined)
+          }}
         />
       )}
     </div>
+  )
+}
+
+function SortingHistory({ company, stock }: { company: string; stock: Store[] }) {
+  const [date, setDate] = useState('')
+  const [rm, setRm] = useState('')
+  const [page, setPage] = useState(1)
+  const crew = useMaster<Employee>(company, '/factory/crew')
+  const [tab, setTab] = useState<'Records' | 'Report'>('Records')
+  const report = tab === 'Report'
+  const firstPage = report ? 1 : page
+  const history = useQuery({
+    queryKey: ['master', company, '/factory/sorting', date, rm, firstPage, tab],
+    queryFn: async ({ signal }) => {
+      const fetchPage = (number: number) => api.list<Entry & SortRecord>('/factory/sorting', {
+        page: number, page_size: report ? 100 : 20, rm_id: rm || undefined,
+        from_date: date || undefined, to_date: date || undefined,
+      }, signal)
+      const result = await fetchPage(firstPage)
+      if (!report) return result
+      const items = [...result.items]
+      for (let next = 2; next <= result.pages; next++) {
+        items.push(...(await fetchPage(next)).items)
+      }
+      if (new Set(items.map((row) => row.id)).size !== result.total || items.length !== result.total) {
+        throw new Error('Sorting records changed. Refresh the report.')
+      }
+      return { ...result, items }
+    },
+  })
+  const materials = new Map(stock.filter((s) => s.store === 'Bulk RM').map((s) => [s.rm_id, s.rm_type]))
+  const names = new Map(crew.data?.map((employee) => [employee.id, employee.name]))
+  return (
+    <Card>
+      <MasterNavigation label="Sorting views" secondary items={['Records', 'Report'] as const} value={tab} onChange={setTab} />
+      <SectionTitle title={report ? 'Sorting report' : 'Sorting history'}
+        description="Garbage = Bulk input − Pure RM − Recoverable waste. Yield is the percentage of pure RM." />
+      <div className="toolbar">
+        <Field label="Work date">
+          <Input type="date" value={date} max={localIsoDate()} onChange={(e) => {
+            setDate(e.target.value)
+            setPage(1)
+          }} />
+        </Field>
+        <Field label="RM type">
+          <Select value={rm} onChange={(e) => {
+            setRm(e.target.value)
+            setPage(1)
+          }}>
+            <option value="">All RM types</option>
+            {[...materials].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </Select>
+        </Field>
+        {(date || rm) && <Button variant="secondary" onClick={() => {
+          setDate('')
+          setRm('')
+          setPage(1)
+        }}>Clear filters</Button>}
+      </div>
+      {history.isError ? (
+        <ErrorState error={history.error} onRetry={() => void history.refetch()} />
+      ) : !history.data ? (
+        <LoadingState />
+      ) : !history.data.items.length ? (
+        <EmptyState message={date || rm ? 'No matching sorting records.' : 'No sorting records yet.'} />
+      ) : (
+        report ? <SortingReport records={history.data.items} materials={materials} date={date} rm={rm} /> :
+        <>
+          <TableWrap layout="records">
+            <table aria-label="Sorting history">
+              <thead>
+                <tr>
+                  {['Work date', 'RM type', 'Bulk input', 'Pure RM', 'Yield', 'Recoverable waste', 'Garbage', 'Crew', 'Notes'].map(
+                    (heading) => <th key={heading}>{heading}</th>,
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {history.data.items.map((row) => {
+                  const waste = row.details.waste ?? []
+                  return (
+                    <tr key={row.id}>
+                      <td>{shortDate(row.work_date)}</td>
+                      <td>{materials.get(row.rm_id) ?? '—'}</td>
+                      <td>{kg(row.input_qty)}</td>
+                      <td>{kg(row.output_qty)}</td>
+                      <td>{quantity(100 * row.output_qty / row.input_qty)}%</td>
+                      <td>
+                        {kg(waste.reduce((sum, line) => sum + Number(line.kg), 0))}
+                        {waste.length > 0 && (
+                          <small className="table-subtext">
+                            {waste.map((line) => line.category + ' ' + kg(line.kg)).join(', ')}
+                          </small>
+                        )}
+                      </td>
+                      <td><Badge tone="warning">{kg(row.loss)}</Badge></td>
+                      <td>{row.crew.map((id) => names.get(id) ?? 'Staff').join(', ')}</td>
+                      <td>{row.notes || '—'}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </TableWrap>
+          <Pagination page={page} pages={history.data.pages} total={history.data.total} onChange={setPage} />
+        </>
+      )}
+    </Card>
   )
 }
 
@@ -490,6 +622,7 @@ function FactoryForm({
   selected,
   initialProduct,
   close,
+  onSaved,
 }: {
   company: string
   action: Action
@@ -499,6 +632,7 @@ function FactoryForm({
   selected: string
   initialProduct: InventoryItem | null
   close: () => void
+  onSaved?: () => void
 }) {
   const process = action === 'process',
     run = action === 'run',
@@ -601,7 +735,7 @@ function FactoryForm({
       ) / 100,
   )
   const allocated = crew.reduce((n, r) => n + Number(r.qty), 0)
-  const post = usePost(company, close)
+  const post = usePost(company, onSaved ?? close)
   const problem = [staff, types, rates, packing].find((q) => q.isError)
   const timeError = (process || run) && (!!start !== !!end || (!!start && start === end))
   const stalePlan =
@@ -1058,6 +1192,10 @@ function FactoryForm({
                   </div>
                 )
               })}
+              <div className="sorting-garbage" aria-live="polite">
+                <strong>Auto garbage · {qty && out && loss >= 0 ? kg(loss) : '—'}</strong>
+                <small>Bulk input − Pure RM − Recoverable waste</small>
+              </div>
             </>
           )}
           {!sale && !opening && !qc && (
@@ -1302,7 +1440,9 @@ function FactoryForm({
                     ? 'Damage · ' + loss + ' pieces'
                     : pack
                       ? 'Unpacked from this batch · ' + loss
-                      : 'Loss · ' + kg(loss) + (process ? ' · Allocated ' + kg(allocated) : '')}
+                      : sort
+                        ? 'Garbage · ' + (qty && out && loss >= 0 ? kg(loss) : '—')
+                        : 'Loss · ' + kg(loss) + (process ? ' · Allocated ' + kg(allocated) : '')}
           </strong>
         </aside>
       </div>

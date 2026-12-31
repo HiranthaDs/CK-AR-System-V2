@@ -450,6 +450,13 @@ const product = z
       optional(trim(z.string().max(1000).url().startsWith('https://'))),
     ),
     description: optional(text(500, 0)),
+    show_in_catalog: z.boolean().optional(),
+    catalog_colours: text(300, 0).optional(),
+    catalog_material: text(150, 0).optional(),
+    catalog_dimensions: text(150, 0).optional(),
+    catalog_specs: text(1000, 0).optional(),
+    catalog_packaging: text(300, 0).optional(),
+    catalog_images: z.array(z.string().url().startsWith('https://').max(1000)).max(5).optional(),
     is_active: z.boolean().default(true),
   })
   .strict()

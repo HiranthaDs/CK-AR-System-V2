@@ -24,6 +24,8 @@ GET /factory/crew
 GET /factory/labels
 GET /factory/stores
 GET /factory/events
+GET /factory/sorting
+GET /factory/waste-sales
 GET /factory/qc
 GET /sales-customers
 GET /operation-choices
@@ -114,7 +116,6 @@ POST /attendance/assignments
 POST /attendance/devices
 GET /health/ready
 GET /public/catalog
-POST /public/orders
 GET /integrations/catalog/products
 GET /me
 GET /company-profile
@@ -617,4 +618,37 @@ describe('factory posting validation', () => {
       status: 422, errors: [{ type: 'custom', loc: ['body', field] }],
     })
   })
+})
+
+it('lists only sorting events for the company, newest posting first, with work date and RM filters', async () => {
+  const { route } = matchRoute('GET', '/factory/sorting')
+  const rm = '00000000-0000-4000-8000-000000000002'
+  const query = new URLSearchParams({ rm_id: rm, from_date: '2026-12-01', to_date: '2026-12-01' })
+  const selectPage = vi.fn().mockResolvedValue({ items: [] })
+  await route.handler({ query, config: { defaultPageSize: 100, maxPageSize: 100 },
+    principal: { companyId: 'ck', permissions: ['production.read'] }, gateway: { selectPage } })
+  expect(selectPage).toHaveBeenCalledWith('factory_events', expect.objectContaining({
+    companyId: 'ck', order: 'created_at.desc',
+    filters: expect.arrayContaining([
+      { column: 'process', operator: 'eq', value: 'sort' },
+      { column: 'rm_id', operator: 'eq', value: rm },
+      { column: 'work_date', operator: 'gte', value: '2026-12-01' },
+      { column: 'work_date', operator: 'lte', value: '2026-12-01' },
+    ]),
+  }))
+})
+
+it('restricts waste invoice results to sales of waste bins and keeps the company scope', async () => {
+  const { route } = matchRoute('GET', '/factory/waste-sales')
+  const selectPage = vi.fn().mockResolvedValue({ items: [] })
+  await route.handler({ query: new URLSearchParams({ status: 'posted' }),
+    config: { defaultPageSize: 20, maxPageSize: 100 },
+    principal: { companyId: 'ck', permissions: ['sales.read'] }, gateway: { selectPage } })
+  expect(selectPage).toHaveBeenCalledWith('sales', expect.objectContaining({
+    companyId: 'ck', order: 'created_at.desc', select: expect.stringContaining('sale_items!inner'),
+    filters: expect.arrayContaining([
+      { column: 'sale_items.item.bin.store', operator: 'eq', value: 'Waste' },
+      { column: 'status', operator: 'eq', value: 'posted' },
+    ]),
+  }))
 })

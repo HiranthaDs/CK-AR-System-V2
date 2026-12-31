@@ -92,6 +92,13 @@ export interface InventoryPosition extends JsonRecord {
 }
 
 export interface InventoryItem extends JsonRecord {
+  show_in_catalog?: boolean
+  catalog_colours?: string | null
+  catalog_material?: string | null
+  catalog_dimensions?: string | null
+  catalog_packaging?: string | null
+  catalog_specs?: string | null
+  catalog_images?: string[]
   product_category?: string | null
   size_inches?: number | null
   id: Id
@@ -118,25 +125,6 @@ export interface InventoryItem extends JsonRecord {
   inventory_value?: Numeric
   asset_value?: Numeric
   value?: Numeric
-}
-
-export interface PublicCatalogItem {
-  id: Id
-  sku: string
-  name: string
-  category: string
-  image_url?: string | null
-  selling_price: Numeric
-  description?: string | null
-}
-
-export interface PublicOrderReceipt {
-  ok: boolean
-  order_no: string
-  tracking_token: Id
-  status: CustomerOrderStatus
-  total_amount: Numeric
-  idempotent: boolean
 }
 
 export type CustomerOrderStatus = 'pending' | 'confirmed' | 'in_progress' | 'ready' | 'completed' | 'cancelled'
