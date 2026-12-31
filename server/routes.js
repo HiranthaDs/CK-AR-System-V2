@@ -1995,6 +1995,8 @@ const mutations = [
   ['POST','/production-plans',['production.write'],z.union([z.strictObject(planFields),z.strictObject({...planFields,...existingBooking})])
     .refine(p=>Date.parse(p.starts_at)<Date.parse(p.ends_at), 'End time must follow start time'),'plan.save','body',200],
   ['POST','/production-plans/cancel',['production.write'],z.strictObject(existingBooking),'plan.cancel','body',200],
+  ['POST', '/field-suggestions/remove', ['employees.write', 'employees.manage', 'production.write', 'inventory.write', 'system.admin'],
+    z.strictObject({ source: z.enum(['factory', 'saved']), id: z.uuid() }), 'suggestion.remove', 'body', 200, true],
   ['POST','/factory',['production.write','inventory.write','sales.write','system.admin'],factoryEntry,'factory.post','body',200,true],
   ['POST','/customer-orders',['sales.write'],z.strictObject({
     date:z.iso.date(),due:z.iso.date().optional(),customer:z.string().trim().min(1).max(160),phone:z.string().trim().min(1).max(40),

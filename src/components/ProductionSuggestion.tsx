@@ -1,4 +1,4 @@
-import { PopupSelect } from './PopupSelect'
+import { PopupSelect, type RemoveOption } from './PopupSelect'
 import { Field } from './UI'
 
 const keyOf = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
@@ -6,6 +6,7 @@ const keyOf = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
 type Props = {
   label: string
   value: string
+  removeOption?: RemoveOption | undefined
   choices: readonly string[]
   change: (value: string) => void
   required?: boolean
@@ -22,6 +23,7 @@ export function ProductionSuggestion({
   label,
   value,
   choices,
+  removeOption,
   change,
   required = true,
   disabled = false,
@@ -42,6 +44,7 @@ export function ProductionSuggestion({
         options={choices.map((option) => ({ value: option, label: option }))}
         disabled={disabled}
         maxLength={maxLength}
+        removeOption={removeOption}
         allowCustom
         placeholder={'Select ' + label.toLowerCase()}
         searchPlaceholder={'Search or type ' + label.toLowerCase()}

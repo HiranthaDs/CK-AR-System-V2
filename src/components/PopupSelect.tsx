@@ -1,7 +1,9 @@
-import { Check, ChevronDown, Search, X } from 'lucide-react'
+import { Trash2, Check, ChevronDown, Search, X } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Input } from './UI'
+
+export type RemoveOption = (value: string) => (() => Promise<void>) | undefined
 
 export interface PopupSelectOption {
   value: string
@@ -14,6 +16,7 @@ export function PopupSelect({
   value,
   onChange,
   options,
+  removeOption,
   placeholder = 'Select an option',
   searchPlaceholder = 'Search options…',
   disabled = false,
@@ -28,6 +31,7 @@ export function PopupSelect({
   label: string
   value: string
   onChange: (value: string) => void
+  removeOption?: RemoveOption | undefined
   options: readonly PopupSelectOption[]
   placeholder?: string
   searchPlaceholder?: string
@@ -123,7 +127,25 @@ export function PopupSelect({
       setSaving(false)
     }
   }
+  async function removeChoice(option: PopupSelectOption, remove: () => Promise<void>) {
+    if (!window.confirm('Remove “' + option.label + '” from ' + label + ' options? Existing records will keep their values.')) return
+    setSaving(true)
+    setFailure('')
+    try {
+      await remove()
+      if (option.value === value) onChange('')
+      setSearch('')
+      setDraft('')
+      searchRef.current?.focus()
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : 'Could not remove option.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   function start(next: string) {
+    setFailure('')
     setTypingCustom(false)
     if (createValue) {
       setDraft(next)
@@ -242,28 +264,36 @@ export function PopupSelect({
                       {allowCustom ? 'Enter a custom value below.' : 'Try another search.'}
                     </div>
                   ) : null}
+                  {failure && !createValue && <small role="alert" className="field__error">{failure}</small>}
                   {filtered.map((option) => {
                     const active = option.value === value
+                    const remove = removeOption?.(option.value)
                     return (
-                      <button
-                        type="button"
-                        role="option"
-                        aria-selected={active}
-                        className={
-                          active
-                            ? 'popup-select__option popup-select__option--active'
-                            : 'popup-select__option'
-                        }
-                        key={option.value}
-                        disabled={saving}
-                        onClick={() => choose(option.value)}
-                      >
-                        <span>
-                          <strong>{option.label}</strong>
-                          {option.description ? <small>{option.description}</small> : null}
-                        </span>
-                        {active ? <Check size={18} aria-hidden="true" /> : null}
-                      </button>
+                      <div key={option.value} className="popup-select__row">
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          className={
+                            active
+                              ? 'popup-select__option popup-select__option--active'
+                              : 'popup-select__option'
+                          }
+                          disabled={saving}
+                          onClick={() => choose(option.value)}
+                        >
+                          <span>
+                            <strong>{option.label}</strong>
+                            {option.description ? <small>{option.description}</small> : null}
+                          </span>
+                          {active ? <Check size={18} aria-hidden="true" /> : null}
+                        </button>
+                        {remove && <button type="button" className="popup-select__remove"
+                          disabled={saving} aria-label={'Remove ' + option.label} title="Remove custom option"
+                          onClick={() => void removeChoice(option, remove)}>
+                          <Trash2 size={17} aria-hidden="true" />
+                        </button>}
+                      </div>
                     )
                   })}
                 </div>

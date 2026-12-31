@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { api, makeRequestId } from '../lib/api'
 import { useMaster, useFactory, type FactoryLabel as Label } from '../lib/productionMaster'
-import { useSavedFieldOptions } from '../lib/fieldSuggestions'
+import { BULK_RM_TYPES, useSavedFieldOptions, useRemoveSuggestion, normalizeSuggestion, mergeFieldOptions } from '../lib/fieldSuggestions'
 import { money, quantity, shortDate, localIsoDate, titleCase } from '../lib/format'
 import type { ConversionType, PieceworkRate, Employee, InventoryItem } from '../types/api'
 import { MachineSelect, ProductPicker } from './MachineMaster'
@@ -162,7 +162,8 @@ export function FactoryMaster({
   const [name, setName] = useState('')
   const post = usePost(company, () => setName(''))
   const entries = labels.data?.filter((x) => x.kind === kind).map((x) => x.name) ?? []
-  const options = [...new Set(kind === 'RM' ? [...entries, ...saved] : entries)]
+  const remove = useRemoveSuggestion()
+  const options = mergeFieldOptions(entries, kind === 'RM' ? saved.options : [])
   if (labels.isError) return <ErrorState error={labels.error} />
   if (!labels.data) return <LoadingState />
   return (
@@ -180,6 +181,11 @@ export function FactoryMaster({
           <ProductionSuggestion
             label={kind === 'RM' ? 'Material type' : 'Waste category'}
             choices={options}
+            removeOption={(value) => {
+              if (kind === 'RM' && BULK_RM_TYPES.some(preset => normalizeSuggestion(preset) === normalizeSuggestion(value))) return
+              const row = labels.data.find(x => x.kind === kind && normalizeSuggestion(x.name) === normalizeSuggestion(value))
+              return row ? () => remove('factory', row.id) : saved.removeOption(value)
+            }}
             value={name}
             maxLength={80}
             change={setName}
@@ -244,6 +250,11 @@ export function FactoryPanel({
   initialProduct?: InventoryItem | null
 }) {
   const [action, setAction] = useState<Action>()
+  const [showHistory, setShowHistory] = useState(false)
+  const [historyPage, setHistoryPage] = useState(1)
+  const views = area === 'stores' ? ['Material stores', 'Production & packing history'] as const
+    : area === 'waste' && readSales ? ['Waste stock', 'Waste sales history'] as const : null
+  const historyOpen = !!views && showHistory
   const [wasteTab, setWasteTab] = useState<'Sales' | 'Invoices'>('Sales')
   const [wasteRevision, setWasteRevision] = useState(0)
   const [sortingRevision, setSortingRevision] = useState(0)
@@ -256,8 +267,12 @@ export function FactoryPanel({
   const labels = useFactory(company)
   const active = labels.data?.some((x) => x.kind === 'Workflow')
   const material = area === 'pellets' || area === 'pellet' || area === 'waste'
-  const history = useMaster<Entry>(company, '/factory/events', area === 'stores')
-  const employees = useMaster<Employee>(company, '/factory/crew', area === 'stores')
+  const history = useQuery({
+    queryKey: ['master', company, '/factory/events', historyPage],
+    queryFn: ({ signal }) => api.list<Entry>('/factory/events', { page: historyPage, page_size: 20 }, signal),
+    enabled: area === 'stores' && historyOpen,
+  })
+  const employees = useMaster<Employee>(company, '/factory/crew', area === 'stores' && historyOpen)
   const list = stock.data ?? []
   const filtered = list.filter(
     (s) =>
@@ -276,8 +291,17 @@ export function FactoryPanel({
   const mode = area === 'stores' ? 'opening' : area === 'pellets' ? 'pellet' : area
   return (
     <div className="page-stack">
-      {area === 'stores' && (
+      {views && (
+        <MasterNavigation
+          label={area === 'waste' ? 'Waste sales sections' : 'Store sections'}
+          items={views}
+          value={views[historyOpen ? 1 : 0]}
+          onChange={(next) => setShowHistory(next === views[1])}
+        />
+      )}
+      {area === 'stores' && !historyOpen && (
         <MaterialFlow
+          initialMaterial={rm}
           stock={list}
           active={!!active}
           onMaterial={(v) => {
@@ -290,7 +314,7 @@ export function FactoryPanel({
           }}
         />
       )}
-      <Card>
+      {!historyOpen && <Card>
         <SectionTitle
           title={
             area === 'stores'
@@ -408,24 +432,29 @@ export function FactoryPanel({
             )}
           </>
         )}
-      </Card>
-      {area === 'waste' && readSales && (
+      </Card>}
+      {area === 'waste' && historyOpen && (
         <Card>
-          <SectionTitle title="Waste sales history" description="Most recent sales first, including reversed invoices." />
+          <SectionTitle title="Waste sales history" description="Most recent sales first, including reversed invoices."
+            actions={write && <Button icon={Plus} onClick={() => open('waste')}>Sell waste</Button>} />
           <MasterNavigation label="Waste sales views" secondary items={['Sales', 'Invoices'] as const}
             value={wasteTab} onChange={setWasteTab} />
           <WasteSales key={wasteRevision} company={company} stock={list} write={write} invoices={wasteTab === 'Invoices'} />
         </Card>
       )}
       {area === 'sort' && <SortingHistory key={sortingRevision} company={company} stock={list} />}
-      {area === 'stores' && (
+      {area === 'stores' && historyOpen && (
         <Card>
           <SectionTitle
             title="Production & packing history"
             description="Input and output are kg for material processes and pieces for QC and packing. Runs convert kg into pieces."
           />
           {history.isError ? (
-            <ErrorState error={history.error} />
+            <ErrorState error={history.error} onRetry={() => void history.refetch()} />
+          ) : !history.data ? (
+            <LoadingState />
+          ) : !history.data.items.length ? (
+            <EmptyState message="No production or packing records yet." />
           ) : (
             <TableWrap layout="records">
               <table>
@@ -437,7 +466,7 @@ export function FactoryPanel({
                   </tr>
                 </thead>
                 <tbody>
-                  {history.data?.map((r) => (
+                  {history.data.items.map((r) => (
                     <tr key={r.id}>
                       <td>{shortDate(r.work_date)}</td>
                       <td>{titleCase(r.process)}</td>
@@ -466,6 +495,8 @@ export function FactoryPanel({
               </table>
             </TableWrap>
           )}
+          {history.data && <Pagination page={historyPage} pages={history.data.pages}
+            total={history.data.total} onChange={setHistoryPage} />}
         </Card>
       )}
       {action && (
@@ -480,6 +511,7 @@ export function FactoryPanel({
           close={() => setAction(undefined)}
           onSaved={() => {
             if (action === 'waste') {
+              setShowHistory(true)
               setWasteTab('Sales')
               setWasteRevision((value) => value + 1)
             }

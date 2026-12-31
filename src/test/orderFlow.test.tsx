@@ -116,7 +116,7 @@ it('limits invoice lines to this order and requires explicit unpacked release', 
     expect.any(String),
   )
 })
-it('sorts bulk stock by RM type and calculates loss before posting', async () => {
+it('sorts bulk stock by RM type and calculates garbage before posting', async () => {
   const { user, post } = setup(<FactoryPanel company="ck" area="sort" write />, {
     '/factory/labels': [{ kind: 'Workflow' }, { kind: 'Waste', id: 'iron', name: 'Metal' }],
     '/factory/stores': [{ id: 'bulk', store: 'Bulk RM', qty: 500, rm_type: 'ABS' }],
@@ -124,12 +124,12 @@ it('sorts bulk stock by RM type and calculates loss before posting', async () =>
   })
   await user.click(await screen.findByText('Sort bulk RM', { selector: 'button' }))
   await user.selectOptions(screen.getByLabelText(/Source store/), 'bulk')
-  await user.type(screen.getByLabelText('Input · kg'), '500')
-  await user.type(screen.getByLabelText('Pure · kg'), '400')
+  expect(screen.getByRole('spinbutton', { name: /Input · kg/ })).toHaveValue(500)
+  await user.type(screen.getByRole('spinbutton', { name: /Pure · kg/ }), '400')
   await user.click(screen.getByText(/Add waste/))
   await user.selectOptions(screen.getByLabelText('Waste category'), 'iron')
   await user.type(screen.getByLabelText('Waste kg'), '90')
-  expect(screen.getByText(/Loss · 10 kg/)).toBeInTheDocument()
+  expect(screen.getByText(/Auto garbage · 10 kg/)).toBeInTheDocument()
   expect(post).not.toHaveBeenCalled()
 })
 

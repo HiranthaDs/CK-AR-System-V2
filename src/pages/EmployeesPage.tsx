@@ -83,7 +83,7 @@ import { useAppContext } from '../layout/AppShell'
 import { useToast } from '../components/Toast'
 import { ConfirmDialog, Dialog } from '../components/Dialog'
 import { RemoteSelect } from '../components/RemoteSelect'
-import { PopupSelect } from '../components/PopupSelect'
+import { PopupSelect, type RemoveOption } from '../components/PopupSelect'
 import { useSavedFieldOptions } from '../lib/fieldSuggestions'
 import { SavedSuggestionInput } from '../components/SavedSuggestionInput'
 import {
@@ -1224,7 +1224,6 @@ export function EmployeesPage() {
       ) : null}
 
       <EmployeeDialog
-        directory={directory}
         nextNumber={employeeOpen && !editingEmployee && directory && !employeesQuery.isError
           ? nextEmployeeNumber(me.active_company_code, directory) : ''}
         open={employeeOpen}
@@ -2431,6 +2430,7 @@ function PresetOrCustomSelect({
   value,
   onChange,
   options,
+  removeOption,
   placeholder = 'Select an option',
   manualPlaceholder = 'Type manually',
   disabled = false,
@@ -2440,6 +2440,7 @@ function PresetOrCustomSelect({
   value: string
   onChange: (value: string) => void
   options: readonly string[]
+  removeOption?: RemoveOption
   placeholder?: string
   manualPlaceholder?: string
   disabled?: boolean
@@ -2454,6 +2455,7 @@ function PresetOrCustomSelect({
       placeholder={placeholder}
       searchPlaceholder={`Search ${label.toLocaleLowerCase()}…`}
       disabled={disabled}
+      removeOption={removeOption}
       allowCustom
       customPlaceholder={manualPlaceholder}
       maxLength={maxLength}
@@ -2488,7 +2490,6 @@ async function uploadEmployeePhoto(file: File) {
 }
 
 function EmployeeDialog({
-  directory,
   nextNumber,
   open,
   record,
@@ -2505,7 +2506,6 @@ function EmployeeDialog({
   initialNic: string
   reactivating: boolean
   fingerprintConfigured: boolean
-  directory: Employee[] | undefined
   nextNumber: string | null
   mutation: ReturnType<typeof useMutation<MutationReceipt, Error, { id?: string | undefined; values: EmployeeValues }>>
   onClose: () => void
@@ -2513,7 +2513,7 @@ function EmployeeDialog({
   const jobRoles = useSavedFieldOptions('job_role', { enabled: open && !casual, presets: staffOptions.job_role })
   const departments = useSavedFieldOptions('department', {
     enabled: open && !casual,
-    presets: [...staffOptions.department, ...(directory ?? []).map(employee => employee.department ?? '')],
+    presets: staffOptions.department,
   })
   const bank = record?.bank_details
   const [imageFile, setImageFile] = useState<File | null>(null)
@@ -2688,7 +2688,7 @@ function EmployeeDialog({
             <SavedSuggestionInput fieldKey="job_role" enabled={open} presets={staffOptions.job_role} maxLength={100} {...form.register('job_role')} />
           </Field>
           <Field label="Department">
-            <SavedSuggestionInput fieldKey="department" enabled={open} maxLength={100} {...form.register('department')} />
+            <SavedSuggestionInput fieldKey="department" presets={staffOptions.department} enabled={open} maxLength={100} {...form.register('department')} />
           </Field>
           <Field label="Joined date" required error={form.formState.errors.joined_date?.message}>
             <Input type="date" {...form.register('joined_date')} />
@@ -2824,13 +2824,13 @@ function EmployeeDialog({
           <Field label="Job role" error={form.formState.errors.job_role?.message}>
             <Controller control={form.control} name="job_role" render={({ field }) => (
               <PresetOrCustomSelect label="Job role" value={field.value} onChange={field.onChange}
-                options={jobRoles} manualPlaceholder="Type job role" maxLength={100} />
+                {...jobRoles} manualPlaceholder="Type job role" maxLength={100} />
             )} />
           </Field>
           <Field label="Department">
             <Controller control={form.control} name="department" render={({ field }) => (
               <PresetOrCustomSelect label="Department" value={field.value} onChange={field.onChange}
-                options={departments} manualPlaceholder="Type department" maxLength={100} />
+                {...departments} manualPlaceholder="Type department" maxLength={100} />
             )} />
           </Field>
           <Field label="Employment type">

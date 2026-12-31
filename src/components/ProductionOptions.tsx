@@ -89,6 +89,7 @@ export function MasterChoice({field, parent='', value, change, company, error}: 
   const options=useOptions(company)
   const cache=useQueryClient()
   const [manual,setManual]=useState(false)
+  const [removeError, setRemoveError] = useState('')
   const label=labels[field]
   const all=options.data?.filter(o=>o.field===field && keyOf(o.parent)===keyOf(parent)) ?? []
   const entries=all.filter(o=>o.active && (field!=='machine_category'||['production','conversions'].includes(keyOf(o.label))))
@@ -96,6 +97,21 @@ export function MasterChoice({field, parent='', value, change, company, error}: 
   const match = entries.find(o=>keyOf(o.label)===keyOf(value))
   const dependency=parentOf(field)
   const parentOption=options.data?.find(o=>o.active && o.field===dependency && keyOf(o.label)===keyOf(parent))
+  const removeOption = (value: string) => {
+    const row = entries.find(o => o.label === value)
+    if (!row?.created_by || (field === 'machine_type' && ['washing machine', 'dryer machine', 'hopper dryer machine'].includes(keyOf(value)))) return
+    return async () => {
+      await api.post(path, { option_id: row.id, field, parent: row.parent, label: row.label, active: false,
+        production: row.production, conversion: row.conversion })
+      await cache.invalidateQueries({queryKey:['master',company,path]})
+    }
+  }
+  async function removeLocation(location: string) {
+    if (!window.confirm('Remove “' + location + '” from locations? Existing records will keep their values.')) return
+    setRemoveError('')
+    try { await removeOption(location)?.(); change('') }
+    catch (error) { setRemoveError(error instanceof Error ? error.message : 'Could not remove location.') }
+  }
   const create=async (next:string)=>{
     if(dependency && !parentOption) throw new Error('Choose an active category first.')
     if(all.some(o=>!o.active && keyOf(o.label)===keyOf(next)))
@@ -123,6 +139,10 @@ export function MasterChoice({field, parent='', value, change, company, error}: 
           {field==='location'&&<option value="__manual__">Manual</option>}
         </Select>
       </Field>
+      {field === 'location' && !manual && match && removeOption(match.label) && (
+        <Button type="button" variant="ghost" size="small" onClick={() => void removeLocation(match.label)}>Remove {match.label}</Button>
+      )}
+      {removeError && <small role="alert">{removeError}</small>}
       {manual&&<Field label="Enter location" required>
         <Input required maxLength={100} value={value} onChange={e=>change(e.target.value)}/>
       </Field>}
@@ -130,7 +150,7 @@ export function MasterChoice({field, parent='', value, change, company, error}: 
   }
   return <ProductionSuggestion label={label} required={field!=='model'} numeric={field==='size'}
     choices={entries.map(o=>o.label)} value={match?.label??value} change={change} error={error??options.error?.message}
-    disabled={options.isLoading || (!!dependency&&!parent.trim())} create={create}
+    disabled={options.isLoading || (!!dependency&&!parent.trim())} create={create} removeOption={removeOption}
     hint={dependency && parent ? 'Options for '+parent : undefined}/>
 }
 

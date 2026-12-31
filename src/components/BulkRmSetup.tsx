@@ -8,7 +8,7 @@ import { useFieldArray, useForm } from 'react-hook-form'
 import { z } from 'zod/v3'
 import { useMaster } from '../lib/productionMaster'
 import { api } from '../lib/api'
-import { useSavedFieldOptions } from '../lib/fieldSuggestions'
+import { BULK_RM_TYPES, useSavedFieldOptions } from '../lib/fieldSuggestions'
 import { localIsoDate, money, numberValue, quantity, shortDate, titleCase } from '../lib/format'
 import {
   downloadRawMaterialPurchaseInvoicePdf,
@@ -21,20 +21,6 @@ import type { BulkRmRate, CompanyProfile, MutationReceipt, RawMaterialPurchase }
 import { Dialog } from './Dialog'
 import { useToast } from './Toast'
 import { Button, EmptyState, ErrorState, Field, InlineNotice, Input, LoadingState, Select, TableWrap, Textarea } from './UI'
-
-export const BULK_RM_TYPES = [
-  'ABS',
-  'HIPS',
-  'PP - Polypropylene',
-  'HDPE - High Density Polyethylene',
-  'LDPE - Low Density Polyethylene',
-  'LLDPE - Linear Low Density Polyethylene',
-  'PET - Polyethylene Terephthalate',
-  'PVC - Polyvinyl Chloride',
-  'Black Masterbatch',
-  'Color Masterbatch',
-  'Packing Bags',
-] as const
 
 const rateSchema = z.object({
   id: z.string().optional(),
@@ -142,7 +128,7 @@ export function BulkRmRateDialog({ open, record, onClose }: {
   }))
   return <Dialog open={open} onClose={onClose} title={record ? 'Edit Bulk RM rate' : 'Add Bulk RM rate'} description="Maintain effective-dated purchase rates. Historical purchases retain their saved rate snapshots." closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={onClose} disabled={mutation.isPending}>Cancel</Button><Button icon={Save} loading={mutation.isPending} onClick={() => void submit()}>Save rate</Button></>}>
     <form className="form-grid form-grid--two" onSubmit={(event) => void submit(event)}>
-      <ProductionSuggestion label="Bulk RM type" choices={materialTypes} value={form.watch('material_type')}
+      <ProductionSuggestion label="Bulk RM type" choices={materialTypes.options} removeOption={materialTypes.removeOption} value={form.watch('material_type')}
         maxLength={160} error={form.formState.errors.material_type?.message}
         change={value=>form.setValue('material_type',value,{shouldValidate:true})}/>
       <Field label="Rate per kg" required error={form.formState.errors.rate_per_kg?.message}><Input type="number" min="0.000001" step="0.000001" {...form.register('rate_per_kg')} /></Field>

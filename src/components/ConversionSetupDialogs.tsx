@@ -222,7 +222,7 @@ export function PieceworkRateDialog({
             {types.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </Select>
         </Field>
-        <ProductionSuggestion label="Work type" value={form.watch('work_type')} choices={workTypes}
+        <ProductionSuggestion label="Work type" value={form.watch('work_type')} choices={workTypes.options} removeOption={workTypes.removeOption}
           minLength={2} maxLength={160} error={form.formState.errors.work_type?.message}
           change={value=>form.setValue('work_type', value, { shouldValidate: true })}/>
         <Field label="Rate per kg" required error={form.formState.errors.rate_per_kg?.message}>

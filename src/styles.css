@@ -6588,3 +6588,18 @@ tbody tr:hover {
   .page-content :is(.stock-page,.production-master) .attendance-summary .stat-card__icon { display: none; }
   .page-content .attendance-summary .stat-card__content > strong { overflow-wrap: anywhere; }
 }
+
+.popup-select__row { display: flex; align-items: center; gap: 4px; }
+.popup-select__row .popup-select__option { flex: 1; min-width: 0; }
+.popup-select__remove {
+  display: inline-grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #a33232;
+  cursor: pointer;
+}
+.popup-select__remove:hover, .popup-select__remove:focus-visible { background: #fce8e8; }

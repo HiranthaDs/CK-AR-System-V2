@@ -10,13 +10,15 @@ export function MaterialFlow({
   active,
   onSelect,
   onMaterial,
+  initialMaterial = '',
 }: {
+  initialMaterial?: string
   stock: Stock[]
   active: boolean
   onSelect?: (store: string) => void
   onMaterial?: (material: string) => void
 }) {
-  const [rm, setRm] = useState('')
+  const [rm, setRm] = useState(initialMaterial)
   const options = [
     ...new Map(stock.filter((r) => r.store !== 'Legacy chips').map((r) => [r.rm_id, r.rm_type])),
   ]

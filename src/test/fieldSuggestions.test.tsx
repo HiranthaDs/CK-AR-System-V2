@@ -1,3 +1,5 @@
+import { FactoryMaster } from '../components/Factory'
+import { ToastProvider } from '../components/Toast'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -43,4 +45,50 @@ describe('saved field suggestions', () => {
       field: 'bank_branch', context: 'bank of ceylon',
     }), expect.anything()))
   })
+})
+
+it('removes a saved custom suggestion without offering removal of a normalized preset', async () => {
+  setActiveCompanyId('company-a')
+  const rows = [{ id: 'a', value: ' manager ' }, { id: 'b', value: 'Packing helper' }]
+  vi.spyOn(api, 'list').mockImplementation(() => Promise.resolve({
+    items: [...rows], page: 1, pages: 1, page_size: 100, total: rows.length,
+  }))
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+  const post = vi.spyOn(api, 'post').mockImplementation(() => {
+    rows.pop()
+    return Promise.resolve({})
+  })
+  render(<QueryClientProvider client={new QueryClient()}>
+    <SavedSuggestionInput fieldKey="job_role" presets={['Manager']} />
+  </QueryClientProvider>)
+  await userEvent.click(await screen.findByText('Manage saved options'))
+  expect(screen.queryByText(/Remove Manager/i)).toBeNull()
+  const remove = screen.getByText('Remove Packing helper')
+  await userEvent.click(remove)
+  expect(confirm).toHaveBeenCalled()
+  expect(post).not.toHaveBeenCalled()
+  await userEvent.click(remove)
+  expect(post).toHaveBeenCalledWith('/field-suggestions/remove', { source: 'saved', id: 'b' })
+  await waitFor(() => expect(remove).not.toBeInTheDocument())
+})
+
+it('removes a waste option inside the open picker and keeps the other options', async () => {
+  setActiveCompanyId('ck')
+  const rows = [{ id: 'iron', name: 'Iron', kind: 'Waste' }, { id: 'sample', name: 'Sample', kind: 'Waste' }]
+  vi.spyOn(api, 'list').mockImplementation(() => Promise.resolve({
+    items: [...rows], page: 1, pages: 1, page_size: 100, total: rows.length,
+  }))
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  const post = vi.spyOn(api, 'post').mockImplementation(() => {
+    rows.pop()
+    return Promise.resolve({})
+  })
+  render(<QueryClientProvider client={new QueryClient()}><ToastProvider>
+    <FactoryMaster company="ck" kind="Waste" write admin />
+  </ToastProvider></QueryClientProvider>)
+  await userEvent.click(await screen.findByRole('button', { name: 'Waste category' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Remove Sample' }))
+  expect(post).toHaveBeenCalledWith('/field-suggestions/remove', { source: 'factory', id: 'sample' })
+  await waitFor(() => expect(screen.queryByRole('option', { name: 'Sample' })).toBeNull())
+  expect(screen.getByRole('option', { name: 'Iron' })).toBeInTheDocument()
 })

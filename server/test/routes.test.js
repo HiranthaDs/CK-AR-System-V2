@@ -56,6 +56,7 @@ POST /machines
 POST /machine-events
 GET /health/live
 GET /field-suggestions
+POST /field-suggestions/remove
 GET /casual-shifts
 POST /casual-shifts
 POST /casual-shifts/:shift_id/checkout

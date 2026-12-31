@@ -33,12 +33,11 @@ it('shows the material and balance, updates payment and requires confirmation be
   const user = mount()
   const post = vi.spyOn(api, 'post').mockResolvedValue({})
   const remove = vi.spyOn(api, 'delete').mockResolvedValue({})
+  expect(await screen.findByText('12 kg')).toBeInTheDocument()
+  expect(screen.queryByText('WS-001')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Waste sales history' }))
   const table = await screen.findByRole('table', { name: 'Waste sales' })
-  expect(screen.getByText('12 kg')).toBeInTheDocument()
-  expect(screen.getByText('Waste sales history')).toBeInTheDocument()
-  await user.type(screen.getByPlaceholderText('Material or category'), 'unrelated')
-  expect(screen.getByText('No matching stock.')).toBeInTheDocument()
-  expect(table).toBeInTheDocument()
+  expect(screen.queryByText('12 kg')).not.toBeInTheDocument()
   for (const value of ['WS-001', 'Buyer', 'Caps', 'PET', '5 kg', '300.00']) expect(table).toHaveTextContent(value)
   await user.click(screen.getByRole('button', { name: 'Invoices' }))
   expect(screen.getByRole('table', { name: 'Waste invoices' })).toHaveTextContent('Cash')
@@ -56,8 +55,33 @@ it('shows the material and balance, updates payment and requires confirmation be
 
 it('leaves the reversed invoice available without allowing another reversal or payment', async () => {
   const user = mount('reversed')
+  await user.click(await screen.findByRole('button', { name: 'Waste sales history' }))
   await user.click(await screen.findByRole('button', { name: 'Actions' }))
   expect(screen.getByRole('button', { name: 'Invoice' })).toBeEnabled()
   expect(screen.getByRole('button', { name: 'Reverse' })).toBeDisabled()
   expect(screen.getByRole('button', { name: 'Update payment' })).toBeDisabled()
+})
+
+it('loads paginated production history only when selected and restores the stock view', async () => {
+  const user = userEvent.setup()
+  const list = vi.spyOn(api, 'list').mockImplementation((path, query) => {
+    const page = Number(query?.page)
+    const history = path === '/factory/events'
+    const items = history ? [{ id: 'evt', work_date: '2026-12-01', crew: [], details: {}, notes: 'Batch ' + page }] : []
+    return Promise.resolve({ items, page, page_size: 20, pages: history ? 2 : 1, total: history ? 21 : 0 })
+  })
+  render(<QueryClientProvider client={new QueryClient()}>
+    <FactoryPanel company="ck" area="stores" write={false} />
+  </QueryClientProvider>)
+  const tab = await screen.findByRole('button', { name: 'Production & packing history' })
+  expect(list.mock.calls.some(([path]) => path === '/factory/events')).toBe(false)
+  await user.type(screen.getByPlaceholderText('Material or category'), 'PET')
+  await user.click(tab)
+  expect(await screen.findByText('Batch 1')).toBeInTheDocument()
+  expect(screen.queryByPlaceholderText('Material or category')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Next page' }))
+  expect(await screen.findByText('Batch 2')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Material stores' }))
+  expect(screen.getByPlaceholderText('Material or category')).toHaveValue('PET')
+  expect(screen.queryByText('Batch 2')).toBeNull()
 })
