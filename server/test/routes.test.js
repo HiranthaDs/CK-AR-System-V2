@@ -598,3 +598,23 @@ it('restricts invoice searches to open orders in the selected company without af
   await load({})
   expect(selectPage).toHaveBeenLastCalledWith('customer_orders',expect.objectContaining({filters:[]}))
 })
+
+describe('factory posting validation', () => {
+  const id = '00000000-0000-4000-8000-000000000010'
+  const worker = { employee_id: id, task: 'Crusher', rate_id: id, quantity_kg: 10, rate_per_kg: 2 }
+  const batch = {
+    action: 'process', process: 'Crusher', type_id: id, date: '2026-12-30',
+    machine: id, source: id, qty: 10, output: 9, overhead: 0, workers: [worker],
+  }
+  it.each([
+    [{ start: '07:00' }, 'end'],
+    [{ start: '07:00', end: '07:00' }, 'end'],
+    [{ qty: 11 }, 'workers'],
+    [{ qty: 20, workers: [worker, worker] }, 'workers'],
+  ])('rejects invalid batch %j before posting stock or earnings', async (changes, field) => {
+    const { route } = matchRoute('POST', '/factory')
+    await expect(route.handler({ body: { ...batch, ...changes }, params: {} })).rejects.toMatchObject({
+      status: 422, errors: [{ type: 'custom', loc: ['body', field] }],
+    })
+  })
+})

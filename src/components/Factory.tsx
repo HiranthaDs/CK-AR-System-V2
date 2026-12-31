@@ -1,3 +1,4 @@
+import { productionHours, splitKilograms } from '../lib/productionInputs'
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
@@ -25,7 +26,7 @@ import {
   Textarea,
 } from './UI'
 import { useToast } from './Toast'
-import {CustomerInput,DocumentChoice} from './CustomerInput'
+import { CustomerInput, DocumentChoice } from './CustomerInput'
 import { MaterialFlow } from './MaterialFlow'
 import './factory.css'
 
@@ -507,6 +508,43 @@ function FactoryForm({
     sale = action === 'pellet' || action === 'waste',
     opening = action === 'opening'
   const [date, setDate] = useState(localIsoDate)
+  const [start, setStart] = useState('')
+  const [end, setEnd] = useState('')
+  const [hours, setHours] = useState('8')
+  const [shift, setShift] = useState('Day')
+  const [booking, setBooking] = useState('')
+  const plans = useMaster<{
+    id: string
+    cancelled: boolean
+    machine_id: string
+    mold_id: string
+    product_id: string
+    starts_at: string
+    ends_at: string
+    units: number
+  }>(company, '/production-plans', run)
+  const molds = useMaster<{ id: string; code: string; status: string; product_id: string }>(
+    company,
+    '/molds',
+    run,
+  )
+  const products = useMaster<InventoryItem>(company, '/products', run)
+  const local = (time: string) => new Date(Date.parse(time) + 330 * 60000).toISOString().slice(0, 16)
+  const jobs =
+    plans.data?.filter(
+      (p) =>
+        !p.cancelled &&
+        p.mold_id &&
+        local(p.starts_at).startsWith(date) &&
+        products.data?.some((i) => i.is_active && i.id === p.product_id) &&
+        molds.data?.some((m) => m.id === p.mold_id && m.status === 'Active' && m.product_id === p.product_id),
+    ) ?? []
+  const selectedJob = jobs.find((p) => p.id === booking)
+  function clockChange(a: string, b: string) {
+    setStart(a)
+    setEnd(b)
+    if (a && b) setHours(String(productionHours(a,b)))
+  }
   const [stage, setStage] = useState('Shredder')
   const [source, choose] = useState(pack ? selected : '')
   const [machine, setMachine] = useState('')
@@ -516,7 +554,7 @@ function FactoryForm({
   const [job, setJob] = useState(selected)
   const [qty, input] = useState(''),
     [out, output] = useState('')
-  const [customer,setCustomer]=useState('')
+  const [customer, setCustomer] = useState('')
   const [price, setPrice] = useState(''),
     [paid, setPaid] = useState('0')
   const [method, setMethod] = useState('credit')
@@ -552,10 +590,27 @@ function FactoryForm({
   const sumWaste = waste.reduce((n, r) => n + Number(r.qty), 0)
   const loss = Number((Number(qty) - Number(out) - sumWaste).toFixed(6))
   const total = Math.round(Number(price) * Number(qty) * 100) / 100
+  const earnings = crew.map(
+    (w) =>
+      Math.round(
+        Number(w.qty) *
+          Number(
+            (options.length === 1 ? options[0] : options.find((x) => x.id === w.rate))?.rate_per_kg ?? 0,
+          ) *
+          100,
+      ) / 100,
+  )
   const allocated = crew.reduce((n, r) => n + Number(r.qty), 0)
   const post = usePost(company, close)
   const problem = [staff, types, rates, packing].find((q) => q.isError)
+  const timeError = (process || run) && (!!start !== !!end || (!!start && start === end))
+  const stalePlan =
+    run &&
+    !!booking &&
+    (!selectedJob || machine !== selectedJob.machine_id || product?.id !== selectedJob.product_id)
   const invalid =
+    timeError ||
+    stalePlan ||
     (!sale && !run && !opening && loss < 0) ||
     (process && (!type || !options.length || Number(allocated.toFixed(6)) !== Number(qty))) ||
     ((run || process) && !machine) ||
@@ -654,6 +709,8 @@ function FactoryForm({
                 <Select
                   value={stage}
                   onChange={(e) => {
+                    input('')
+                    output('')
                     setStage(e.target.value)
                     choose('')
                     setMachine('')
@@ -672,9 +729,39 @@ function FactoryForm({
                 required
                 max={localIsoDate()}
                 value={date}
-                onChange={(e) => setDate(e.target.value)}
+                onChange={(e) => {
+                  setDate(e.target.value)
+                  setCrew(crew.map((w) => ({ ...w, rate: '' })))
+                }}
               />
             </Field>
+            {run && (
+              <Field
+                label="Production plan"
+                hint="Select a plan for this date. Confirm actual shift, time and output."
+              >
+                <Select
+                  value={booking}
+                  onChange={(e) => {
+                    setBooking(e.target.value)
+                    const job = jobs.find((j) => j.id === e.target.value)
+                    if (!job) return
+                    setMachine(job.machine_id)
+                    pick(products.data?.find((i) => i.id === job.product_id))
+                    clockChange(local(job.starts_at).slice(11), local(job.ends_at).slice(11))
+                  }}
+                >
+                  <option value="">Manual run</option>
+                  {jobs.map((j) => (
+                    <option key={j.id} value={j.id}>
+                      {local(j.starts_at).slice(11)} ·{' '}
+                      {products.data?.find((i) => i.id === j.product_id)?.name} ·{' '}
+                      {molds.data?.find((m) => m.id === j.mold_id)?.code} · {j.units} planned
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
             {qc ? (
               <Field label="Run · product · pending">
                 <Select required value={job} onChange={(e) => setJob(e.target.value)}>
@@ -749,10 +836,20 @@ function FactoryForm({
                   change={setMachine}
                 />
                 <Field label="Start time">
-                  <Input type="time" name="start" />
+                  <Input
+                    type="time"
+                    name="start"
+                    value={start}
+                    onChange={(e) => clockChange(e.target.value, end)}
+                  />
                 </Field>
                 <Field label="End time" hint="Earlier time ends next day">
-                  <Input type="time" name="end" />
+                  <Input
+                    type="time"
+                    name="end"
+                    value={end}
+                    onChange={(e) => clockChange(start, e.target.value)}
+                  />
                 </Field>
                 <Field label="Overhead · LKR">
                   <Input type="number" name="overhead" min={0} step=".01" defaultValue="0" />
@@ -762,13 +859,22 @@ function FactoryForm({
             {run && (
               <>
                 <Field label="Shift">
-                  <Select name="shift">
+                  <Select name="shift" value={shift} onChange={(e) => setShift(e.target.value)}>
                     <option>Day</option>
                     <option>Night</option>
                   </Select>
                 </Field>
                 <Field label="Working hours">
-                  <Input type="number" name="hours" required min=".01" max={24} step=".01" defaultValue="8" />
+                  <Input
+                    type="number"
+                    name="hours"
+                    required
+                    min=".01"
+                    max={24}
+                    step=".01"
+                    value={hours}
+                    onChange={(e) => setHours(e.target.value)}
+                  />
                 </Field>
               </>
             )}
@@ -790,7 +896,12 @@ function FactoryForm({
                 step={qc || pack ? 1 : 0.000001}
                 max={qc ? check?.pending : pack ? selectedPack?.unpacked : src?.qty}
                 value={qty}
-                onChange={(e) => input(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value
+                  if ((qc || pack) && (!out || out === qty)) output(next)
+                  if (process && crew.length === 1) setCrew([{ ...crew[0]!, qty: next }])
+                  input(next)
+                }}
               />
             </Field>
             {!opening && !sale && (
@@ -841,13 +952,13 @@ function FactoryForm({
             )}
             {pack && (
               <Field label="Packing method">
-                <DocumentChoice company={company} kind="packing" name="method"/>
+                <DocumentChoice company={company} kind="packing" name="method" />
               </Field>
             )}
             {sale && (
               <>
                 <Field label="Customer">
-                  <CustomerInput company={company} name="customer" value={customer} change={setCustomer}/>
+                  <CustomerInput company={company} name="customer" value={customer} change={setCustomer} />
                 </Field>
                 <Field label="Price per kg · LKR">
                   <Input
@@ -959,9 +1070,38 @@ function FactoryForm({
                     : 'Activity log only. No additional wage is generated.'
                 }
                 actions={
-                  <Button type="button" variant="secondary" onClick={() => setCrew([...crew, blank()])}>
-                    Add worker
-                  </Button>
+                  <>
+                    {process && crew.length > 1 && Number(qty) > 0 && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() => {
+                          const parts = splitKilograms(Number(qty),crew.length)
+                          setCrew(crew.map((w,i)=>({...w,qty:String(parts[i])})))
+                        }}
+                      >
+                        Split kg equally
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() =>
+                        setCrew([
+                          ...crew,
+                          {
+                            ...blank(),
+                            qty:
+                              process && allocated < Number(qty)
+                                ? String(Number((Number(qty) - allocated).toFixed(6)))
+                                : '',
+                          },
+                        ])
+                      }
+                    >
+                      Add worker
+                    </Button>
+                  </>
                 }
               />
               {process && !options.length && (
@@ -991,7 +1131,7 @@ function FactoryForm({
                             onChange={(e) => set('qty', e.target.value)}
                           />
                         </Field>
-                        <Field label="Rate per kg">
+                        <Field label="Rate per kg" hint={'Estimated pay · ' + money(earnings[i])}>
                           <Select
                             required
                             value={options.length === 1 ? options[0]?.id : w.rate}
@@ -1027,6 +1167,14 @@ function FactoryForm({
           <label className="work-check">
             <input required type="checkbox" />I verified the quantities and posting details.
           </label>
+          {timeError && <p role="alert">Enter both start and end times. They must differ.</p>}
+          {stalePlan && (
+            <p role="alert">Plan no longer matches. Select a valid plan or switch to Manual run.</p>
+          )}
+          {invalid && loss < 0 && !run && <p role="alert">Output and waste cannot exceed input.</p>}
+          {process && Number(allocated.toFixed(6)) !== Number(qty) && (
+            <p role="alert">Assign exactly {qty} kg across the crew.</p>
+          )}
           {problem && <ErrorState error={problem.error} />}
           {post.isError && <ErrorState error={post.error} />}
           <div className="row-actions">
@@ -1048,6 +1196,30 @@ function FactoryForm({
                 : check?.product}
           </b>
           <dl className="metric-list">
+            {process && (
+              <>
+                <div>
+                  <dt>Unassigned kg</dt>
+                  <dd>{quantity(Number(qty) - allocated, 6)}</dd>
+                </div>
+                <div>
+                  <dt>Estimated crew pay</dt>
+                  <dd>{money(earnings.reduce((sum, n) => sum + n, 0))}</dd>
+                </div>
+              </>
+            )}
+            {run && (
+              <>
+                <div>
+                  <dt>Working hours</dt>
+                  <dd>{hours}</dd>
+                </div>
+                <div>
+                  <dt>Units / kg</dt>
+                  <dd>{Number(qty) > 0 ? quantity(Number(out) / Number(qty)) : '—'}</dd>
+                </div>
+              </>
+            )}
             {src && (
               <>
                 <div>
@@ -1084,10 +1256,6 @@ function FactoryForm({
                   <dt>{stage} output</dt>
                   <dd>{kg(Number(out))}</dd>
                 </div>
-                <div>
-                  <dt>Unassigned</dt>
-                  <dd>{kg(Number(qty) - allocated)}</dd>
-                </div>
               </>
             )}
             {qc && check && (
@@ -1104,7 +1272,11 @@ function FactoryForm({
             )}
             {pack && selectedPack && (
               <div>
-                <dt>Unpacked stock left</dt>
+                <dt>Unpacked before</dt>
+                <dd>{quantity(selectedPack.unpacked)} units</dd>
+                <dt>Packed after</dt>
+                <dd>{quantity(selectedPack.total - selectedPack.unpacked + Number(out))} units</dd>
+                <dt>Total unpacked after packing</dt>
                 <dd>{quantity(selectedPack.unpacked - Number(out))} units</dd>
               </div>
             )}
@@ -1129,7 +1301,7 @@ function FactoryForm({
                   : qc
                     ? 'Damage · ' + loss + ' pieces'
                     : pack
-                      ? 'Remain unpacked · ' + loss
+                      ? 'Unpacked from this batch · ' + loss
                       : 'Loss · ' + kg(loss) + (process ? ' · Allocated ' + kg(allocated) : '')}
           </strong>
         </aside>

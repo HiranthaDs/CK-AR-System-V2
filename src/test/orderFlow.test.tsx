@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
@@ -40,6 +40,8 @@ it('accepts an order beyond available stock and sends two unit prices', async ()
   await user.click(screen.getByText('New order'))
   await user.type(screen.getByLabelText('Customer'), 'Buyer')
   await user.type(screen.getByLabelText('Phone'), '123')
+  await user.type(await screen.findByLabelText('Find product 1'), 'A')
+  expect(screen.queryByRole('option', {name:'B · B'})).toBeNull()
   await user.selectOptions(await screen.findByLabelText('Product'), 'A')
   await user.type(screen.getByLabelText('Units'), '50')
   expect(screen.getByText(/20 beyond/)).toBeInTheDocument()
@@ -356,4 +358,34 @@ it('rejects closed and mismatched orders and keeps direct sale a deliberate choi
   await user.click(screen.getByText('Direct sale'))
   expect(direct).toHaveBeenCalledOnce()
   expect(post).not.toHaveBeenCalled()
+})
+
+it('requires a physical count before releasing an unverified order item', async () => {
+  const { user, post } = setup(
+    <NewInvoice company="ck" canVerify close={vi.fn()} direct={vi.fn()} invoice={vi.fn()} />,
+    {
+      '/customer-orders': [baseOrder],
+      '/customer-order-shortages': [{ ...orderLine, verified: false }],
+      '/inventory/packing': [
+        { company_id: 'ck', item_id: 'A', name: 'Clips', unclassified: 30, total: 30, packed: 0, reserved: 0, verified: false },
+      ],
+    },
+  )
+  await user.click(await screen.findByText('#0001'))
+  await user.click(await screen.findByText('Verify stock'))
+  expect(await screen.findByText(/Packed in opening count/)).toBeVisible()
+  expect(screen.queryByText('Release & invoice')).toBeNull()
+  expect(post).not.toHaveBeenCalled()
+})
+
+it('calculates production hours across midnight and rejects equal times', async () => {
+  const { user } = setup(<FactoryPanel company="ck" area="run" write />, {
+    '/factory/labels': [{ kind: 'Workflow' }],
+  })
+  await user.click(await screen.findByRole('button', { name: 'Record production run' }))
+  fireEvent.change(screen.getByLabelText(/Start time/), { target: { value: '22:30' } })
+  fireEvent.change(screen.getByLabelText(/End time/), { target: { value: '06:00' } })
+  expect(screen.getByLabelText(/Working hours/)).toHaveValue(7.5)
+  fireEvent.change(screen.getByLabelText(/End time/), { target: { value: '22:30' } })
+  expect(screen.getByText(/They must differ/)).toBeVisible()
 })

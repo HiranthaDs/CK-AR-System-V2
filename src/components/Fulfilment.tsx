@@ -37,7 +37,7 @@ type Stock = {
   unclassified: number
   ready: number
 }
-type Product = Stock & { name: string; total: number }
+export type Product = Stock & { name: string; total: number }
 export type Line = Stock & {
   id: number
   product_name: string
@@ -183,6 +183,12 @@ export function Change({ choice: { action, row }, close }: { choice: Choice; clo
           </Field>
         )}
         {item && (
+          <span>
+            Before · {qty(item.packed)} packed · {qty(item.unpacked)} unpacked · {qty(item.unclassified)}{' '}
+            unclassified
+          </span>
+        )}
+        {item && units !== '' && Number(units) >= 0 && Number(units) <= max && (
           <strong>
             After saving · {qty(Number(item.packed) + Number(units))} packed ·{' '}
             {qty(item.total - item.packed - Number(units))} unpacked · {qty(item.total)} total
@@ -270,7 +276,7 @@ export function Packing({
 }) {
   const [search, setSearch] = useState('')
   const [choice, setChoice] = useState<Choice>()
-  const factory=useFactory(active)
+  const factory = useFactory(active)
   const [history, setHistory] = useState<Product>()
   const [page, setPage] = useState(1)
   const query = useQuery({
@@ -394,9 +400,11 @@ export function Packing({
           onChange={setPage}
         />
       </Card>
-      {choice?.action==='pack'&&factory.data?.some(row=>row.kind==='Workflow') ?
-       <PackingEntry company={active} item={choice.row.item_id} close={()=>setChoice(undefined)}/> :
-       choice && <Change choice={choice} close={() => setChoice(undefined)} />}
+      {choice?.action === 'pack' && factory.data?.some((row) => row.kind === 'Workflow') ? (
+        <PackingEntry company={active} item={choice.row.item_id} close={() => setChoice(undefined)} />
+      ) : (
+        choice && <Change choice={choice} close={() => setChoice(undefined)} />
+      )}
       {history && <HistoryPanel item={history} close={() => setHistory(undefined)} />}
     </>
   )

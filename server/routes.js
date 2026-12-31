@@ -1924,7 +1924,20 @@ const factoryEntry=z.discriminatedUnion('action',[
  z.strictObject({...storeBase,action:z.literal('qc'),run:z.uuid(),checker:z.uuid(),output:z.int().nonnegative(),damage_kg:storeQty.optional(),route:z.enum(['Crusher','Shredder']).optional()}),
  z.strictObject({...storeBase,action:z.literal('pack'),product:z.uuid(),output:storeQty,method:z.string().trim().min(1).max(100),crew,revision:z.int().nonnegative(),total:storeQty}),
  z.strictObject({...storeBase,action:z.literal('material_sale'),source:z.uuid(),price:storeQty,customer:z.string().trim().min(1).max(160),method:z.enum(['cash','credit','bank_transfer','cheque','other']),paid:z.number().nonnegative()})
-])
+]).superRefine((entry,ctx)=>{
+  const reject=(field,message)=>ctx.addIssue({code:'custom',path:[field],message})
+  if(entry.action==='run'||entry.action==='process'){
+    if(Boolean(entry.start)!==Boolean(entry.end)||(entry.start&&entry.start===entry.end))
+      reject('end','Provide both times with different start and end values.')
+    if(entry.action==='run'&&!Number.isInteger(entry.output)) reject('output','Enter whole units.')
+  }
+  if(entry.action==='process'){
+    const kg=entry.workers.reduce((sum,w)=>sum+w.quantity_kg,0)
+    if(Number(kg.toFixed(6))!==entry.qty) reject('workers','Assign the full input quantity.')
+  }
+  const ids=entry.action==='process'?entry.workers.map(w=>w.employee_id):entry.crew
+  if(ids&&new Set(ids).size!==ids.length) reject(entry.action==='process'?'workers':'crew','Choose each employee once.')
+})
 const moldFields = {
   acquired_on: z.iso.date(), status: z.enum(['Active','Maintenance','Damaged','Retired']),
   location: z.string().trim().min(1).max(120), notes: z.string().max(2000),

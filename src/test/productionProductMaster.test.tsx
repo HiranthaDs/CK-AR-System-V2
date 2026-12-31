@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
@@ -50,6 +50,9 @@ describe('production Product Master selection', () => {
     await user.click(await screen.findByRole('button', { name: 'Record production' }))
     const dialog = screen.getByRole('dialog', { name: 'Record production run' })
 
+    fireEvent.change(within(dialog).getByLabelText(/Start time/), { target: { value: '22:15' } })
+    fireEvent.change(within(dialog).getByLabelText(/End time/), { target: { value: '05:45' } })
+    expect(within(dialog).getByLabelText(/Working hours/)).toHaveValue(7.5)
     expect(screen.queryByText('Existing final product (optional)')).not.toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: 'Final product name' })).not.toBeInTheDocument()
     await user.selectOptions(screen.getByRole('combobox', { name: 'Shift' }), 'Night')

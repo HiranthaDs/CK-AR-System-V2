@@ -1,3 +1,4 @@
+import { useMaster } from '../lib/productionMaster'
 import './inventory.css'
 import {CustomerInput} from '../components/CustomerInput'
 import { NewInvoice, NewOrder, OrderProfile, type ProfileSection } from '../components/OrderFlow'
@@ -64,7 +65,7 @@ const saleSchema = z.object({
   document_status: z.enum(['issued', 'delivered', 'completed']),
   amount_paid: z.coerce.number().min(0),
   items: z.array(lineSchema).min(1, 'Add at least one invoice item.').max(500),
-}).refine((sale) => sale.amount_paid <= sale.items.reduce((sum, line) => sum + line.quantity * line.unit_price - line.discount, 0), {
+}).refine((sale) => sale.amount_paid <= Number(sale.items.reduce((sum, line) => sum + line.quantity * line.unit_price - line.discount, 0).toFixed(2)), {
   message: 'Initial payment cannot exceed the invoice total.',
   path: ['amount_paid'],
 })
@@ -135,6 +136,7 @@ function statusTone(status: string | null | undefined) {
 export function SalesPage() {
   const { year, me } = useAppContext()
   const admin = me.permission_codes.includes('system.admin')
+  const canVerify = admin || (me.permission_codes.includes('inventory.read') && me.permission_codes.includes('inventory.write'))
   const canWrite = admin || me.permission_codes.includes('sales.write')
   const reports = admin || me.permission_codes.includes('reports.read')
   const toast = useToast()
@@ -366,14 +368,14 @@ export function SalesPage() {
         />
       </Card>}
 
-      {newInvoice && canWrite && <NewInvoice key={me.active_company_id} company={me.active_company_id}
+      {newInvoice && canWrite && <NewInvoice canVerify={canVerify} key={me.active_company_id} company={me.active_company_id}
         close={() => setNewInvoice(false)}
         direct={() => { setNewInvoice(false); setEditingSale(null); setSaleOpen(true) }}
         invoice={id => { setNewInvoice(false); setInvoiceActionId(id) }} />}
-      <SaleDialog open={saleOpen} record={editingSale} mutation={saleMutation} onClose={() => { setSaleOpen(false); setEditingSale(null) }} />
-      <QuotationDialog open={quotationOpen} record={editingQuotation} mutation={quotationMutation} onClose={() => { setQuotationOpen(false); setEditingQuotation(null) }} />
+      <SaleDialog key={me.active_company_id+String(saleOpen)} open={saleOpen} record={editingSale} mutation={saleMutation} onClose={() => { setSaleOpen(false); setEditingSale(null) }} />
+      <QuotationDialog key={me.active_company_id+String(quotationOpen)} open={quotationOpen} record={editingQuotation} mutation={quotationMutation} onClose={() => { setQuotationOpen(false); setEditingQuotation(null) }} />
       <QuotationActionsDialog quotationId={quotationActionId} onClose={() => setQuotationActionId(null)} />
-      {selectedOrder&&<CustomerOrderDialog initial={profileSection} company={me.active_company_id} invoice={setInvoiceActionId} payment={setPaymentSale} canWrite={canWrite} key={selectedOrder.id} order={ordersQuery.data?.items.find(o=>o.id===selectedOrder.id)??selectedOrder} mutation={orderStatusMutation} printing={printingOrderId===selectedOrder.id} onPrint={order=>void printOrder(order)} onClose={()=>setSelectedOrder(null)}/>}
+      {selectedOrder&&<CustomerOrderDialog canVerify={canVerify} initial={profileSection} company={me.active_company_id} invoice={setInvoiceActionId} payment={setPaymentSale} canWrite={canWrite} key={selectedOrder.id} order={ordersQuery.data?.items.find(o=>o.id===selectedOrder.id)??selectedOrder} mutation={orderStatusMutation} printing={printingOrderId===selectedOrder.id} onPrint={order=>void printOrder(order)} onClose={()=>setSelectedOrder(null)}/>}
       <InvoiceActionsDialog saleId={invoiceActionId} onClose={() => setInvoiceActionId(null)} />
       <PaymentDialog key={paymentSale?.id??'no-sale'} canWrite={canWrite} sale={paymentSale} mutation={paymentMutation} onReverse={(payment) => { if (paymentSale) setReversePayment({ sale: paymentSale, payment }) }} onClose={() => setPaymentSale(null)} />
 
@@ -426,11 +428,12 @@ function CustomerOrdersList({ canWrite, query, page, setPage, search, setSearch,
   </Card>
 }
 
-function CustomerOrderDialog({ initial,company, invoice, payment, canWrite, order, mutation, printing, onPrint, onClose }: {
+function CustomerOrderDialog({ canVerify,initial,company, invoice, payment, canWrite, order, mutation, printing, onPrint, onClose }: {
   initial:ProfileSection
   company:string
   invoice:(id:string)=>void
   payment:(sale:Sale)=>void
+  canVerify: boolean
   canWrite: boolean
   order: CustomerOrder
   mutation: ReturnType<typeof useMutation<MutationReceipt, Error, { order: CustomerOrder; status: CustomerOrderStatus }>>
@@ -474,7 +477,7 @@ function CustomerOrderDialog({ initial,company, invoice, payment, canWrite, orde
        <p>{order.customer_address}</p>
        <Badge tone={orderStatusTone(current.status)}>{titleCase(current.status)}</Badge></div>
       </header>
-      <OrderProfile company={company} order={current} initial={initial} details={details} printing={printing} print={()=>onPrint(current)} confirm={()=>update('confirmed')} busy={mutation.isPending} invoice={invoice} payment={payment} canWrite={canWrite}/>
+      <OrderProfile canVerify={canVerify} company={company} order={current} initial={initial} details={details} printing={printing} print={()=>onPrint(current)} confirm={()=>update('confirmed')} busy={mutation.isPending} invoice={invoice} payment={payment} canWrite={canWrite}/>
     </article>
   </Dialog>
 }
@@ -593,7 +596,7 @@ function QuotationDialog({ open, record, mutation, onClose }: {
             form.setValue(`items.${index}.discount`, 0, { shouldValidate: true })
           }} optionValue={(item) => item.item_id} optionLabel={(item) => `${item.item_name} · ${item.product_type || 'No type'} · ${money(item.selling_price)} · ${quantity(item.quantity_on_hand)} available`} required error={form.formState.errors.items?.[index]?.item_id?.message} selectedLabel={savedLine?.item_id ? `${savedLine.product_name} · ${savedLine.product_type || 'No type'}` : undefined} /> : <div className="quotation-manual-fields"><Field label="Product name" required error={form.formState.errors.items?.[index]?.product_name?.message}><Input {...form.register(`items.${index}.product_name`)} placeholder="Enter product details" /></Field><Field label="Product type"><Input {...form.register(`items.${index}.product_type`)} placeholder="Optional category or type" /></Field></div>}
           <div className="calculated-field calculated-field--stock"><span>Product details</span><strong>{line?.manual ? line.product_type || 'Manual item' : selected?.product_type || savedLine?.product_type || 'Select product'}</strong><small>{line?.manual ? line.product_name || 'Enter the product name and price' : selected ? `${selected.sku || 'No SKU'} · ${quantity(selected.quantity_on_hand)} ${selected.unit} available · saved price ${money(selected.selling_price)}` : savedLine ? savedLine.item?.sku || 'Saved quotation product' : 'Loaded from production stock'}</small></div>
-          <Field label="Quantity" required error={form.formState.errors.items?.[index]?.quantity?.message}><Input type="number" min="0.000001" step="0.001" {...form.register(`items.${index}.quantity`)} /></Field>
+          <Field label="Quantity" required error={form.formState.errors.items?.[index]?.quantity?.message}><Input type="number" min="0.000001" step="0.000001" {...form.register(`items.${index}.quantity`)} /></Field>
           <Field label="Unit price" required error={form.formState.errors.items?.[index]?.unit_price?.message}><Input type="number" min="0.01" step="0.01" {...form.register(`items.${index}.unit_price`)} /></Field>
           <Field label="Discount" error={form.formState.errors.items?.[index]?.discount?.message}><Input type="number" min="0" step="0.01" {...form.register(`items.${index}.discount`)} /></Field>
           <div className="calculated-field"><span>Line total</span><strong>{money(lineTotal)}</strong></div>
@@ -689,6 +692,10 @@ function SaleDialog({ open, record, mutation, onClose }: {
   mutation: ReturnType<typeof useMutation<MutationReceipt, Error, { id?: string | undefined; body: SaleValues }>>
   onClose: () => void
 }) {
+  const {me}=useAppContext()
+  const stock=useMaster<{id:string;ready:number;verified:boolean}>(me.active_company_id,'/order-products',open&&!record)
+  const ready=new Map(stock.data?.map(p=>[p.id,p.verified?numberValue(p.ready):0]))
+  const sellable=(item:InventoryPosition)=>record?numberValue(item.quantity_on_hand):ready.get(item.item_id)??0
   const [selectedItems, setSelectedItems] = useState<Record<string, InventoryPosition>>({})
   const picked=useRef(false)
   useEffect(()=>{picked.current=false},[open,record?.id])
@@ -701,21 +708,27 @@ function SaleDialog({ open, record, mutation, onClose }: {
       customer_phone: record?.customer_phone ?? '',
       payment_method: paymentMethods.includes(record?.payment_method as typeof paymentMethods[number]) ? record?.payment_method as typeof paymentMethods[number] : 'accounts_receivable',
       document_status: record?.document_status ?? 'issued',
-      amount_paid: record ? 0 : 0,
+      amount_paid: 0,
       items: (record ? saleLines(record) : []).map((line) => ({ item_id: line.item_id, quantity: numberValue(line.quantity), unit_price: numberValue(line.unit_price), discount: numberValue(line.discount) })).concat(record ? [] : [{ item_id: '', quantity: 1, unit_price: 0, discount: 0 }]),
     },
   })
   const fields = useFieldArray({ control: form.control, name: 'items' })
   const items = form.watch('items')
   const total = items.reduce((sum, line) => sum + numberValue(line.quantity) * numberValue(line.unit_price) - numberValue(line.discount), 0)
-  const submit = form.handleSubmit((body) => mutation.mutate({ id: record?.id, body: { ...body, invoice_no: record?.invoice_no } }))
+  const requested=new Map<string,number>()
+  for(const line of items) if(line.item_id) requested.set(line.item_id,(requested.get(line.item_id)??0)+numberValue(line.quantity))
+  const blocked=!record && (stock.isError || stock.isLoading || [...requested].some(([id,n])=>Number(n.toFixed(6))>(ready.get(id)??0)))
+  const credit=['credit','accounts_receivable'].includes(form.watch('payment_method'))
+  const submit = form.handleSubmit((body) => {
+    if(!blocked) mutation.mutate({ id: record?.id, body: { ...body, invoice_no: record?.invoice_no } })
+  })
 
   useEffect(() => {
     setSelectedItems({})
   }, [open, record?.id])
 
   return (
-    <Dialog open={open} title={record ? 'Correct invoice' : 'Direct sale · No order'} description="Availability, weighted COGS, and all journal lines are recalculated by the server." size="wide" onClose={onClose} closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={onClose} disabled={mutation.isPending}>Cancel</Button><Button icon={ShoppingCart} loading={mutation.isPending} onClick={() => void submit()}>Save invoice</Button></>}>
+    <Dialog open={open} title={record ? 'Correct invoice' : 'Direct sale · No order'} description="Availability, weighted COGS, and all journal lines are recalculated by the server." size="wide" onClose={onClose} closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={onClose} disabled={mutation.isPending}>Cancel</Button><Button icon={ShoppingCart} disabled={blocked} loading={mutation.isPending} onClick={() => void submit()}>Save invoice</Button></>}>
       <form className="form-stack" onSubmit={(event) => void submit(event)}>
         <div className="form-grid form-grid--three">
           <Field label="Invoice number" hint="Generated by month when saved; the sequence resets each new month."><Input value={record?.invoice_no ?? 'Assigned when saved'} readOnly aria-label="Invoice number" /></Field>
@@ -727,8 +740,8 @@ function SaleDialog({ open, record, mutation, onClose }: {
  }}/></Field>
           <Field label="Customer phone" error={form.formState.errors.customer_phone?.message}><Input type="tel" {...form.register('customer_phone')} /></Field>
           <Field label="Invoice status" required><Select {...form.register('document_status')}><option value="issued">Issued</option><option value="delivered">Delivered</option><option value="completed">Completed</option></Select></Field>
-          <Field label="Initial payment method" required><Select {...form.register('payment_method')}>{paymentMethods.map((method) => <option value={method} key={method}>{titleCase(method)}</option>)}</Select></Field>
-          <Field label="Initial amount paid" error={form.formState.errors.amount_paid?.message}><Input type="number" min="0" step="0.01" {...form.register('amount_paid')} /></Field>
+          <Field label="Initial payment method" required><Select {...form.register('payment_method',{onChange:(e: React.ChangeEvent<HTMLSelectElement>)=>{if(['credit','accounts_receivable'].includes(e.target.value)) form.setValue('amount_paid',0,{shouldValidate:true})}})}>{paymentMethods.map((method) => <option value={method} key={method}>{titleCase(method)}</option>)}</Select></Field>
+          <Field label="Initial amount paid" error={form.formState.errors.amount_paid?.message}><Input type="number" min="0" step="0.01" readOnly={credit} {...form.register('amount_paid')} /></Field>
         </div>
         <SectionTitle title="Invoice items" description="Selecting a produced finished item loads its Add Product selling price. Unit price stays editable; quantity and discount update the line total instantly." actions={<Button type="button" size="small" variant="secondary" icon={Plus} onClick={() => fields.append({ item_id: '', quantity: 1, unit_price: 0, discount: 0 })}>Add line</Button>} />
         <div className="line-card-list">
@@ -738,7 +751,7 @@ function SaleDialog({ open, record, mutation, onClose }: {
             const currentRecordLine = record ? saleLines(record)[index] : undefined
             const originalLine = record ? saleLines(record).find((item) => item.item_id === line?.item_id) : undefined
             const available = selectedItem
-              ? numberValue(selectedItem.quantity_on_hand) + numberValue(originalLine?.quantity)
+              ? sellable(selectedItem) + numberValue(originalLine?.quantity)
               : null
             const lineTotal = numberValue(line?.quantity) * numberValue(line?.unit_price) - numberValue(line?.discount)
             return <Card className="line-card line-card--sale" key={field.id}>
@@ -763,17 +776,17 @@ function SaleDialog({ open, record, mutation, onClose }: {
                   form.setValue(`items.${index}.discount`, 0, { shouldValidate: true })
                 }}
                 optionValue={(item) => item.item_id}
-                optionLabel={(item) => `${item.item_name} · ${item.sku || 'No SKU'} · ${money(item.selling_price)} · ${quantity(item.quantity_on_hand, 3)} ${item.unit} available`}
+                optionLabel={(item) => `${item.item_name} · ${item.sku || 'No SKU'} · ${money(item.selling_price)} · ${quantity(sellable(item), 6)} ${item.unit} available`}
                 required
                 error={form.formState.errors.items?.[index]?.item_id?.message}
                 selectedLabel={currentRecordLine ? `${saleLineName(currentRecordLine)} · current invoice item` : undefined}
               />
               <div className="calculated-field calculated-field--stock" aria-live="polite">
                 <span>Available stock</span>
-                <strong>{available === null ? 'Select item' : `${quantity(available, 3)} ${selectedItem?.unit ?? ''}`}</strong>
+                <strong>{available === null ? 'Select item' : `${quantity(available, 6)} ${selectedItem?.unit ?? ''}`}</strong>
                 <small>{selectedItem ? `Saved price ${money(selectedItem.selling_price)} · weighted cost ${money(selectedItem.average_unit_cost)}` : 'Loaded from live finished-goods stock'}</small>
               </div>
-              <Field label="Quantity" required error={form.formState.errors.items?.[index]?.quantity?.message}><Input type="number" min="0.000001" step="0.001" {...form.register(`items.${index}.quantity`)} /></Field>
+              <Field label="Quantity" required error={form.formState.errors.items?.[index]?.quantity?.message}><Input type="number" min="0.000001" step="0.000001" {...form.register(`items.${index}.quantity`)} /></Field>
               <Field label="Unit price" required hint="Auto-filled; you can change it." error={form.formState.errors.items?.[index]?.unit_price?.message}><Input type="number" min="0.01" step="0.01" {...form.register(`items.${index}.unit_price`)} /></Field>
               <Field label="Discount" error={form.formState.errors.items?.[index]?.discount?.message}><Input type="number" min="0" step="0.01" {...form.register(`items.${index}.discount`)} /></Field>
               <div className="calculated-field"><span>Line total</span><strong>{money(lineTotal)}</strong></div>
@@ -781,6 +794,9 @@ function SaleDialog({ open, record, mutation, onClose }: {
             </Card>
           })}
         </div>
+        {blocked&&<p role="alert">{stock.isLoading?'Checking packing…':stock.isError?'Cannot check packing. Reopen to retry.':'Quantity exceeds verified packed stock after reservations. Check Packing or reduce quantity.'}</p>}
+        {!credit&&total>0&&<Button variant="secondary" type="button" onClick={()=>form.setValue('amount_paid',Number(total.toFixed(2)),{shouldValidate:true})}>Pay in full</Button>}
+        <div className="form-total"><span>Balance due</span><strong>{money(total-numberValue(form.watch('amount_paid')))}</strong></div>
         <div className="form-total"><span>Invoice total</span><strong>{money(total)}</strong></div>
       </form>
     </Dialog>
@@ -903,12 +919,12 @@ function PaymentDialog({ canWrite, sale, mutation, onReverse, onClose }: {
 }) {
   const [requestId] = useState(makeRequestId)
   const form = useForm<PaymentValues>({ resolver: zodResolver(paymentSchema), values: { payment_date: localIsoDate(), amount: numberValue(sale?.balance_due), method: 'cash', notes: '' } })
-  const submit = form.handleSubmit((body) => { if (sale) mutation.mutate({ saleId: sale.id, body, requestId }) })
+  const submit = form.handleSubmit((body) => { if(sale&&body.amount>numberValue(sale.balance_due)){form.setError('amount',{message:'Amount exceeds the outstanding balance.'});return} if (sale) mutation.mutate({ saleId: sale.id, body, requestId }) })
   return (
     <Dialog open={Boolean(sale)} title={`Receipts · ${sale?.invoice_no ?? ''}`} description={`Current balance: ${money(sale?.balance_due)}`} size="large" onClose={onClose} closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={onClose}>Close</Button>{canWrite && <><Button icon={Banknote} loading={mutation.isPending} disabled={!sale || numberValue(sale.balance_due) <= 0} onClick={() => void submit()}>Post receipt</Button></>}</>}>
       {canWrite && <form className="form-grid form-grid--two" onSubmit={(event) => void submit(event)}>
         <Field label="Payment date" required error={form.formState.errors.payment_date?.message}><Input type="date" {...form.register('payment_date')} /></Field>
-        <Field label="Amount" required error={form.formState.errors.amount?.message}><Input type="number" min="0.01" max={numberValue(sale?.balance_due) || undefined} step="0.01" {...form.register('amount')} /></Field>
+        <Field label="Amount" required hint={'Remaining after receipt · '+money(numberValue(sale?.balance_due)-numberValue(form.watch('amount')))} error={form.formState.errors.amount?.message}><Input type="number" min="0.01" max={numberValue(sale?.balance_due) || undefined} step="0.01" {...form.register('amount')} /></Field>
         <Field label="Method" required><Select {...form.register('method')}>{paymentMethods.filter((method) => method !== 'credit' && method !== 'accounts_receivable').map((method) => <option value={method} key={method}>{titleCase(method)}</option>)}</Select></Field>
         <Field label="Notes"><Textarea rows={2} {...form.register('notes')} /></Field>
       </form>}

@@ -74,3 +74,34 @@ it('filters balances without changing the trial balance or showing manual postin
   await user.click(screen.getByRole('tab',{name:'Journals'}))
   expect(screen.queryByText('New journal')).toBeNull()
 })
+
+it('limits a direct sale to ready stock and resets the payment when switching to credit', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({})
+  const id = '00000000-0000-4000-8000-000000000010'
+  vi.spyOn(api, 'list').mockImplementation(path => {
+    const items = path === '/order-products' ? [{ id, verified: true, ready: 3 }]
+      : path === '/inventory/finished'
+        ? [{ item_id: id, item_name: 'Sample clips', selling_price: 20, quantity_on_hand: 50, unit: 'pcs' }]
+        : []
+    return Promise.resolve({ items, page: 1, pages: 1, total: items.length, page_size: 100 })
+  })
+  const user = view(<SalesPage/>, ['sales.read', 'sales.write'])
+  await user.click(await screen.findByText('New invoice'))
+  await user.click(await screen.findByText('Direct sale'))
+  await user.click(screen.getByRole('combobox', {name: 'Item 1'}))
+  await user.click(await screen.findByRole('option', {name: /Sample clips.*3 pcs available/}))
+  const qty = screen.getByRole('spinbutton', {name: /Quantity/})
+  await user.clear(qty)
+  await user.type(qty, '4')
+  expect(screen.getByText('Save invoice')).toBeDisabled()
+  await user.clear(qty)
+  await user.type(qty, '3')
+  expect(screen.getByText('Save invoice')).toBeEnabled()
+  const method = screen.getByRole('combobox', {name: /Initial payment method/})
+  await user.selectOptions(method, 'cash')
+  await user.click(screen.getByText('Pay in full'))
+  const paid = screen.getByRole('spinbutton', {name: /Initial amount paid/})
+  expect(paid).toHaveValue(60)
+  await user.selectOptions(method, 'credit')
+  expect(paid).toHaveValue(0)
+})

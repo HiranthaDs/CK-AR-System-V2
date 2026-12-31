@@ -6,6 +6,7 @@ import { BrandLogo } from './BrandLogo'
 import { useEffect, useMemo, useState } from 'react'
 import { useFieldArray, useForm } from 'react-hook-form'
 import { z } from 'zod/v3'
+import { useMaster } from '../lib/productionMaster'
 import { api } from '../lib/api'
 import { useSavedFieldOptions } from '../lib/fieldSuggestions'
 import { localIsoDate, money, numberValue, quantity, shortDate, titleCase } from '../lib/format'
@@ -129,7 +130,7 @@ export function BulkRmRateDialog({ open, record, onClose }: {
       ? api.patch<MutationReceipt, Record<string, unknown>>(`/bulk-rm-rates/${id}`, body)
       : api.post<MutationReceipt, Record<string, unknown>>('/bulk-rm-rates', body),
     onSuccess: async () => {
-      await Promise.all([queryClient.invalidateQueries({ queryKey: ['bulk-rm-rates'] }), queryClient.invalidateQueries({ queryKey: ['field-suggestions'] })])
+      await Promise.all([queryClient.invalidateQueries({queryKey:['master']}),queryClient.invalidateQueries({ queryKey: ['bulk-rm-rates'] }), queryClient.invalidateQueries({ queryKey: ['field-suggestions'] })])
       toast.success('Bulk RM rate saved', 'The effective rate is ready for lorry and consignment purchases.')
       onClose()
     },
@@ -153,7 +154,8 @@ export function BulkRmRateDialog({ open, record, onClose }: {
   </Dialog>
 }
 
-export function BulkRmPurchaseDialog({ open, record, mutation, onClose }: {
+export function BulkRmPurchaseDialog({ company, open, record, mutation, onClose }: {
+  company: string
   open: boolean
   record: RawMaterialPurchase | null
   mutation: UseMutationResult<MutationReceipt, Error, BulkRmPurchaseMutationInput>
@@ -162,13 +164,20 @@ export function BulkRmPurchaseDialog({ open, record, mutation, onClose }: {
   const form = useForm<BulkRmPurchaseValues>({ resolver: zodResolver(purchaseSchema), defaultValues: purchaseDefaults(record) })
   const fields = useFieldArray({ control: form.control, name: 'items' })
   const values = form.watch()
-  const ratesQuery = useQuery({
-    queryKey: ['bulk-rm-rates', 'purchase-entry'],
-    queryFn: ({ signal }) => api.list<BulkRmRate>('/bulk-rm-rates', { page: 1, page_size: 100, descending: false }, signal),
-    enabled: open,
-    staleTime: 30_000,
-  })
-  const allRates = useMemo(() => ratesQuery.data?.items ?? [], [ratesQuery.data?.items])
+  const ratesQuery = useMaster<BulkRmRate>(company, '/bulk-rm-rates', open)
+  const allRates = useMemo(() => ratesQuery.data ?? [], [ratesQuery.data])
+  const purchases = useMaster<RawMaterialPurchase>(company, '/rm-purchases', open)
+  const suppliers = useMemo(() => {
+    const names = new Map<string, Set<string>>()
+    for (const row of purchases.data ?? []) {
+      const name = row.supplier_name?.trim()
+      if (!name) continue
+      const phones = names.get(name) ?? new Set<string>()
+      if (row.supplier_phone) phones.add(row.supplier_phone)
+      names.set(name, phones)
+    }
+    return names
+  }, [purchases.data])
   const effectiveRates = useMemo(() => allRates.filter((rate) => rateIsEffective(rate, values.purchase_date)), [allRates, values.purchase_date])
   const grandTotal = values.items.reduce((sum, item) => sum + numberValue(item.total_cost), 0)
 
@@ -231,7 +240,11 @@ export function BulkRmPurchaseDialog({ open, record, mutation, onClose }: {
         <Field label="Purchase date" required error={form.formState.errors.purchase_date?.message}><Input type="date" value={values.purchase_date} onChange={(event) => changePurchaseDate(event.target.value)} /></Field>
         <Field label="Payment method" required><Select {...form.register('payment_method')}><option value="credit">Accounts payable</option><option value="cash">Cash</option><option value="bank_transfer">Bank transfer</option><option value="cheque">Cheque</option></Select></Field>
         <Field label="Lorry / bill no."><Input {...form.register('lorry_no')} placeholder="Example: WP AB-1234" /></Field>
-        <Field label="Supplier name"><Input {...form.register('supplier_name')} /></Field>
+        <Field label="Supplier name"><Input list="purchase-suppliers" {...form.register('supplier_name', {onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+          const phones = suppliers.get(e.target.value.trim())
+          if (!form.getFieldState('supplier_phone').isDirty && !record)
+            form.setValue('supplier_phone', phones?.size === 1 ? [...phones][0] : '')
+        }})} /><datalist id="purchase-suppliers">{[...suppliers.keys()].map(name => <option key={name} value={name}/>)}</datalist></Field>
         <Field label="Supplier phone"><Input type="tel" {...form.register('supplier_phone')} /></Field>
         <Field label="Consignment notes"><Textarea rows={2} {...form.register('notes')} /></Field>
       </div>
@@ -243,7 +256,7 @@ export function BulkRmPurchaseDialog({ open, record, mutation, onClose }: {
         const selected = allRates.find((rate) => rate.id === row?.bulk_rm_rate_id)
         return <tr key={field.id}>
           <td><Select aria-label={`Material ${index + 1}`} value={row?.bulk_rm_rate_id ?? ''} onChange={(event) => chooseRate(index, event.target.value)}><option value="">Select active Bulk RM</option>{selected && !effectiveRates.some((rate) => rate.id === selected.id) ? <option value={selected.id} disabled>{selected.material_type} — not effective</option> : null}{effectiveRates.map((rate) => <option value={rate.id} key={rate.id}>{rate.material_type} · {money(rate.rate_per_kg)}/kg</option>)}</Select>{form.formState.errors.items?.[index]?.bulk_rm_rate_id?.message ? <span className="field__error">{form.formState.errors.items[index]?.bulk_rm_rate_id?.message}</span> : null}</td>
-          <td><Input aria-label={`Quantity ${index + 1}`} type="number" min="0.000001" step="0.001" value={row?.quantity_kg ?? 0} onChange={(event) => { const value = Number(event.target.value); form.setValue(`items.${index}.quantity_kg`, value, { shouldValidate: true, shouldDirty: true }); recalculateTotal(index, value) }} /></td>
+          <td><Input aria-label={`Quantity ${index + 1}`} type="number" min="0.000001" step="0.000001" value={row?.quantity_kg ?? 0} onChange={(event) => { const value = Number(event.target.value); form.setValue(`items.${index}.quantity_kg`, value, { shouldValidate: true, shouldDirty: true }); recalculateTotal(index, value) }} /></td>
           <td><Input aria-label={`Rate ${index + 1}`} type="number" min="0.000001" step="0.000001" value={row?.rate_per_kg ?? 0} onChange={(event) => { const value = Number(event.target.value); form.setValue(`items.${index}.rate_per_kg`, value, { shouldValidate: true, shouldDirty: true }); recalculateTotal(index, undefined, value) }} /></td>
           <td><Input aria-label={`Total cost ${index + 1}`} type="number" min="0.01" step="0.01" value={row?.total_cost ?? 0} onChange={(event) => { const total = Number(event.target.value); form.setValue(`items.${index}.total_cost`, total, { shouldValidate: true, shouldDirty: true }); const qty = numberValue(row?.quantity_kg); if (qty > 0) form.setValue(`items.${index}.rate_per_kg`, Math.round((total / qty) * 1_000_000) / 1_000_000, { shouldValidate: true, shouldDirty: true }) }} /></td>
           <td><Input aria-label={`Line notes ${index + 1}`} {...form.register(`items.${index}.notes`)} /></td>

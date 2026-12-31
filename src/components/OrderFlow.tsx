@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Change, type Line as Progress } from './Fulfilment'
+import { Change, type Product as PackingProduct, type Line as Progress } from './Fulfilment'
 import { Plus, Trash2, Truck, ReceiptText, ClipboardList, Printer } from 'lucide-react'
 import { api, makeRequestId } from '../lib/api'
 import { fetchStaffRows } from '../lib/staffRows'
@@ -46,7 +46,7 @@ type Delivery = {
   unpacked: number
 }
 type Result = { order_no?: string; invoice?: { id: string; invoice_no?: string } }
-const blank = () => ({ item_id: '', qty: '', price: '', unpacked: '0' })
+const blank = () => ({ search: '', item_id: '', qty: '', price: '', unpacked: '0' })
 const packed = (p: Progress) => Number(p.ready) + Number(p.reserved)
 
 function useOrderPost(path: string, done: (r: Result) => void) {
@@ -209,29 +209,45 @@ function OrderForm({ company, close }: { company: string; close: () => void }) {
               setLines(lines.map((l, j) => (i === j ? { ...l, ...v } : l)))
             return (
               <section key={i} className="order-flow__line">
-                <Field label="Product">
-                  <Select
-                    required
-                    value={line.item_id}
-                    onChange={(e) =>
-                      update({
-                        item_id: e.target.value,
-                        price: String(
-                          products.data.find((p) => p.id === e.target.value)?.selling_price ?? '',
-                        ),
-                      })
-                    }
-                  >
-                    <option value="">Choose product</option>
-                    {products.data
-                      .filter((p) => p.id === line.item_id || !lines.some((l) => l.item_id === p.id))
-                      .map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} · {p.sku}
-                        </option>
-                      ))}
-                  </Select>
-                </Field>
+                <div>
+                  <Input
+                    type="search"
+                    placeholder="Find product or SKU"
+                    aria-label={`Find product ${i + 1}`}
+                    value={line.search}
+                    onChange={(e) => update({ search: e.target.value })}
+                  />
+                  <Field label="Product">
+                    <Select
+                      required
+                      value={line.item_id}
+                      onChange={(e) =>
+                        update({
+                          item_id: e.target.value,
+                          price: String(
+                            products.data.find((p) => p.id === e.target.value)?.selling_price ?? '',
+                          ),
+                        })
+                      }
+                    >
+                      <option value="">Choose product</option>
+                      {products.data
+                        .filter(
+                          (p) =>
+                            p.id === line.item_id ||
+                            (!lines.some((l) => l.item_id === p.id) &&
+                              (p.name + ' ' + p.sku)
+                                .toLowerCase()
+                                .includes(line.search.trim().toLowerCase())),
+                        )
+                        .map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} · {p.sku}
+                          </option>
+                        ))}
+                    </Select>
+                  </Field>
+                </div>
                 <Field label="Units">
                   <Input
                     required
@@ -297,6 +313,7 @@ function OrderForm({ company, close }: { company: string; close: () => void }) {
 
 export type ProfileSection = 'Overview' | 'Deliver & invoice' | 'Invoices & payments' | 'Order details'
 type Props = {
+  canVerify?: boolean
   initial?: ProfileSection
   details?: React.ReactNode
   print?: () => void
@@ -323,10 +340,11 @@ function useOrderProgress(company: string, order: CustomerOrder) {
 
 export function NewInvoice({
   company,
+  canVerify,
   close,
   direct,
   invoice,
-}: Pick<Props, 'company' | 'invoice'> & { close: () => void; direct: () => void }) {
+}: Pick<Props, 'company' | 'invoice'> & { canVerify?: boolean; close: () => void; direct: () => void }) {
   const [selected, select] = useState<CustomerOrder>()
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
@@ -385,6 +403,7 @@ export function NewInvoice({
     >
       {selected ? (
         <InvoiceDelivery
+          canVerify={!!canVerify}
           key={selected.id}
           company={company}
           order={selected}
@@ -449,12 +468,34 @@ export function NewInvoice({
   )
 }
 
+function VerifyStock({ company, id }: { company: string; id: string }) {
+  const stock = useMaster<PackingProduct>(company, '/inventory/packing')
+  const [show, setShow] = useState(false)
+  const row = stock.data?.find((r) => r.company_id === company && r.item_id === id)
+  if (stock.isError) return <ErrorState error={stock.error} onRetry={() => void stock.refetch()} />
+  if (!row || row.verified) return null
+  return (
+    <div>
+      Unclassified {quantity(row.unclassified)} · Packed {quantity(row.packed)} · Reserved{' '}
+      {quantity(row.reserved)}
+      <Button type="button" variant="secondary" onClick={() => setShow(true)}>
+        Verify stock
+      </Button>
+      {show && <Change choice={{ row, action: 'classify' }} close={() => setShow(false)} />}
+    </div>
+  )
+}
+
 function InvoiceDelivery({
   company,
+  canVerify,
   order,
   invoice,
   setBusy,
-}: Pick<Props, 'company' | 'order' | 'invoice'> & { setBusy: (value: boolean) => void }) {
+}: Pick<Props, 'company' | 'order' | 'invoice'> & {
+  canVerify?: boolean
+  setBusy: (value: boolean) => void
+}) {
   const progress = useOrderProgress(company, order)
   if (progress.isError) return <ErrorState error={progress.error} onRetry={() => void progress.refetch()} />
   if (!progress.data) return <LoadingState label="Checking delivery quantities…" />
@@ -491,9 +532,18 @@ function InvoiceDelivery({
             .join(' / ')}
         </InlineNotice>
       )}
+      {canVerify &&
+        blocked
+          .filter((p) => p.reviewed && !p.verified)
+          .map((p) => (
+            <section key={p.item_id}>
+              <strong>{p.product_name}</strong>
+              <VerifyStock company={company} id={p.item_id} />
+            </section>
+          ))}
       {available.length ? (
         <DeliveryForm expanded rows={available} order={order} invoice={invoice} setBusy={setBusy} />
-      ) : (
+      ) : blocked.length ? null : (
         <InlineNotice title="Nothing to invoice">
           No outstanding items have verified stock ready for release.
         </InlineNotice>
@@ -503,6 +553,7 @@ function InvoiceDelivery({
 }
 
 export function OrderProfile({
+  canVerify,
   company,
   order,
   canWrite,
@@ -658,6 +709,7 @@ export function OrderProfile({
                           ) : (
                             p.outstanding > 0 && (
                               <>
+                                {canVerify && !p.verified && <VerifyStock company={company} id={p.item_id} />}
                                 <Button
                                   size="small"
                                   variant="secondary"
