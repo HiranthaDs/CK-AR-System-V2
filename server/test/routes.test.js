@@ -676,3 +676,12 @@ it.each([
   expect(options.select.includes('sale_items!inner')).toBe(['direct', 'waste', 'pellet'].includes(category))
   expect(options.select.includes('factory_bins_id_fkey!inner')).toBe(['waste', 'pellet'].includes(category))
 })
+
+it.each([10, 11])('rejects pure RM of %s kg for a 10 kg sorting batch', async (output) => {
+  const { route } = matchRoute('POST', '/factory')
+  const id = '00000000-0000-4000-8000-000000000002'
+  const body = { action: 'sort', date: '2026-12-01', qty: 10, output, source: id, crew: [id], waste: [], confirm: true }
+  await expect(route.handler({ body, params: {} })).rejects.toMatchObject({
+    status: 422, errors: [{ type: 'custom', loc: ['body', 'output'] }],
+  })
+})

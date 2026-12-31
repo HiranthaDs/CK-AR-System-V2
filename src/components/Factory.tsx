@@ -744,7 +744,9 @@ function FactoryForm({
     run &&
     !!booking &&
     (!selectedJob || machine !== selectedJob.machine_id || product?.id !== selectedJob.product_id)
+  const pureTooHigh = sort && !!qty && !!out && Number(out) >= Number(qty)
   const invalid =
+    (sort && (Number(qty) <= 0 || Number(out) <= 0 || pureTooHigh || Number(qty) > Number(src?.qty))) ||
     timeError ||
     stalePlan ||
     (!sale && !run && !opening && loss < 0) ||
@@ -926,10 +928,19 @@ function FactoryForm({
               </Field>
             ) : (
               <Field
+                required={sort}
                 label="Source store · RM type"
                 hint={!sources.length ? 'No eligible stock in ' + allowed.join(' / ') : undefined}
               >
-                <Select required value={source} onChange={(e) => choose(e.target.value)}>
+                <Select required value={source} onChange={(e) => {
+                  const id = e.target.value
+                  choose(id)
+                  if (sort) {
+                    input(String(sources.find((row) => row.id === id)?.qty ?? ''))
+                    output('')
+                    setWaste([])
+                  }
+                }}>
                   <option value="">Choose stock</option>
                   {sources.map((r) => (
                     <option key={r.id} value={r.id}>
@@ -1015,6 +1026,8 @@ function FactoryForm({
               </>
             )}
             <Field
+              required={sort}
+              hint={sort ? 'Available stock is filled in automatically. Reduce it for a partial batch.' : undefined}
               label={
                 qc
                   ? 'Checked pieces'
@@ -1042,6 +1055,8 @@ function FactoryForm({
             </Field>
             {!opening && !sale && (
               <Field
+                required={sort}
+                error={pureTooHigh ? 'Pure RM must be less than input.' : undefined}
                 label={
                   qc
                     ? 'Passed pieces'
@@ -1058,6 +1073,7 @@ function FactoryForm({
                   type="number"
                   required
                   min={qc ? 0 : run || pack ? 1 : 0.000001}
+                  max={sort && qty ? (Number(qty) - 0.000001).toFixed(6) : undefined}
                   step={qc || pack || run ? 1 : 0.000001}
                   value={out}
                   onChange={(e) => output(e.target.value)}
@@ -1311,7 +1327,7 @@ function FactoryForm({
           {stalePlan && (
             <p role="alert">Plan no longer matches. Select a valid plan or switch to Manual run.</p>
           )}
-          {invalid && loss < 0 && !run && <p role="alert">Output and waste cannot exceed input.</p>}
+          {invalid && !pureTooHigh && loss < 0 && !run && <p role="alert">Output and waste cannot exceed input.</p>}
           {process && Number(allocated.toFixed(6)) !== Number(qty) && (
             <p role="alert">Assign exactly {qty} kg across the crew.</p>
           )}

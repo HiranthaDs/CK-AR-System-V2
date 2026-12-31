@@ -1966,6 +1966,7 @@ const factoryEntry=z.discriminatedUnion('action',[
  z.strictObject({...storeBase,action:z.literal('material_sale'),source:z.uuid(),price:storeQty,customer:z.string().trim().min(1).max(160),method:z.enum(['cash','credit','bank_transfer','cheque','other']),paid:z.number().nonnegative()})
 ]).superRefine((entry,ctx)=>{
   const reject=(field,message)=>ctx.addIssue({code:'custom',path:[field],message})
+  if(entry.action==='sort' && entry.output >= entry.qty) reject('output','Pure RM must be less than input.')
   if(entry.action==='run'||entry.action==='process'){
     if(Boolean(entry.start)!==Boolean(entry.end)||(entry.start&&entry.start===entry.end))
       reject('end','Provide both times with different start and end values.')
