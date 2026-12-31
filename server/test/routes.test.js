@@ -652,3 +652,27 @@ it('restricts waste invoice results to sales of waste bins and keeps the company
     ]),
   }))
 })
+
+it.each([
+  ['all', []],
+  ['direct', [['order_id', 'is', 'null'], ['sale_items.item.stage', 'eq', 'finished']]],
+  ['order', [['order_id', 'not.is', 'null']]],
+  ['waste', [['sale_items.item.bin.store', 'eq', 'Waste']]],
+  ['pellet', [['sale_items.item.bin.store', 'eq', 'Pellet']]],
+])('filters %s invoices before pagination', async (category, expected) => {
+  const { route } = matchRoute('GET', '/sales')
+  const selectPage = vi.fn().mockResolvedValue({ items: [] })
+  await route.handler({
+    query: new URLSearchParams({ invoice_category: category, page: '2', from_date: '2026-01-01' }),
+    config: { defaultPageSize: 20, maxPageSize: 100 },
+    principal: { companyId: 'ck', permissions: ['sales.read'] }, gateway: { selectPage },
+  })
+  const options = selectPage.mock.calls[0][1]
+  expect(options.page).toBe(2)
+  expect(options.filters).toEqual(expect.arrayContaining([
+    { column: 'sale_date', operator: 'gte', value: '2026-01-01' },
+    ...expected.map(([column, operator, value]) => ({ column, operator, value })),
+  ]))
+  expect(options.select.includes('sale_items!inner')).toBe(['direct', 'waste', 'pellet'].includes(category))
+  expect(options.select.includes('factory_bins_id_fkey!inner')).toBe(['waste', 'pellet'].includes(category))
+})

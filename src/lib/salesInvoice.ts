@@ -50,3 +50,11 @@ export function invoiceWhatsAppMessage(sale: Sale) {
     'Thank you.',
   ].join('\n')
 }
+
+export function invoiceCategory(sale: Sale) {
+  if (sale.order_id) return 'Customer order'
+  const item = saleLines(sale)[0]?.item
+  if (item?.bin?.store === 'Waste') return 'Waste'
+  if (item?.bin?.store === 'Pellet') return 'Pellets'
+  return item?.stage === 'finished' ? 'Direct sale' : 'Unclassified'
+}

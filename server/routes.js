@@ -8,6 +8,25 @@ const PAYROLL_SELECT =
   '*,payroll_details(*),payroll_payments(*),employee:employees!payrolls_employee_id_fkey(id,employee_no,name,nic,phone,address,epf_no,etf_ref,joined_date,job_role,employment_type,shift,pay_model,monthly_rate,daily_rate,ot_rate,monthly_incentive,bank_details,status)'
 const SALE_SELECT =
   '*,sale_items(*,item:inventory_items!sale_items_item_id_fkey(id,name,sku,unit,product_type)),sale_payments(*)'
+function invoiceSelect(category) {
+  if (!category) return SALE_SELECT
+  const inner = ['direct', 'waste', 'pellet'].includes(category) ? '!inner' : ''
+  const binJoin = ['waste', 'pellet'].includes(category) ? '!inner' : ''
+  return `*,sale_items${inner}(*,item:inventory_items!sale_items_item_id_fkey${inner}(id,name,sku,unit,product_type,stage,bin:factory_bins!factory_bins_id_fkey${binJoin}(store,detail))),sale_payments(*)`
+}
+
+function invoiceFilters({ query }) {
+  switch (query.get('invoice_category')) {
+    case null:
+    case 'all': return []
+    case 'order': return [f('order_id', 'not.is', 'null')]
+    case 'direct': return [f('order_id', 'is', 'null'), f('sale_items.item.stage', 'eq', 'finished')]
+    case 'waste': return [f('sale_items.item.bin.store', 'eq', 'Waste')]
+    case 'pellet': return [f('sale_items.item.bin.store', 'eq', 'Pellet')]
+    default: throw new ApiError(422, 'Invalid invoice category', { code: 'request_validation_failed' })
+  }
+}
+
 const SALE_LEGACY_SELECT =
   '*,sale_items(*,item:inventory_items!sale_items_item_id_fkey(id,name,sku,unit)),sale_payments(*)'
 const PRODUCTION_SELECT =
@@ -308,7 +327,7 @@ async function listHandler(ctx, spec) {
     requestId: ctx.requestId,
     companyId: ctx.principal.companyId,
     ...page,
-    select: staffProjection(ctx, source, spec.select),
+    select: staffProjection(ctx, source, typeof spec.select === 'function' ? spec.select(ctx) : spec.select),
     order: order(values, spec.allowed, spec.defaultOrder),
     filters: filters(values, {
       dateColumn: typeof spec.dateColumn === 'function' ? spec.dateColumn(ctx) : spec.dateColumn,
@@ -1235,7 +1254,7 @@ const listSpecs = [
   }],
   ['GET', '/factory/waste-sales', ['sales.read'], {
     source: 'sales',
-    select: '*,sale_items!inner(*,item:inventory_items!sale_items_item_id_fkey!inner(id,name,sku,unit,bin:factory_bins!factory_bins_id_fkey!inner(store,detail))),sale_payments(*)',
+    select: invoiceSelect('waste'),
     extra: () => [f('sale_items.item.bin.store', 'eq', 'Waste')],
     allowed: ['created_at', 'sale_date'], defaultOrder: 'created_at',
     dateColumn: 'sale_date', searchColumn: 'invoice_no',
@@ -1660,7 +1679,9 @@ const listSpecs = [
     ['sales.read'],
     {
       source: 'sales',
-      select: SALE_SELECT,
+      select: ({ query }) => invoiceSelect(query.get('invoice_category')),
+      extra: invoiceFilters,
+      fallbackWhen: ({ query }) => !query.has('invoice_category'),
       fallbackSelect: SALE_LEGACY_SELECT,
       allowed: ['sale_date', 'invoice_no', 'reference_no', 'created_at'],
       defaultOrder: 'sale_date',

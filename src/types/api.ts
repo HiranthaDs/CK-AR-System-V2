@@ -954,6 +954,8 @@ export interface SaleLine extends JsonRecord {
   item_name?: string | null
   item?: {
     id?: Id
+    stage?: string
+    bin?: { store: string; detail: string } | null
     name: string
     sku?: string | null
     unit?: string | null

@@ -1,3 +1,4 @@
+import { MasterNavigation } from '../components/MasterNavigation'
 import { SaleActions } from '../components/SaleActions'
 import { useMaster } from '../lib/productionMaster'
 import './inventory.css'
@@ -14,7 +15,7 @@ import { Banknote, ClipboardList, Download, ExternalLink, FileBarChart, FileText
 import { z } from 'zod/v3'
 import { api } from '../lib/api'
 import { localIsoDate, money, numberValue, quantity, shortDate, titleCase } from '../lib/format'
-import { paymentMethods, statusTone, saleLines, normalizeWhatsAppPhone, saleLineName, suggestedUnitPrice } from '../lib/salesInvoice'
+import { invoiceCategory, paymentMethods, statusTone, saleLines, normalizeWhatsAppPhone, saleLineName, suggestedUnitPrice } from '../lib/salesInvoice'
 import { downloadQuotationPdf, printQuotationPdf, quotationWhatsAppMessage, shareQuotationPdf } from '../lib/quotationPdf'
 import { printCustomerOrderPdf } from '../lib/customerOrderPdf'
 import type { CompanyProfile, CustomerOrder, CustomerOrderStatus, InventoryPosition, MutationReceipt, Page, Quotation, Sale } from '../types/api'
@@ -44,6 +45,9 @@ import {
   Tabs,
   Textarea,
 } from '../components/UI'
+
+const invoiceTabs = { 'All invoices': 'all', 'Direct sales': 'direct', 'Customer orders': 'order', Waste: 'waste', Pellets: 'pellet' } as const
+type InvoiceTab = keyof typeof invoiceTabs
 
 type SalesTab = 'waste' | 'pellet' | 'shortages' | 'orders' | 'invoices' | 'quotations' | 'outstanding' | 'report'
 const salesTabs: SalesTab[] = ['waste','pellet','orders','shortages', 'invoices', 'quotations', 'outstanding', 'report']
@@ -148,9 +152,10 @@ export function SalesPage() {
 
 
   const dateQuery = { from_date: `${year}-01-01`, to_date: `${year}-12-31` }
+  const [category, setCategory] = useState<InvoiceTab>('All invoices')
   const salesQuery = useQuery({
-    queryKey: ['sales', me.active_company_id, year, page, search],
-    queryFn: ({ signal }) => api.list<Sale>('/sales', { ...dateQuery, page, page_size: pageSize, q: search }, signal),
+    queryKey: ['sales', me.active_company_id, year, page, search, category],
+    queryFn: ({ signal }) => api.list<Sale>('/sales', { ...dateQuery, invoice_category: invoiceTabs[category], page, page_size: pageSize, q: search }, signal),
     enabled: tab === 'invoices',
   })
   const outstandingQuery = useQuery({
@@ -224,6 +229,8 @@ export function SalesPage() {
       setSaleOpen(false)
       setEditingSale(null)
       setTab('invoices')
+      setCategory('All invoices')
+      setSearch('')
       setPage(1)
       if (receipt.id) setInvoiceActionId(receipt.id)
       await invalidate()
@@ -301,6 +308,9 @@ export function SalesPage() {
         ...(reports ? [{ value: 'report' as const, label: 'Sales report', icon: FileBarChart }] : []),
       ]} />
 
+      {tab === 'invoices' && <MasterNavigation label="Invoice categories" secondary
+        items={Object.keys(invoiceTabs) as InvoiceTab[]} value={category}
+        onChange={(next) => { setCategory(next); setPage(1); setSearch('') }} />}
       {tab !== 'quotations' && tab !== 'orders' && pageData ? <div className="stats-grid stats-grid--four">
         <StatCard label="Matching invoices" hint="All pages, including reversals" value={pageData?.total ?? 0} icon={ReceiptText} tone="blue" />
         <StatCard label="Sales" hint="This page" value={money(visibleRevenue)} icon={ShoppingCart} tone="green" />
@@ -310,12 +320,12 @@ export function SalesPage() {
       {tab==='orders'&&orderNo&&<div className="row-actions"><Button variant="secondary" onClick={()=>changeTab('orders')}>Clear order filter · {orderNo} ×</Button></div>}
       {tab === 'pellet'||tab === 'waste' ? <FactoryPanel key={tab+me.active_company_id} company={me.active_company_id} area={tab} write={canWrite}/> : tab === 'shortages' ? <Shortages company={me.active_company_id} write={canWrite} /> : tab === 'orders' ? <CustomerOrdersList query={ordersQuery} page={page} setPage={setPage} search={search} setSearch={setSearch} canWrite={canWrite} onOpen={viewOrder} onPrint={(order) => void printOrder(order)} printingOrderId={printingOrderId} /> : tab === 'quotations' ? <QuotationList canWrite={canWrite} query={quotationsQuery} page={page} setPage={setPage} search={search} setSearch={setSearch} editingId={editQuotationMutation.isPending ? editQuotationMutation.variables : undefined} onAdd={() => { setEditingQuotation(null); setQuotationOpen(true) }} onPreview={(quotation) => setQuotationActionId(quotation.id)} onEdit={(quotation) => editQuotationMutation.mutate(quotation.id)} onCancel={setCancelQuotation} /> : <Card className={tab === 'report' ? 'print-area' : undefined}>
         <SectionTitle
-          title={tab === 'outstanding' ? 'Outstanding invoices' : tab === 'report' ? 'Sales report' : 'Posted invoices'}
+          title={tab === 'outstanding' ? 'Outstanding invoices' : tab === 'report' ? 'Sales report' : category}
           description="Search by invoice number. Page totals exclude reversed invoices."
           actions={tab === 'report' ? <Button variant="secondary" onClick={() => window.print()}>Print this page / save PDF</Button> : undefined}
         />
         <div className="toolbar no-print"><SearchBox value={search} onChange={(value) => { setSearch(value); setPage(1) }} placeholder="Search invoice number" /></div>
-        <SalesTable onOrder={sale=>linkedOrder.mutate(sale)} canWrite={canWrite}
+        <SalesTable showCategory={tab === 'invoices'} onOrder={sale=>linkedOrder.mutate(sale)} canWrite={canWrite}
           query={tab === 'outstanding' ? outstandingQuery : tab === 'report' ? reportQuery : salesQuery}
           page={page}
           setPage={setPage}
@@ -614,12 +624,13 @@ function QuotationActionsDialog({ quotationId, onClose }: { quotationId: string 
   </Dialog>
 }
 
-function SalesTable({ onOrder,canWrite, query, page, setPage, editingSaleId, onInvoice, onEdit, onPayment, onReverse }: {
+function SalesTable({ showCategory, onOrder,canWrite, query, page, setPage, editingSaleId, onInvoice, onEdit, onPayment, onReverse }: {
   canWrite: boolean
   query: ReturnType<typeof useQuery<Page<Sale>>>
   page: number
   setPage: (page: number) => void
   editingSaleId?: string | undefined
+  showCategory: boolean
   onOrder:(sale:Sale)=>void
   onInvoice: (sale: Sale) => void
   onEdit: (sale: Sale) => void
@@ -631,13 +642,16 @@ function SalesTable({ onOrder,canWrite, query, page, setPage, editingSaleId, onI
   if (query.isError) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />
   if (!rows.length) return <EmptyState message="No invoices match the selected period and search." />
   return (
-    <><TableWrap><table><thead><tr><th>Date / invoice</th><th>Customer</th><th className="numeric">Lines</th><th className="numeric">Total</th><th className="numeric">Paid</th><th className="numeric">Due</th><th>Status</th><th className="no-print"><span className="sr-only">Actions</span></th></tr></thead>
+    <><TableWrap><table><thead><tr><th>Date / invoice</th>{showCategory && <th>Category</th>}<th>Customer</th><th className="numeric">Lines</th><th className="numeric">Total</th><th className="numeric">Paid</th><th className="numeric">Due</th><th>Status</th><th className="no-print"><span className="sr-only">Actions</span></th></tr></thead>
       <tbody>{rows.map((sale) => <tr key={sale.id}>
         <td><strong className="mono">{sale.invoice_no}</strong><span className="table-subtext">{shortDate(sale.sale_date)} · {sale.reference_no}</span>{sale.order_no&&<Button variant="ghost" size="small" onClick={()=>onOrder(sale)}>Order #{sale.order_no}</Button>}</td>
+        {showCategory && <td><Badge tone="info">{invoiceCategory(sale)}</Badge>
+          <small className="table-subtext">{saleLines(sale)[0]?.item?.bin?.detail || saleLines(sale)[0]?.item?.name}</small>
+        </td>}
         <td><strong>{sale.customer_name}</strong><span className="table-subtext">{sale.customer_phone || 'No phone'}</span></td>
         <td className="numeric">{saleLines(sale).length}</td><td className="numeric">{money(sale.total_amount)}</td><td className="numeric">{money(sale.paid_amount)}</td><td className="numeric"><strong>{money(sale.balance_due)}</strong></td>
         <td><div className="status-stack"><Badge tone={statusTone(sale.status === 'reversed' ? 'reversed' : sale.document_status === 'completed' ? 'posted' : undefined)}>{titleCase(sale.status === 'reversed' ? 'reversed' : sale.document_status ?? 'issued')}</Badge>{sale.status !== 'reversed' ? <Badge tone={statusTone(sale.payment_status)}>{titleCase(sale.payment_status ?? 'unpaid')}</Badge> : null}</div></td>
-        <td className="no-print"><ActionMenu><Button size="small" variant="ghost" icon={ReceiptText} onClick={() => onInvoice(sale)}>Invoice</Button><Button size="small" variant="ghost" icon={Banknote} disabled={sale.status === 'reversed'} onClick={() => onPayment(sale)}>Receipts</Button>{canWrite && <><Button size="small" variant="ghost" icon={Pencil} loading={editingSaleId === sale.id} disabled={!!sale.order_id || sale.status === 'reversed' || Boolean(editingSaleId && editingSaleId !== sale.id)} onClick={() => onEdit(sale)}>Correct</Button><Button size="small" variant="ghost" icon={RotateCcw} disabled={sale.status === 'reversed'} onClick={() => onReverse(sale)}>Reverse</Button></>}</ActionMenu></td>
+        <td className="no-print"><ActionMenu><Button size="small" variant="ghost" icon={ReceiptText} onClick={() => onInvoice(sale)}>Invoice</Button><Button size="small" variant="ghost" icon={Banknote} disabled={sale.status === 'reversed'} onClick={() => onPayment(sale)}>Receipts</Button>{canWrite && <><Button size="small" variant="ghost" icon={Pencil} loading={editingSaleId === sale.id} disabled={!!sale.order_id || !!saleLines(sale)[0]?.item?.bin || sale.status === 'reversed' || Boolean(editingSaleId && editingSaleId !== sale.id)} onClick={() => onEdit(sale)}>Correct</Button><Button size="small" variant="ghost" icon={RotateCcw} disabled={sale.status === 'reversed'} onClick={() => onReverse(sale)}>Reverse</Button></>}</ActionMenu></td>
       </tr>)}</tbody></table></TableWrap><Pagination page={query.data?.page ?? page} pages={query.data?.pages ?? 0} total={query.data?.total ?? 0} onChange={setPage} /></>
   )
 }
