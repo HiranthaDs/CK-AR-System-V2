@@ -1219,6 +1219,8 @@ const listSpecs = [
   ['GET','/factory/stores',['production.read','inventory.read','sales.read'],{any:true,source:'factory_stores',allowed:['name'],defaultOrder:'name',includeStatus:false,}],
   ['GET','/factory/events',['production.read','inventory.read'],{any:true,source:'factory_events',allowed:['work_date'],defaultOrder:'work_date',includeStatus:false,}],
   ['GET','/factory/qc',['production.read'],{any:true,source:'factory_qc',allowed:['production_date'],defaultOrder:'production_date',includeStatus:false,}],
+  ['GET','/sales-customers',['sales.read'],{source:'sales_customer_directory',allowed:['name'],defaultOrder:'name',includeStatus:false}],
+  ['GET','/operation-choices',['sales.read','inventory.read'],{any:true,source:'operation_choices',allowed:['label'],defaultOrder:'label',includeStatus:false}],
   ['GET','/order-products',['sales.read'],{any:true,source:'order_products',allowed:['name'],defaultOrder:'name',includeStatus:false,}],
   ['GET','/order-deliveries',['sales.read'],{any:true,source:'order_deliveries',allowed:['created_at'],defaultOrder:'created_at',includeStatus:false,extra:ctx=>[f('order_id','eq',requireUuid(ctx.query.get('order_id'),'order_id'))],}],
 

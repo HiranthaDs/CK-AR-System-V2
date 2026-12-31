@@ -983,6 +983,8 @@ export interface Payment extends JsonRecord {
 }
 
 export interface Sale extends JsonRecord {
+  order_id?: string | null
+  order_no?: string | null
   id: Id
   reference_no: string
   invoice_no: string

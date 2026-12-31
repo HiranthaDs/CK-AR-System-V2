@@ -37,3 +37,11 @@ Check the snapshot time before the shift briefing. Open **Work plan** and review
 - Print the current panel to share the plan. Recommendations do not assign work, release stock or change payroll.
 
 Sample screenshots show the [desktop work plan](owner-preview/work-plan.png), [mobile view](owner-preview/mobile.png), [material flow](owner-preview/materials.png) and [sorting preview](owner-preview/sorting.png).
+
+## Order profiles
+
+Apply `20261230224911_order_profiles.sql` after the owner dashboard migration and deploy the matching API and frontend. CK and AR each have their own order sequence. Existing numbers stay unchanged. New numbers use at least four digits and continue from 9999 to 10000. Use the company and order number together when looking up an order.
+
+Open Sales → Orders and select the order. Under **Deliver & invoice**, check available quantities and select **Sell available stock**. Reduce quantities for a smaller delivery and check any unpacked units before releasing. Each delivery generates its own invoice linked to the same order. Use **Invoices & payments** to review receipts and record further payments.
+
+Sample order with 50 units requested and 30 available on [desktop](order-preview/profile.png) and [mobile](order-preview/mobile.png).

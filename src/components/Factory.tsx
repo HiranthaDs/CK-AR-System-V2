@@ -25,6 +25,7 @@ import {
   Textarea,
 } from './UI'
 import { useToast } from './Toast'
+import {CustomerInput,DocumentChoice} from './CustomerInput'
 import { MaterialFlow } from './MaterialFlow'
 import './factory.css'
 
@@ -515,6 +516,7 @@ function FactoryForm({
   const [job, setJob] = useState(selected)
   const [qty, input] = useState(''),
     [out, output] = useState('')
+  const [customer,setCustomer]=useState('')
   const [price, setPrice] = useState(''),
     [paid, setPaid] = useState('0')
   const [method, setMethod] = useState('credit')
@@ -839,13 +841,13 @@ function FactoryForm({
             )}
             {pack && (
               <Field label="Packing method">
-                <Input name="method" required maxLength={100} />
+                <DocumentChoice company={company} kind="packing" name="method"/>
               </Field>
             )}
             {sale && (
               <>
                 <Field label="Customer">
-                  <Input required name="customer" />
+                  <CustomerInput company={company} name="customer" value={customer} change={setCustomer}/>
                 </Field>
                 <Field label="Price per kg · LKR">
                   <Input

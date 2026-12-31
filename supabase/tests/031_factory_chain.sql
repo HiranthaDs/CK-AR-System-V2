@@ -68,7 +68,7 @@ begin
  payload:=b||jsonb_build_object('order_id',ord,'confirm',true,'direct_confirmed',true,'items',jsonb_build_array(jsonb_build_object('item_id',fixture_product,'qty',30,'unpacked',10,'revision',1)));
  result:=public.erp_execute('order.deliver',payload,'release-'||actor);
  inv:=(result#>>'{invoice,id}')::uuid;
- assert exists(select from sales where id=inv and total_amount=3000);
+ assert exists(select from sales where id=inv and total_amount=3000 and order_id=ord and order_no=(select order_no from customer_orders where id=ord));
  assert (select outstanding=20 from order_shortages where item_id=fixture_product);
  -- Only the undelivered amount belongs in the work plan. Pending QC is separate.
  select x into strict payload from jsonb_array_elements(public.owner_operations(company,d,d)->'products') x
@@ -82,6 +82,8 @@ begin
  perform public.erp_execute('factory.post',b||jsonb_build_object('action','qc','run',run,'checker',worker,'qty',20,'output',20),'check2-'||actor);
  result:=public.erp_execute('order.deliver',b||jsonb_build_object('order_id',ord,'confirm',true,'direct_confirmed',true,'items',jsonb_build_array(jsonb_build_object('item_id',fixture_product,'qty',20,'unpacked',20,'revision',2))),'final-'||actor);
  assert (select status='completed' from customer_orders where id=ord);
+ assert (select count(*)=2 and count(distinct order_no)=1 from sales where order_id=ord);
+ assert (select count(*)=2 from sales_outstanding where order_id=ord);
  perform public.erp_execute('sale_payment.post',b||jsonb_build_object('sale_id',inv,'payment_date',d,'amount',1000,'method','cash'),'pay1-'||actor);
  perform public.erp_execute('sale_payment.post',b||jsonb_build_object('sale_id',inv,'payment_date',d,'amount',500,'method','cheque'),'pay2-'||actor);
  assert (select balance_due=1500 from sales where id=inv);
@@ -141,6 +143,7 @@ begin
  assert (select total_amount=300 from sales where id=inv);
  perform public.erp_execute('sale.reverse',jsonb_build_object('company_id',company,'id',inv,'reason','Test multi-line reversal'),'reverse-'||actor);
  assert (select count(*)=2 from finished_packing where item_id in(nextproduct,second) and packed=6 and unpacked=4);
+ assert exists(select from sales where id=inv and status='reversed' and order_id=ord);
  assert (select sum(outstanding)=12 from order_shortages where item_id in(nextproduct,second));
  perform set_config('test.factory_worker',worker::text,true);
  perform set_config('test.factory_order',ord::text,true);

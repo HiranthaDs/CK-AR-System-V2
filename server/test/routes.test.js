@@ -24,6 +24,8 @@ GET /factory/labels
 GET /factory/stores
 GET /factory/events
 GET /factory/qc
+GET /sales-customers
+GET /operation-choices
 GET /order-products
 GET /order-deliveries
 POST /factory

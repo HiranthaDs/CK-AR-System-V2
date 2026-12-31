@@ -38,7 +38,7 @@ type Stock = {
   ready: number
 }
 type Product = Stock & { name: string; total: number }
-type Line = Stock & {
+export type Line = Stock & {
   id: number
   product_name: string
   order_no: string
@@ -76,7 +76,7 @@ const actions = {
   dispatch: 'Dispatch & invoice',
 }
 type Choice = { action: keyof typeof actions; row: Line | Product }
-function Change({ choice: { action, row }, close }: { choice: Choice; close: () => void }) {
+export function Change({ choice: { action, row }, close }: { choice: Choice; close: () => void }) {
   const [key] = useState(makeRequestId)
   const [units, setUnits] = useState('')
   const line = 'order_no' in row ? row : null

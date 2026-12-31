@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, Trash2, Truck } from 'lucide-react'
+import { Change, type Line as Progress } from './Fulfilment'
+import { Plus, Trash2, Truck, ReceiptText, ClipboardList, Printer } from 'lucide-react'
 import { api, makeRequestId } from '../lib/api'
 import { fetchStaffRows } from '../lib/staffRows'
 import { useMaster } from '../lib/productionMaster'
 import { localIsoDate, money, quantity, shortDate } from '../lib/format'
 import type { CustomerOrder, Sale } from '../types/api'
+import { CustomerInput, DocumentChoice } from './CustomerInput'
 import { Dialog } from './Dialog'
 import { useToast } from './Toast'
 import {
@@ -29,22 +31,6 @@ type Product = {
   ready: number
   verified: boolean
   unpacked: number
-}
-type Progress = {
-  id: number
-  item_id: string
-  product_name: string
-  ordered: number
-  fulfilled: number
-  outstanding: number
-  verified: boolean
-  ready: number
-  reserved: number
-  unpacked: number
-  unit_price: number
-  revision: number
-  reviewed: boolean
-  due_date?: string
 }
 type Delivery = {
   sale_id: string
@@ -111,6 +97,7 @@ function OrderForm({ company, close }: { company: string; close: () => void }) {
   const [date, setDate] = useState(localIsoDate())
   const [lines, setLines] = useState([blank()])
   const post = useOrderPost('/customer-orders', close)
+  const [customer, setCustomer] = useState({ name: '', phone: '', address: '', picked: false })
   const total = lines.reduce((sum, l) => sum + Math.round(+l.qty * +l.price * 100), 0) / 100
   return (
     <Dialog
@@ -151,10 +138,30 @@ function OrderForm({ company, close }: { company: string; close: () => void }) {
       >
         <div className="form-grid form-grid--two">
           <Field label="Customer">
-            <Input required name="customer" maxLength={160} />
+            <CustomerInput
+              company={company}
+              name="customer"
+              value={customer.name}
+              change={(name, c) =>
+                setCustomer(
+                  c
+                    ? { name, phone: c.phone ?? '', address: c.address ?? '', picked: true }
+                    : customer.picked
+                      ? { name, phone: '', address: '', picked: false }
+                      : { ...customer, name },
+                )
+              }
+            />
           </Field>
           <Field label="Phone">
-            <Input required type="tel" name="phone" maxLength={40} />
+            <Input
+              required
+              type="tel"
+              name="phone"
+              maxLength={40}
+              value={customer.phone}
+              onChange={(e) => setCustomer({ ...customer, phone: e.target.value })}
+            />
           </Field>
           <Field label="Order date">
             <Input
@@ -173,10 +180,16 @@ function OrderForm({ company, close }: { company: string; close: () => void }) {
             <Input name="po" maxLength={100} />
           </Field>
           <Field label="Payment terms">
-            <Input name="terms" maxLength={500} />
+            <DocumentChoice company={company} name="terms" kind="terms" />
           </Field>
           <Field label="Delivery address">
-            <Textarea name="address" maxLength={500} rows={2} />
+            <Textarea
+              name="address"
+              maxLength={500}
+              rows={2}
+              value={customer.address}
+              onChange={(e) => setCustomer({ ...customer, address: e.target.value })}
+            />
           </Field>
           <Field label="Notes">
             <Textarea name="notes" maxLength={2000} rows={2} />
@@ -281,14 +294,39 @@ function OrderForm({ company, close }: { company: string; close: () => void }) {
   )
 }
 
+export type ProfileSection = 'Overview' | 'Deliver & invoice' | 'Invoices & payments' | 'Order details'
 type Props = {
+  initial?: ProfileSection
+  details?: React.ReactNode
+  print?: () => void
+  printing?: boolean
+  confirm?: () => void
+  busy?: boolean
   company: string
   order: CustomerOrder
   canWrite: boolean
   invoice: (id: string) => void
   payment: (sale: Sale) => void
 }
-export function OrderProfile({ company, order, canWrite, invoice, payment }: Props) {
+export function OrderProfile({
+  company,
+  order,
+  canWrite,
+  invoice,
+  payment,
+  initial = 'Overview',
+  details,
+  print,
+  printing,
+  confirm,
+  busy,
+}: Props) {
+  const [section, show] = useState<ProfileSection>(initial)
+  const [choice, choose] = useState<{
+    row: Progress
+    action: 'reserve' | 'release' | 'review' | 'schedule'
+  }>()
+
   const progress = useQuery({
     queryKey: ['fulfilment', company, 'order', order.id],
     queryFn: ({ signal }) =>
@@ -323,134 +361,263 @@ export function OrderProfile({ company, order, canWrite, invoice, payment }: Pro
   const reviewed = rows.length > 0 && rows.every((p) => p.reviewed)
   const pending = rows.filter((p) => p.outstanding > 0)
   const eligible = pending.filter((p) => p.reviewed && p.verified && (packed(p) > 0 || p.unpacked > 0))
-  const open = ['confirmed', 'in_progress', 'ready'].includes(order.status)
+  const status = rows[0]?.status ?? order.status
+  const open = ['confirmed', 'in_progress', 'ready'].includes(status)
+  const tabs: ProfileSection[] = ['Overview', 'Deliver & invoice', 'Invoices & payments', 'Order details']
+  const summary = section === 'Overview'
+  const delivery = section === 'Deliver & invoice'
+  const canDeliver = canWrite && open && eligible.length > 0
   return (
-    <div className="order-flow">
-      <div className="order-meter">
-        <strong>Delivery progress</strong>
-        <span>
-          {reviewed && ordered
-            ? quantity(delivered) +
-              ' / ' +
-              quantity(ordered) +
-              ' units · ' +
-              quantity((100 * delivered) / ordered, 1) +
-              '%'
-            : 'Review previous deliveries to confirm progress'}
-        </span>
-        {reviewed && ordered > 0 && <progress aria-label="Delivered units" max={ordered} value={delivered} />}
+    <div className="people-interactive order-flow">
+      <div className="people-actions">
+        {canWrite && status === 'pending' && confirm && (
+          <Button icon={ClipboardList} loading={busy} onClick={confirm}>
+            Confirm order
+          </Button>
+        )}
+        {canWrite && open && (
+          <Button icon={Truck} onClick={() => show('Deliver & invoice')}>
+            Sell available stock
+          </Button>
+        )}
+        <Button variant="secondary" icon={ReceiptText} onClick={() => show('Invoices & payments')}>
+          Invoices & payments
+        </Button>
+        {print && (
+          <Button variant="secondary" icon={Printer} loading={printing} onClick={print}>
+            Print shipping PDF
+          </Button>
+        )}
       </div>
-      <TableWrap>
-        <table>
-          <thead>
-            <tr>
-              {['Product', 'Ordered', 'Delivered', 'Remaining', 'Packed available', 'Unpacked', 'Due'].map(
-                (h) => (
-                  <th key={h}>{h}</th>
-                ),
-              )}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((p) => (
-              <tr key={p.id}>
-                <td>{p.product_name}</td>
-                <td>{quantity(p.ordered)}</td>
-                <td>{p.reviewed ? quantity(p.fulfilled) : 'Review'}</td>
-                <td>{quantity(p.outstanding)}</td>
-                <td>{p.verified ? quantity(packed(p)) : 'Unverified'}</td>
-                <td>{quantity(p.unpacked)}</td>
-                <td>{p.due_date ? shortDate(p.due_date) : '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </TableWrap>
-      {open && pending.some((p) => !p.verified || !p.reviewed) && (
-        <InlineNotice title="Before delivery">
-          Review prior deliveries in Order shortages and verify opening counts in Inventory → Packing.
-        </InlineNotice>
-      )}
-      {canWrite &&
-        open &&
-        (eligible.length ? (
-          <DeliveryForm rows={eligible} order={order} invoice={invoice} />
-        ) : pending.length > 0 ? (
-          <small>No verified stock available for release.</small>
-        ) : null)}
-      <div className="order-review__summary">
-        <section>
-          <span>Invoiced</span>
-          <strong>{sum('total_amount')}</strong>
-        </section>
-        <section>
-          <span>Received</span>
-          <strong>{sum('paid_amount')}</strong>
-        </section>
-        <section>
-          <span>Invoice balance</span>
-          <strong>{sum('balance_due')}</strong>
-        </section>
-      </div>
-      <strong>Delivery timeline</strong>
-      <div className="order-timeline">
-        <div className="order-flow__bill">
-          <strong>Order received · {shortDate(order.order_date ?? order.created_at)}</strong>
-          <small>{quantity(ordered)} units ordered</small>
-        </div>
-        {bills
-          .sort((a, b) => a.sale_date.localeCompare(b.sale_date))
-          .map((b) => (
-            <div className="order-flow__bill" key={b.sale_id}>
-              <div>
-                <strong>
-                  {b.invoice_no} · {shortDate(b.sale_date)}
-                </strong>
-                {history.data
-                  .filter((d) => d.sale_id === b.sale_id)
-                  .map((d) => (
-                    <span key={d.product_name} className="table-subtext">
-                      {d.product_name} × {quantity(d.quantity)}{' '}
-                      {d.unpacked > 0 ? '(' + quantity(d.unpacked) + ' unpacked)' : ''}
-                    </span>
-                  ))}
-                <small>
-                  {b.reversed
-                    ? 'Reversed'
-                    : money(b.total_amount) +
-                      ' · Received ' +
-                      money(b.paid_amount) +
-                      ' · Due ' +
-                      money(b.balance_due)}
-                </small>
-              </div>
-              <div className="row-actions">
-                <Button variant="secondary" onClick={() => invoice(b.sale_id)}>
-                  Invoice
-                </Button>
-                {!b.reversed && (
-                  <Button disabled={receipts.isPending} onClick={() => receipts.mutate(b.sale_id)}>
-                    {canWrite && b.balance_due > 0 ? 'Record payment' : 'Receipts'}
-                  </Button>
-                )}
-              </div>
-            </div>
+      <nav className="people-tabs" aria-label="Order profile sections">
+        {tabs
+          .filter((t) => t !== 'Deliver & invoice' || (canWrite && open))
+          .map((t) => (
+            <button
+              type="button"
+              key={t}
+              aria-current={section === t ? 'page' : undefined}
+              onClick={() => show(t)}
+            >
+              {t}
+            </button>
           ))}
-      </div>
-      {receipts.error && <ErrorState error={receipts.error} />}
+      </nav>
+      {section === 'Order details' && details}
+      {(summary || delivery) && (
+        <>
+          <div className="order-meter">
+            <strong>Delivery progress</strong>
+            <span>
+              {reviewed && ordered
+                ? quantity(delivered) +
+                  ' / ' +
+                  quantity(ordered) +
+                  ' units · ' +
+                  quantity((100 * delivered) / ordered, 1) +
+                  '%'
+                : 'Review previous deliveries to confirm progress'}
+            </span>
+            {reviewed && ordered > 0 && (
+              <progress aria-label="Delivered units" max={ordered} value={delivered} />
+            )}
+          </div>
+          <TableWrap>
+            <table>
+              <thead>
+                <tr>
+                  {[
+                    'Product',
+                    'Ordered',
+                    'Delivered',
+                    'Remaining',
+                    'Packed available',
+                    'Unpacked',
+                    'Can sell now',
+                    'Due',
+                    ...(canWrite && open ? ['Actions'] : []),
+                  ].map((h) => (
+                    <th key={h}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((p) => (
+                  <tr key={p.id}>
+                    <td>{p.product_name}</td>
+                    <td>{quantity(p.ordered)}</td>
+                    <td>{p.reviewed ? quantity(p.fulfilled) : 'Review'}</td>
+                    <td>{quantity(p.outstanding)}</td>
+                    <td>{p.verified ? quantity(packed(p)) : 'Unverified'}</td>
+                    <td>{quantity(p.unpacked)}</td>
+                    <td>
+                      <b>
+                        {p.reviewed && p.verified && open
+                          ? quantity(Math.min(p.outstanding, packed(p) + Number(p.unpacked)))
+                          : '—'}
+                      </b>
+                    </td>
+                    <td>{shortDate(p.due_date)}</td>
+                    {canWrite && open && (
+                      <td>
+                        <div className="row-actions">
+                          {!p.reviewed ? (
+                            <Button size="small" onClick={() => choose({ row: p, action: 'review' })}>
+                              Review previous deliveries
+                            </Button>
+                          ) : (
+                            p.outstanding > 0 && (
+                              <>
+                                <Button
+                                  size="small"
+                                  variant="secondary"
+                                  onClick={() => choose({ row: p, action: 'schedule' })}
+                                >
+                                  Set due date
+                                </Button>
+                                {p.verified && p.ready > 0 && p.outstanding > p.reserved && (
+                                  <Button
+                                    size="small"
+                                    variant="secondary"
+                                    onClick={() => choose({ row: p, action: 'reserve' })}
+                                  >
+                                    Reserve
+                                  </Button>
+                                )}
+                                {p.reserved > 0 && (
+                                  <Button
+                                    size="small"
+                                    variant="secondary"
+                                    onClick={() => choose({ row: p, action: 'release' })}
+                                  >
+                                    Release {quantity(p.reserved)}
+                                  </Button>
+                                )}
+                              </>
+                            )
+                          )}
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableWrap>
+          {open && pending.some((p) => !p.verified || !p.reviewed) && (
+            <InlineNotice title="Before delivery">
+              Review prior deliveries here and verify opening counts in Inventory → Packing.
+            </InlineNotice>
+          )}
+          {canWrite &&
+            open &&
+            (canDeliver ? (
+              <DeliveryForm
+                key={section}
+                expanded={delivery}
+                rows={eligible}
+                order={order}
+                invoice={(id) => {
+                  show('Invoices & payments')
+                  invoice(id)
+                }}
+              />
+            ) : pending.length > 0 ? (
+              <small>No verified stock available for release.</small>
+            ) : null)}
+          {status === 'pending' && <small>Confirm the order before releasing stock.</small>}
+        </>
+      )}
+      {(summary || section === 'Invoices & payments') && (
+        <>
+          <div className="order-review__summary">
+            <section>
+              <span>Invoiced</span>
+              <strong>{sum('total_amount')}</strong>
+            </section>
+            <section>
+              <span>Received</span>
+              <strong>{sum('paid_amount')}</strong>
+            </section>
+            <section>
+              <span>Invoice balance</span>
+              <strong>{sum('balance_due')}</strong>
+            </section>
+          </div>
+          <strong>Delivery timeline</strong>
+          <div className="order-timeline">
+            <div className="order-flow__bill">
+              <strong>Order received · {shortDate(order.order_date ?? order.created_at)}</strong>
+              <small>{quantity(ordered)} units ordered</small>
+            </div>
+            {bills
+              .sort((a, b) => a.sale_date.localeCompare(b.sale_date))
+              .map((b) => (
+                <div className="order-flow__bill" key={b.sale_id}>
+                  <div>
+                    <strong>
+                      {b.invoice_no} · {shortDate(b.sale_date)}
+                    </strong>
+                    {history.data
+                      .filter((d) => d.sale_id === b.sale_id)
+                      .map((d) => (
+                        <span key={d.product_name} className="table-subtext">
+                          {d.product_name} × {quantity(d.quantity)}{' '}
+                          {d.unpacked > 0 ? '(' + quantity(d.unpacked) + ' unpacked)' : ''}
+                        </span>
+                      ))}
+                    <small>
+                      {b.reversed
+                        ? 'Reversed'
+                        : money(b.total_amount) +
+                          ' · Received ' +
+                          money(b.paid_amount) +
+                          ' · Due ' +
+                          money(b.balance_due)}
+                    </small>
+                  </div>
+                  <div className="row-actions">
+                    <Button variant="secondary" onClick={() => invoice(b.sale_id)}>
+                      Invoice
+                    </Button>
+                    {!b.reversed && (
+                      <Button disabled={receipts.isPending} onClick={() => receipts.mutate(b.sale_id)}>
+                        {canWrite && b.balance_due > 0 ? 'Record payment' : 'Receipts'}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ))}
+          </div>
+          {receipts.error && <ErrorState error={receipts.error} />}
+        </>
+      )}
+      {choice && <Change choice={choice} close={() => choose(undefined)} />}
     </div>
   )
 }
 function DeliveryForm({
+  expanded,
   rows,
   order,
   invoice,
 }: {
+  expanded: boolean
   rows: Progress[]
   order: CustomerOrder
   invoice: Props['invoice']
 }) {
-  const [lines, setLines] = useState([blank()])
+  const available = () =>
+    rows.slice(0, 100).map((row) => {
+      const units = Math.min(row.outstanding, packed(row) + Number(row.unpacked))
+      return {
+        ...blank(),
+        item_id: row.item_id,
+        qty: String(units),
+        unpacked: String(Math.max(0, units - packed(row))),
+      }
+    })
+  const [lines, setLines] = useState(() => (expanded ? available() : [blank()]))
   const post = useOrderPost('/order-deliveries', (r) => {
     if (r.invoice) invoice(r.invoice.id)
   })
@@ -460,12 +627,13 @@ function DeliveryForm({
     lines.reduce((s, l) => s + Math.round(+l.qty * Number(product(l.item_id)?.unit_price ?? 0) * 100), 0) /
     100
   return (
-    <details className="order-flow__release">
+    <details className="order-flow__release" open={expanded}>
       <summary>Release stock & create invoice</summary>
       <form
         className="order-flow"
         onSubmit={(e) => {
           e.preventDefault()
+          if (post.isPending) return
           post.mutate({
             order_id: order.id,
             date: new FormData(e.currentTarget).get('date'),
@@ -480,6 +648,14 @@ function DeliveryForm({
           })
         }}
       >
+        <div className="form-total">
+          <strong>
+            Order #{order.order_no} · {order.customer_name}
+          </strong>
+          <Button type="button" variant="secondary" onClick={() => setLines(available())}>
+            Use all available stock
+          </Button>
+        </div>
         <Field label="Delivery date">
           <Input
             name="date"

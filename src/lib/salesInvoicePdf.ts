@@ -56,6 +56,7 @@ export async function createSalesInvoicePdfBlob(input: SalesInvoicePdfInput): Pr
   document.setFont('helvetica', 'normal')
   document.setFontSize(8)
   document.text(sale.customer_phone || 'No customer phone', margin, 68)
+  if(sale.order_no) document.text(`Order #${sale.order_no}`, margin, 74)
   document.text(`Date: ${shortDate(sale.sale_date)}`, width - 82, 62)
   document.text(`Payment: ${titleCase(sale.payment_method || 'accounts_receivable')}`, width - 82, 68)
   document.text(`Status: ${titleCase(sale.status === 'reversed' ? 'reversed' : sale.document_status || 'issued')}`, width - 82, 74)

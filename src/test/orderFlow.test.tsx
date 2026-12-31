@@ -169,3 +169,80 @@ it('shows documented progress and one invoice per shipment even with several pro
   expect(screen.getByText(/60%/)).toBeInTheDocument()
   expect(screen.getAllByText(/INV-001/)).toHaveLength(1)
 })
+
+it('uses the selected saved contact, distinguishes namesakes and clears stale details for manual entry', async () => {
+  const { user } = setup(<NewOrder company="ck" />, {
+    '/order-products': [],
+    '/sales-customers': [
+      { id: 'a', name: 'Test buyer', phone: '0771', address: 'Shop A' },
+      { id: 'b', name: 'Test buyer', phone: '0772', address: 'Shop B' },
+    ],
+  })
+  await user.click(screen.getByText('New order'))
+  const input = screen.getByLabelText('Customer')
+  await user.type(input, 'Test')
+  await user.click(await screen.findByRole('option', { name: /0772/ }))
+  expect(input).toHaveValue('Test buyer')
+  expect(screen.getByLabelText('Phone')).toHaveValue('0772')
+  expect(screen.getByLabelText('Delivery address')).toHaveValue('Shop B')
+  await user.clear(input)
+  await user.type(input, 'New customer')
+  expect(screen.getByLabelText('Phone')).toHaveValue('')
+  expect(screen.getByLabelText('Delivery address')).toHaveValue('')
+})
+it('prefills only available units for the current order and supports a smaller release', async () => {
+  const order = { id: 'ord', order_no: '0001', status: 'confirmed' } as CustomerOrder
+  const { user, post } = setup(
+    <OrderProfile order={order} canWrite company="ck" invoice={vi.fn()} payment={vi.fn()} />,
+    {
+      '/customer-order-shortages': [
+        {
+          id: 1,
+          item_id: 'A',
+          product_name: 'Clips',
+          ordered: 50,
+          fulfilled: 0,
+          outstanding: 50,
+          ready: 25,
+          reserved: 5,
+          unpacked: 0,
+          unit_price: 100,
+          reviewed: true,
+          verified: true,
+          revision: 4,
+        },
+        {
+          id: 2,
+          item_id: 'B',
+          product_name: 'No stock',
+          outstanding: 50,
+          ready: 0,
+          reserved: 0,
+          unpacked: 0,
+          verified: true,
+          reviewed: true,
+        },
+      ],
+    },
+  )
+  expect(await screen.findByText('Reserve')).toBeInTheDocument()
+  expect(screen.getAllByRole('button', { name: 'Set due date' })).toHaveLength(2)
+  expect(screen.getByText('30', { selector: 'b' })).toBeInTheDocument()
+  await user.click(await screen.findByText('Sell available stock'))
+  const units = screen.getByLabelText('Deliver units')
+  expect(units).toHaveValue(30)
+  expect(screen.getByLabelText('Order product')).toHaveValue('A')
+  await user.clear(units)
+  await user.type(units, '20')
+  await user.click(screen.getByText('Release & invoice'))
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/order-deliveries',
+      expect.objectContaining({
+        order_id: 'ord',
+        items: [{ item_id: 'A', qty: 20, revision: 4, unpacked: 0 }],
+      }),
+      expect.any(String),
+    ),
+  )
+})

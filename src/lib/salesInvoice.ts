@@ -29,6 +29,7 @@ export function invoiceWhatsAppMessage(sale: Sale) {
   ))
   return [
     `Hello ${sale.customer_name},`,
+    ...(sale.order_no ? ['Order #' + sale.order_no] : []),
     `Invoice ${sale.invoice_no} dated ${shortDate(sale.sale_date)}`,
     '',
     ...lines,

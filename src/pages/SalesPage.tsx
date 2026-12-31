@@ -1,11 +1,12 @@
 import './inventory.css'
-import { NewOrder, OrderProfile } from '../components/OrderFlow'
+import {CustomerInput} from '../components/CustomerInput'
+import { NewOrder, OrderProfile, type ProfileSection } from '../components/OrderFlow'
 import { FactoryPanel } from '../components/Factory'
 import {PaymentProgress} from '../components/Metrics'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useFieldArray, useForm } from 'react-hook-form'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Banknote, ClipboardList, Download, ExternalLink, FileBarChart, FileText, MessageCircle, Pencil, Plus, Printer, ReceiptText, RotateCcw, ShoppingCart, Trash2, WalletCards } from 'lucide-react'
 import { z } from 'zod/v3'
@@ -157,6 +158,7 @@ export function SalesPage() {
   const [editingQuotation, setEditingQuotation] = useState<Quotation | null>(null)
   const [quotationActionId, setQuotationActionId] = useState<string | null>(null)
   const [cancelQuotation, setCancelQuotation] = useState<Quotation | null>(null)
+  const [profileSection,setProfileSection]=useState<ProfileSection>('Overview')
   const [selectedOrder, setSelectedOrder] = useState<CustomerOrder | null>(null)
   const [printingOrderId, setPrintingOrderId] = useState<string | null>(null)
   const [paymentSale, setPaymentSale] = useState<Sale | null>(null)
@@ -184,9 +186,20 @@ export function SalesPage() {
     queryFn: ({ signal }) => api.list<Quotation>('/quotations', { ...dateQuery, page, page_size: pageSize, q: search }, signal),
     enabled: tab === 'quotations',
   })
+  const viewOrder = (order:CustomerOrder,section:ProfileSection='Overview')=>{setProfileSection(section);setSelectedOrder(order)}
+  const linkedOrder = useMutation({
+    mutationFn:async(sale:Sale)=>{
+      const page=await api.list<CustomerOrder>('/customer-orders',{order_no:sale.order_no,page:1,page_size:1})
+      const row=page.items.find(o=>o.id===sale.order_id)
+      if(!row)throw Error('Could not find the linked order.')
+      return row
+    },
+    onSuccess:row=>viewOrder(row),onError:error=>toast.error('Order unavailable',error.message)
+  })
+  const numberSearch=/^#?\d+$/.test(search.trim())?search.trim().replace(/^#/,'').padStart(4,'0'):null
   const ordersQuery = useQuery({
     queryKey: ['customer-orders', me.active_company_id, year, page, search,orderNo],
-    queryFn: ({ signal }) => api.list<CustomerOrder>('/customer-orders', { ...(orderNo?{order_no:orderNo}:dateQuery), page, page_size: pageSize, q: search }, signal),
+    queryFn: ({ signal }) => api.list<CustomerOrder>('/customer-orders', { ...(orderNo||numberSearch?{order_no:orderNo||numberSearch}:dateQuery), page, page_size: pageSize, q: numberSearch?'':search }, signal),
     enabled: tab === 'orders',
   })
   const ordersCompanyQuery = useQuery({
@@ -329,14 +342,14 @@ export function SalesPage() {
         <StatCard label="Balance" hint="This page" value={money(visibleDue)} icon={WalletCards} tone="amber" />
       </div> : null}
       {tab==='orders'&&orderNo&&<div className="row-actions"><Button variant="secondary" onClick={()=>changeTab('orders')}>Clear order filter · {orderNo} ×</Button></div>}
-      {tab === 'pellet'||tab === 'waste' ? <FactoryPanel key={tab+me.active_company_id} company={me.active_company_id} area={tab} write={canWrite}/> : tab === 'shortages' ? <Shortages company={me.active_company_id} write={canWrite} /> : tab === 'orders' ? <CustomerOrdersList query={ordersQuery} page={page} setPage={setPage} search={search} setSearch={setSearch} onOpen={setSelectedOrder} onPrint={(order) => void printOrder(order)} printingOrderId={printingOrderId} /> : tab === 'quotations' ? <QuotationList canWrite={canWrite} query={quotationsQuery} page={page} setPage={setPage} search={search} setSearch={setSearch} editingId={editQuotationMutation.isPending ? editQuotationMutation.variables : undefined} onAdd={() => { setEditingQuotation(null); setQuotationOpen(true) }} onPreview={(quotation) => setQuotationActionId(quotation.id)} onEdit={(quotation) => editQuotationMutation.mutate(quotation.id)} onCancel={setCancelQuotation} /> : <Card className={tab === 'report' ? 'print-area' : undefined}>
+      {tab === 'pellet'||tab === 'waste' ? <FactoryPanel key={tab+me.active_company_id} company={me.active_company_id} area={tab} write={canWrite}/> : tab === 'shortages' ? <Shortages company={me.active_company_id} write={canWrite} /> : tab === 'orders' ? <CustomerOrdersList query={ordersQuery} page={page} setPage={setPage} search={search} setSearch={setSearch} canWrite={canWrite} onOpen={viewOrder} onPrint={(order) => void printOrder(order)} printingOrderId={printingOrderId} /> : tab === 'quotations' ? <QuotationList canWrite={canWrite} query={quotationsQuery} page={page} setPage={setPage} search={search} setSearch={setSearch} editingId={editQuotationMutation.isPending ? editQuotationMutation.variables : undefined} onAdd={() => { setEditingQuotation(null); setQuotationOpen(true) }} onPreview={(quotation) => setQuotationActionId(quotation.id)} onEdit={(quotation) => editQuotationMutation.mutate(quotation.id)} onCancel={setCancelQuotation} /> : <Card className={tab === 'report' ? 'print-area' : undefined}>
         <SectionTitle
           title={tab === 'outstanding' ? 'Outstanding invoices' : tab === 'report' ? 'Sales report' : 'Posted invoices'}
           description="Search by invoice number. Page totals exclude reversed invoices."
           actions={tab === 'report' ? <Button variant="secondary" onClick={() => window.print()}>Print this page / save PDF</Button> : undefined}
         />
         <div className="toolbar no-print"><SearchBox value={search} onChange={(value) => { setSearch(value); setPage(1) }} placeholder="Search invoice number" /></div>
-        <SalesTable canWrite={canWrite}
+        <SalesTable onOrder={sale=>linkedOrder.mutate(sale)} canWrite={canWrite}
           query={tab === 'outstanding' ? outstandingQuery : tab === 'report' ? reportQuery : salesQuery}
           page={page}
           setPage={setPage}
@@ -351,9 +364,10 @@ export function SalesPage() {
       <SaleDialog open={saleOpen} record={editingSale} mutation={saleMutation} onClose={() => { setSaleOpen(false); setEditingSale(null) }} />
       <QuotationDialog open={quotationOpen} record={editingQuotation} mutation={quotationMutation} onClose={() => { setQuotationOpen(false); setEditingQuotation(null) }} />
       <QuotationActionsDialog quotationId={quotationActionId} onClose={() => setQuotationActionId(null)} />
+      {selectedOrder&&<CustomerOrderDialog initial={profileSection} company={me.active_company_id} invoice={setInvoiceActionId} payment={setPaymentSale} canWrite={canWrite} key={selectedOrder.id} order={ordersQuery.data?.items.find(o=>o.id===selectedOrder.id)??selectedOrder} mutation={orderStatusMutation} printing={printingOrderId===selectedOrder.id} onPrint={order=>void printOrder(order)} onClose={()=>setSelectedOrder(null)}/>}
       <InvoiceActionsDialog saleId={invoiceActionId} onClose={() => setInvoiceActionId(null)} />
       <PaymentDialog key={paymentSale?.id??'no-sale'} canWrite={canWrite} sale={paymentSale} mutation={paymentMutation} onReverse={(payment) => { if (paymentSale) setReversePayment({ sale: paymentSale, payment }) }} onClose={() => setPaymentSale(null)} />
-      <CustomerOrderDialog company={me.active_company_id} invoice={id=>{setSelectedOrder(null);setInvoiceActionId(id)}} payment={sale=>{setSelectedOrder(null);setPaymentSale(sale)}} canWrite={canWrite} key={selectedOrder?.id ?? 'closed-order'} order={selectedOrder} mutation={orderStatusMutation} printing={printingOrderId === selectedOrder?.id} onPrint={(order) => void printOrder(order)} onClose={() => setSelectedOrder(null)} />
+
       <ConfirmDialog open={Boolean(reverseSale)} title="Reverse this invoice?" message={`${reverseSale?.invoice_no ?? 'This invoice'} will remain in the audit trail. Only this invoice's stock, revenue, COGS, and receipts will be offset atomically; other invoices remain unchanged.`} destructive confirmLabel="Post reversal" busy={reverseSaleMutation.isPending} onCancel={() => setReverseSale(null)} onConfirm={() => { if (reverseSale) reverseSaleMutation.mutate(reverseSale) }} />
       <ConfirmDialog open={Boolean(reversePayment)} title="Reverse this receipt?" message={`${reversePayment?.payment.reference_no ?? 'This receipt'} will remain visible. Only this receipt's accounting effect and its parent invoice balance will be updated; other receipts and invoices remain unchanged.`} destructive confirmLabel="Reverse receipt" busy={reversePaymentMutation.isPending} onCancel={() => setReversePayment(null)} onConfirm={() => { if (reversePayment) reversePaymentMutation.mutate(reversePayment) }} />
       <ConfirmDialog open={Boolean(cancelQuotation)} title="Cancel this quotation?" message={`${cancelQuotation?.quotation_no ?? 'This quotation'} will remain visible in quotation history and can no longer be edited. No other quotation, invoice, stock, or accounting record will be changed.`} destructive confirmLabel="Cancel quotation" busy={cancelQuotationMutation.isPending} onCancel={() => setCancelQuotation(null)} onConfirm={() => { if (cancelQuotation) cancelQuotationMutation.mutate(cancelQuotation) }} />
@@ -371,21 +385,22 @@ function orderStatusTone(status: CustomerOrderStatus) {
   return 'neutral' as const
 }
 
-function CustomerOrdersList({ query, page, setPage, search, setSearch, onOpen, onPrint, printingOrderId }: {
+function CustomerOrdersList({ canWrite, query, page, setPage, search, setSearch, onOpen, onPrint, printingOrderId }: {
   query: ReturnType<typeof useQuery<Page<CustomerOrder>>>
   page: number
   setPage: (page: number) => void
   search: string
   setSearch: (value: string) => void
-  onOpen: (order: CustomerOrder) => void
+  canWrite:boolean
+  onOpen: (order: CustomerOrder,section?:ProfileSection) => void
   onPrint: (order: CustomerOrder) => void
   printingOrderId: string | null
 }) {
   const rows = query.data?.items ?? []
   return <Card>
-    <SectionTitle title="Customer orders" description="Prices are recorded when the customer submits the order." />
+    <SectionTitle title="Customer orders" description="Open an order to check stock, release products, invoice deliveries and record payments." />
     <InlineNotice tone="success" title="No stock information is shared">Customers see active product details and selling prices only. Confirm availability before moving an order to Confirmed.</InlineNotice>
-    <div className="toolbar"><SearchBox value={search} onChange={(value) => { setSearch(value); setPage(1) }} placeholder="Search customer name" /></div>
+    <div className="toolbar"><SearchBox value={search} onChange={(value) => { setSearch(value); setPage(1) }} placeholder="Customer name or order number" /></div>
     {query.isLoading ? <LoadingState label="Loading customer orders…" /> : query.isError ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : rows.length ? <>
       <TableWrap><table><thead><tr><th>Order / received</th><th>Customer</th><th className="numeric">Items</th><th className="numeric">Total</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{rows.map((order) => <tr key={order.id} className={order.source === 'catalogue' && order.status === 'pending' ? 'customer-order-row--new' : undefined}>
         <td><Button variant="ghost" size="small" onClick={()=>onOpen(order)}>{order.order_no}</Button><span className="table-subtext">{shortDate(order.order_date??order.created_at)}</span>{order.source === 'catalogue' && order.status === 'pending' ? <span className="customer-order-new-label">New catalogue order</span> : null}</td>
@@ -393,38 +408,65 @@ function CustomerOrdersList({ query, page, setPage, search, setSearch, onOpen, o
         <td className="numeric">{order.customer_order_items?.length ?? 0}</td>
         <td className="numeric"><strong>{money(order.total_amount)}</strong></td>
         <td><Badge tone={orderStatusTone(order.status)}>{titleCase(order.status)}</Badge></td>
-        <td><ActionMenu><Button size="small" variant="ghost" icon={ClipboardList} onClick={() => onOpen(order)}>Review</Button><Button size="small" variant="ghost" icon={Printer} loading={printingOrderId === order.id} disabled={Boolean(printingOrderId && printingOrderId !== order.id)} onClick={() => onPrint(order)}>Print shipping PDF</Button></ActionMenu></td>
+        <td><ActionMenu><Button size="small" variant="ghost" icon={ClipboardList} onClick={() => onOpen(order)}>View profile</Button>
+          {canWrite&&['confirmed','in_progress','ready'].includes(order.status)&&<Button size="small" variant="ghost" icon={ShoppingCart} onClick={()=>onOpen(order,'Deliver & invoice')}>Sell available stock</Button>}
+          <Button size="small" variant="ghost" icon={ReceiptText} onClick={()=>onOpen(order,'Invoices & payments')}>Invoices & payments</Button><Button size="small" variant="ghost" icon={Printer} loading={printingOrderId === order.id} disabled={Boolean(printingOrderId && printingOrderId !== order.id)} onClick={() => onPrint(order)}>Print shipping PDF</Button></ActionMenu></td>
       </tr>)}</tbody></table></TableWrap>
       <Pagination page={query.data?.page ?? page} pages={query.data?.pages ?? 0} total={query.data?.total ?? 0} onChange={setPage} />
     </> : <EmptyState message="No customer orders match this period and search." />}
   </Card>
 }
 
-function CustomerOrderDialog({ company, invoice, payment, canWrite, order, mutation, printing, onPrint, onClose }: {
+function CustomerOrderDialog({ initial,company, invoice, payment, canWrite, order, mutation, printing, onPrint, onClose }: {
+  initial:ProfileSection
   company:string
   invoice:(id:string)=>void
   payment:(sale:Sale)=>void
   canWrite: boolean
-  order: CustomerOrder | null
+  order: CustomerOrder
   mutation: ReturnType<typeof useMutation<MutationReceipt, Error, { order: CustomerOrder; status: CustomerOrderStatus }>>
   printing: boolean
   onPrint: (order: CustomerOrder) => void
   onClose: () => void
 }) {
-  const [status, setStatus] = useState<CustomerOrderStatus>(order?.status ?? 'pending')
-  const lines = order?.customer_order_items ?? []
-  return <Dialog open={Boolean(order)} title={order ? `Order ${order.order_no}` : 'Customer order'} description="Review the request, print the shipping document, and keep the status current." size="wide" onClose={onClose} closeDisabled={mutation.isPending || printing} footer={<><Button variant="secondary" onClick={onClose} disabled={printing}>Close</Button><Button variant="secondary" icon={Printer} loading={printing} disabled={!order || mutation.isPending} onClick={() => { if (order) onPrint(order) }}>Print shipping PDF</Button>{canWrite && <><Button icon={ClipboardList} loading={mutation.isPending} disabled={!order || printing || status === order.status} onClick={() => { if (order) mutation.mutate({ order, status }) }}>Update status</Button></>}</>}>
-    {order ? <div className="order-review">
+  const [change,setChange]=useState<CustomerOrderStatus>()
+  const snapshot=useQuery({
+    queryKey:['customer-orders',company,'profile',order.id],
+    queryFn:async({signal})=>{
+      const page=await api.list<CustomerOrder>('/customer-orders',{order_no:order.order_no,page:1,page_size:1},signal)
+      return page.items.find(o=>o.id===order.id)??order
+    },
+  })
+  const current=snapshot.data??order
+  const status=change??current.status
+  const lines=current.customer_order_items??[]
+  const update=(next:CustomerOrderStatus)=>{setChange(undefined);mutation.mutate({order:current,status:next})}
+  const details=<div className="order-flow">
       <div className="order-review__summary">
-        <section><span>Customer</span><strong>{order.customer_name}</strong><small>{order.customer_phone}</small><small>{order.customer_email || 'No email provided'}</small></section>
+        <section><span>Contact</span><strong>{order.customer_phone}</strong><small>{order.customer_email || 'No email provided'}</small></section>
         <section><span>Delivery address</span><strong>{order.customer_address || 'Not provided'}</strong><small>{order.notes || 'No order notes'}</small></section>
-        <Field label="Order status"><Select disabled={!canWrite} value={status} onChange={(event) => setStatus(event.target.value as CustomerOrderStatus)}>{customerOrderStatuses.map((value) => <option value={value} key={value}>{titleCase(value)}</option>)}</Select></Field>
+        <section><span>Order value</span><strong>{money(order.total_amount)}</strong><small>{order.payment_terms}</small></section>
       </div>
       <TableWrap><table><thead><tr><th>Product</th><th>Category</th><th className="numeric">Quantity</th><th className="numeric">Unit price</th><th className="numeric">Amount</th></tr></thead><tbody>{lines.map((line) => <tr key={line.id}><td><div className="order-product-cell">{line.product_image_url ? <img src={line.product_image_url} alt="" /> : null}<span><strong>{line.product_name}</strong><small>{line.product_description || 'No description'}</small></span></div></td><td>{line.product_category}</td><td className="numeric">{quantity(line.quantity)}</td><td className="numeric">{money(line.unit_price)}</td><td className="numeric"><strong>{money(line.line_total)}</strong></td></tr>)}</tbody></table></TableWrap>
       <div className="form-total"><span>Order total</span><strong>{money(order.total_amount)}</strong></div>
       <small>{[order.order_date && shortDate(order.order_date),order.customer_po && 'PO '+order.customer_po,order.payment_terms].filter(Boolean).join(' · ')}</small>
-      <OrderProfile company={company} order={order} invoice={invoice} payment={payment} canWrite={canWrite}/>
-    </div> : null}
+  </div>
+  return <Dialog open title={`Order Profile · #${order.order_no}`} size="workspace" onClose={onClose} closeDisabled={mutation.isPending||printing}
+    footer={<><Button variant="secondary" onClick={onClose}>Close</Button>{canWrite&&<>
+      <Select aria-label="Order status" style={{maxWidth:190}} disabled={mutation.isPending} value={status} onChange={e=>setChange(e.target.value as CustomerOrderStatus)}>{customerOrderStatuses.map(v=><option key={v} value={v}>{titleCase(v)}</option>)}</Select>
+      <Button loading={mutation.isPending} disabled={status===current.status} onClick={()=>update(status)}>Update status</Button>
+    </>}</>}>
+    <article className="employee-profile-document order-profile">
+      <header className="employee-profile-hero">
+       <div className="employee-profile-photo"><ClipboardList size={46}/></div>
+       <div><span>Order #{order.order_no} · {titleCase(order.source)}</span>
+       <h2>{order.customer_name}</h2>
+       <p>{order.customer_phone} · {shortDate(order.order_date??order.created_at)} · {money(order.total_amount)}</p>
+       <p>{order.customer_address}</p>
+       <Badge tone={orderStatusTone(current.status)}>{titleCase(current.status)}</Badge></div>
+      </header>
+      <OrderProfile company={company} order={current} initial={initial} details={details} printing={printing} print={()=>onPrint(current)} confirm={()=>update('confirmed')} busy={mutation.isPending} invoice={invoice} payment={payment} canWrite={canWrite}/>
+    </article>
   </Dialog>
 }
 
@@ -467,6 +509,8 @@ function QuotationDialog({ open, record, mutation, onClose }: {
   onClose: () => void
 }) {
   const [selectedItems, setSelectedItems] = useState<Record<string, InventoryPosition>>({})
+  const picked=useRef(false)
+  useEffect(()=>{picked.current=false},[open,record?.id])
   const form = useForm<QuotationValues>({
     resolver: zodResolver(quotationSchema),
     values: {
@@ -506,7 +550,11 @@ function QuotationDialog({ open, record, mutation, onClose }: {
         <Field label="Quotation No." hint="Generated automatically when saved."><Input value={record?.quotation_no ?? 'Automatic · QT-CKP-0001'} readOnly aria-label="Quotation No." /></Field>
         <Field label="Quotation date" required error={form.formState.errors.quotation_date?.message}><Input type="date" {...form.register('quotation_date')} /></Field>
         <Field label="Valid until" required error={form.formState.errors.valid_until?.message}><Input type="date" {...form.register('valid_until')} /></Field>
-        <Field label="Customer name" required error={form.formState.errors.customer_name?.message}><Input {...form.register('customer_name')} /></Field>
+        <Field label="Customer name" required error={form.formState.errors.customer_name?.message}><CustomerInput name="customer_name" value={form.watch('customer_name')} change={(name,customer)=>{
+ form.setValue('customer_name',name,{shouldValidate:true})
+ if(customer||picked.current){form.setValue('customer_phone',customer?.phone??'');form.setValue('customer_email',customer?.email??'');form.setValue('customer_address',customer?.address??'')}
+ picked.current=!!customer
+ }}/></Field>
         <Field label="Customer phone"><Input type="tel" {...form.register('customer_phone')} /></Field>
         <Field label="Customer email" error={form.formState.errors.customer_email?.message}><Input type="email" {...form.register('customer_email')} /></Field>
         <Field label="Customer address" className="field--span-2"><Textarea rows={2} {...form.register('customer_address')} /></Field>
@@ -598,12 +646,13 @@ function QuotationActionsDialog({ quotationId, onClose }: { quotationId: string 
   </Dialog>
 }
 
-function SalesTable({ canWrite, query, page, setPage, editingSaleId, onInvoice, onEdit, onPayment, onReverse }: {
+function SalesTable({ onOrder,canWrite, query, page, setPage, editingSaleId, onInvoice, onEdit, onPayment, onReverse }: {
   canWrite: boolean
   query: ReturnType<typeof useQuery<Page<Sale>>>
   page: number
   setPage: (page: number) => void
   editingSaleId?: string | undefined
+  onOrder:(sale:Sale)=>void
   onInvoice: (sale: Sale) => void
   onEdit: (sale: Sale) => void
   onPayment: (sale: Sale) => void
@@ -616,11 +665,11 @@ function SalesTable({ canWrite, query, page, setPage, editingSaleId, onInvoice, 
   return (
     <><TableWrap><table><thead><tr><th>Date / invoice</th><th>Customer</th><th className="numeric">Lines</th><th className="numeric">Total</th><th className="numeric">Paid</th><th className="numeric">Due</th><th>Status</th><th className="no-print"><span className="sr-only">Actions</span></th></tr></thead>
       <tbody>{rows.map((sale) => <tr key={sale.id}>
-        <td><strong className="mono">{sale.invoice_no}</strong><span className="table-subtext">{shortDate(sale.sale_date)} · {sale.reference_no}</span></td>
+        <td><strong className="mono">{sale.invoice_no}</strong><span className="table-subtext">{shortDate(sale.sale_date)} · {sale.reference_no}</span>{sale.order_no&&<Button variant="ghost" size="small" onClick={()=>onOrder(sale)}>Order #{sale.order_no}</Button>}</td>
         <td><strong>{sale.customer_name}</strong><span className="table-subtext">{sale.customer_phone || 'No phone'}</span></td>
         <td className="numeric">{saleLines(sale).length}</td><td className="numeric">{money(sale.total_amount)}</td><td className="numeric">{money(sale.paid_amount)}</td><td className="numeric"><strong>{money(sale.balance_due)}</strong></td>
         <td><div className="status-stack"><Badge tone={statusTone(sale.status === 'reversed' ? 'reversed' : sale.document_status === 'completed' ? 'posted' : undefined)}>{titleCase(sale.status === 'reversed' ? 'reversed' : sale.document_status ?? 'issued')}</Badge>{sale.status !== 'reversed' ? <Badge tone={statusTone(sale.payment_status)}>{titleCase(sale.payment_status ?? 'unpaid')}</Badge> : null}</div></td>
-        <td className="no-print"><ActionMenu><Button size="small" variant="ghost" icon={ReceiptText} onClick={() => onInvoice(sale)}>Invoice</Button><Button size="small" variant="ghost" icon={Banknote} disabled={sale.status === 'reversed'} onClick={() => onPayment(sale)}>Receipts</Button>{canWrite && <><Button size="small" variant="ghost" icon={Pencil} loading={editingSaleId === sale.id} disabled={sale.status === 'reversed' || Boolean(editingSaleId && editingSaleId !== sale.id)} onClick={() => onEdit(sale)}>Correct</Button><Button size="small" variant="ghost" icon={RotateCcw} disabled={sale.status === 'reversed'} onClick={() => onReverse(sale)}>Reverse</Button></>}</ActionMenu></td>
+        <td className="no-print"><ActionMenu><Button size="small" variant="ghost" icon={ReceiptText} onClick={() => onInvoice(sale)}>Invoice</Button><Button size="small" variant="ghost" icon={Banknote} disabled={sale.status === 'reversed'} onClick={() => onPayment(sale)}>Receipts</Button>{canWrite && <><Button size="small" variant="ghost" icon={Pencil} loading={editingSaleId === sale.id} disabled={!!sale.order_id || sale.status === 'reversed' || Boolean(editingSaleId && editingSaleId !== sale.id)} onClick={() => onEdit(sale)}>Correct</Button><Button size="small" variant="ghost" icon={RotateCcw} disabled={sale.status === 'reversed'} onClick={() => onReverse(sale)}>Reverse</Button></>}</ActionMenu></td>
       </tr>)}</tbody></table></TableWrap><Pagination page={query.data?.page ?? page} pages={query.data?.pages ?? 0} total={query.data?.total ?? 0} onChange={setPage} /></>
   )
 }
@@ -632,6 +681,8 @@ function SaleDialog({ open, record, mutation, onClose }: {
   onClose: () => void
 }) {
   const [selectedItems, setSelectedItems] = useState<Record<string, InventoryPosition>>({})
+  const picked=useRef(false)
+  useEffect(()=>{picked.current=false},[open,record?.id])
   const form = useForm<SaleValues>({
     resolver: zodResolver(saleSchema),
     values: {
@@ -660,7 +711,11 @@ function SaleDialog({ open, record, mutation, onClose }: {
         <div className="form-grid form-grid--three">
           <Field label="Invoice number" hint="Generated by month when saved; the sequence resets each new month."><Input value={record?.invoice_no ?? `Automatic · CK-INV-${form.watch('sale_date').replaceAll('-', '').slice(0, 6)}-0001`} readOnly aria-label="Invoice number" /></Field>
           <Field label="Sale date" required error={form.formState.errors.sale_date?.message}><Input type="date" {...form.register('sale_date')} /></Field>
-          <Field label="Customer name" required error={form.formState.errors.customer_name?.message}><Input {...form.register('customer_name')} /></Field>
+          <Field label="Customer name" required error={form.formState.errors.customer_name?.message}><CustomerInput name="customer_name" value={form.watch('customer_name')} change={(name,customer)=>{
+ form.setValue('customer_name',name,{shouldValidate:true})
+ if(customer||picked.current){form.setValue('customer_phone',customer?.phone??'');}
+ picked.current=!!customer
+ }}/></Field>
           <Field label="Customer phone" error={form.formState.errors.customer_phone?.message}><Input type="tel" {...form.register('customer_phone')} /></Field>
           <Field label="Invoice status" required><Select {...form.register('document_status')}><option value="issued">Issued</option><option value="delivered">Delivered</option><option value="completed">Completed</option></Select></Field>
           <Field label="Initial payment method" required><Select {...form.register('payment_method')}>{paymentMethods.map((method) => <option value={method} key={method}>{titleCase(method)}</option>)}</Select></Field>
@@ -755,7 +810,7 @@ function printInvoice(sale: Sale) {
   }).join('')
   popup.document.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Invoice ${escapeInvoiceHtml(sale.invoice_no)}</title><style>
     *{box-sizing:border-box}body{margin:0;padding:36px;color:#172033;font:14px Arial,sans-serif}.sheet{max-width:900px;margin:0 auto}.head{display:flex;justify-content:space-between;gap:24px;border-bottom:3px solid #2457d6;padding-bottom:20px}.brand{font-size:25px;font-weight:800;color:#173e9b}.meta{text-align:right}.meta h1{margin:0 0 8px;font-size:24px}.meta p,.customer p{margin:4px 0;color:#566278}.customer{display:flex;justify-content:space-between;gap:24px;padding:24px 0}.customer strong{display:block;margin-bottom:6px;font-size:16px}table{width:100%;border-collapse:collapse}th,td{padding:11px 10px;border-bottom:1px solid #dde3ec;text-align:left}th{background:#f3f6fb;color:#566278;font-size:11px;text-transform:uppercase}.number{text-align:right}.totals{width:min(100%,360px);margin:22px 0 0 auto}.total-row{display:flex;justify-content:space-between;padding:7px 0}.total-row.grand{margin-top:5px;padding-top:12px;border-top:2px solid #172033;font-size:18px}.footer{margin-top:54px;padding-top:16px;border-top:1px solid #dde3ec;color:#69758a;font-size:12px}@media print{body{padding:0}@page{size:A4;margin:16mm}}
-  </style></head><body><main class="sheet"><header class="head"><div><div class="brand">CK SYS</div><p>Sales invoice</p></div><div class="meta"><h1>INVOICE</h1><p><strong>${escapeInvoiceHtml(sale.invoice_no)}</strong></p><p>${escapeInvoiceHtml(shortDate(sale.sale_date))}</p><p>${escapeInvoiceHtml(sale.reference_no)}</p></div></header><section class="customer"><div><strong>Bill to</strong><p>${escapeInvoiceHtml(sale.customer_name)}</p><p>${escapeInvoiceHtml(sale.customer_phone || 'No phone number')}</p></div><div class="meta"><strong>Status</strong><p>${escapeInvoiceHtml(titleCase(sale.payment_status ?? 'unpaid'))}</p></div></section><table><thead><tr><th>Item</th><th class="number">Quantity</th><th class="number">Unit price</th><th class="number">Discount</th><th class="number">Amount</th></tr></thead><tbody>${rows}</tbody></table><section class="totals"><div class="total-row"><span>Paid</span><strong>${escapeInvoiceHtml(money(sale.paid_amount))}</strong></div><div class="total-row"><span>Balance due</span><strong>${escapeInvoiceHtml(money(sale.balance_due))}</strong></div><div class="total-row grand"><span>Total</span><strong>${escapeInvoiceHtml(money(sale.total_amount))}</strong></div></section><footer class="footer">Thank you for your business.</footer></main></body></html>`)
+  </style></head><body><main class="sheet"><header class="head"><div><div class="brand">CK SYS</div><p>Sales invoice</p></div><div class="meta"><h1>INVOICE</h1><p><strong>${escapeInvoiceHtml(sale.invoice_no)}</strong></p><p>${escapeInvoiceHtml(shortDate(sale.sale_date))}</p><p>${escapeInvoiceHtml(sale.reference_no)}</p>${sale.order_no?`<p>Order #${escapeInvoiceHtml(sale.order_no)}</p>`:''}</div></header><section class="customer"><div><strong>Bill to</strong><p>${escapeInvoiceHtml(sale.customer_name)}</p><p>${escapeInvoiceHtml(sale.customer_phone || 'No phone number')}</p></div><div class="meta"><strong>Status</strong><p>${escapeInvoiceHtml(titleCase(sale.payment_status ?? 'unpaid'))}</p></div></section><table><thead><tr><th>Item</th><th class="number">Quantity</th><th class="number">Unit price</th><th class="number">Discount</th><th class="number">Amount</th></tr></thead><tbody>${rows}</tbody></table><section class="totals"><div class="total-row"><span>Paid</span><strong>${escapeInvoiceHtml(money(sale.paid_amount))}</strong></div><div class="total-row"><span>Balance due</span><strong>${escapeInvoiceHtml(money(sale.balance_due))}</strong></div><div class="total-row grand"><span>Total</span><strong>${escapeInvoiceHtml(money(sale.total_amount))}</strong></div></section><footer class="footer">Thank you for your business.</footer></main></body></html>`)
   popup.document.close()
   popup.focus()
   window.setTimeout(() => popup.print(), 150)
@@ -819,7 +874,7 @@ function InvoiceActionsDialog({ saleId, onClose }: { saleId: string | null; onCl
     >
       {invoiceQuery.isLoading || companyQuery.isLoading ? <LoadingState label="Preparing invoice…" /> : invoiceQuery.isError || companyQuery.isError ? <ErrorState error={invoiceQuery.error ?? companyQuery.error} onRetry={() => { void invoiceQuery.refetch(); void companyQuery.refetch() }} /> : sale ? (
         <div className="invoice-preview">
-          <div className="invoice-preview__header"><div><span className="eyebrow">Sales invoice</span><h3>{sale.customer_name}</h3><p>{sale.customer_phone || 'No customer phone number saved'}</p><p>{titleCase(sale.payment_method || 'accounts_receivable')}</p></div><div><strong className="mono">{sale.invoice_no}</strong><span>{shortDate(sale.sale_date)}</span><Badge tone={sale.status === 'reversed' ? 'danger' : sale.document_status === 'completed' ? 'success' : 'info'}>{titleCase(sale.status === 'reversed' ? 'reversed' : sale.document_status ?? 'issued')}</Badge><Badge tone={statusTone(sale.payment_status)}>{titleCase(sale.payment_status ?? 'unpaid')}</Badge></div></div>
+          <div className="invoice-preview__header"><div><span className="eyebrow">Sales invoice{sale.order_no&&` · Order #${sale.order_no}`}</span><h3>{sale.customer_name}</h3><p>{sale.customer_phone || 'No customer phone number saved'}</p><p>{titleCase(sale.payment_method || 'accounts_receivable')}</p></div><div><strong className="mono">{sale.invoice_no}</strong><span>{shortDate(sale.sale_date)}</span><Badge tone={sale.status === 'reversed' ? 'danger' : sale.document_status === 'completed' ? 'success' : 'info'}>{titleCase(sale.status === 'reversed' ? 'reversed' : sale.document_status ?? 'issued')}</Badge><Badge tone={statusTone(sale.payment_status)}>{titleCase(sale.payment_status ?? 'unpaid')}</Badge></div></div>
           <TableWrap><table><thead><tr><th>Item</th><th className="numeric">Qty</th><th className="numeric">Unit price</th><th className="numeric">Discount</th><th className="numeric">Amount</th></tr></thead><tbody>{saleLines(sale).map((line) => <tr key={line.id}><td><strong>{saleLineName(line)}</strong><span className="table-subtext">{line.item?.sku || line.item_id.slice(0, 8)}</span></td><td className="numeric">{quantity(line.quantity, 3)}</td><td className="numeric">{money(line.unit_price)}</td><td className="numeric">{money(line.discount)}</td><td className="numeric"><strong>{money(line.line_total)}</strong></td></tr>)}</tbody></table></TableWrap>
           <PaymentProgress net={sale.total_amount} paid={sale.paid_amount} due={sale.balance_due} reversed={sale.status==='reversed'}/>
           <div className="invoice-preview__totals"><span>Paid <strong>{money(sale.paid_amount)}</strong></span><span>Balance <strong>{money(sale.balance_due)}</strong></span><span>Total <strong>{money(sale.total_amount)}</strong></span></div>
