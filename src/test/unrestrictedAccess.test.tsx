@@ -79,7 +79,7 @@ describe('permission-scoped workspace access', () => {
     await waitFor(() => expect(getActiveCompanyId()).toBe('00000000-0000-4000-8000-000000000001'))
     expect(api.get).toHaveBeenCalledWith('/me', undefined, expect.any(AbortSignal))
     expect(screen.queryByRole('status', { name: 'Fingerprint machine connection' })).not.toBeInTheDocument()
-    expect(api.get).not.toHaveBeenCalledWith('/attendance/monitor', undefined, expect.any(AbortSignal))
+    expect(api.get).not.toHaveBeenCalledWith('/attendance/monitor', expect.anything(), expect.any(AbortSignal))
   })
 
   it('shows live fingerprint machine status in the topbar for a group administrator', async () => {
@@ -110,7 +110,7 @@ describe('permission-scoped workspace access', () => {
     await waitFor(() => expect(indicator).toHaveTextContent('Fingerprint connected'))
     expect(indicator.closest('.topbar')).toBeInTheDocument()
     expect(within(indicator).getByText('Fingerprint connected')).toHaveClass('badge--success')
-    expect(get).toHaveBeenCalledWith('/attendance/monitor', undefined, expect.any(AbortSignal))
+    expect(get).toHaveBeenCalledWith('/attendance/monitor', { fields: 'status' }, expect.any(AbortSignal))
 
     report = { ...report, health: { lastTraffic: new Date(Date.now() - 100_000).toISOString() } }
     await queryClient.invalidateQueries({ queryKey: ['attendance-monitor'] })

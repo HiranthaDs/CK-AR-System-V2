@@ -1,4 +1,4 @@
-import { useAttendanceRefresh } from '../../lib/attendanceRefresh'
+import { attendancePolling, useAttendanceRefresh } from '../../lib/attendanceRefresh'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, getActiveCompanyId } from '../../lib/api'
@@ -38,7 +38,7 @@ export function AttendanceClock({ company, onClose, onManual }: {
   const clock = useQuery({
     queryKey: ['attendance-clock', company],
     queryFn: ({ signal }) => readAttendanceRows<ClockRow>('/attendance/clock', {}, signal),
-    refetchInterval: useAttendanceRefresh(company),
+    ...attendancePolling(useAttendanceRefresh(company)),
   })
   const save = useMutation({
     mutationFn: async (rows: ClockRow[]) => {

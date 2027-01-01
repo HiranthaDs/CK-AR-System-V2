@@ -60,7 +60,7 @@ export function getConfig(env = process.env) {
       : 'estimated',
     inventorySummaryMaxRows: integer(env.INVENTORY_SUMMARY_MAX_ROWS, 10_000, 100, 100_000),
     timeoutMs: integer(env.HTTP_TIMEOUT_MS, 10_000, 1_000, 60_000),
-    retryAttempts: integer(env.HTTP_RETRY_ATTEMPTS, 3, 1, 5),
+    retryAttempts: integer(env.HTTP_RETRY_ATTEMPTS, 2, 1, 5),
     corsOrigins: list(env.CORS_ORIGINS, ['http://localhost:5173', 'http://127.0.0.1:5173']),
     production: (env.APP_ENV || env.VERCEL_ENV || '').toLowerCase() === 'production',
   }

@@ -20,18 +20,16 @@
 }
 body {
   margin: 0;
-  padding: clamp(12px, 3vw, 54px);
+  padding: 0;
   min-height: 100vh;
-  background: linear-gradient(125deg, #79b6fa, #437fee 80%);
+  background: white;
 }
 main {
-  max-width: 1480px;
-  margin: auto;
-  border: 9px solid white;
-  border-top: 0;
-  border-radius: 44px;
+  width: 100%;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
   background: white;
-  box-shadow: 0 25px 90px #154ba840;
 }
 a,
 button {
@@ -151,6 +149,9 @@ nav button:hover {
   font-size: 0.9rem;
 }
 .panel {
+  flex: 1;
+  border: 8px solid white;
+  border-inline-width: 14px;
   border-radius: 36px;
   background:
     radial-gradient(ellipse at 75% 10%, #e5f7ff, transparent 38%),
@@ -468,13 +469,6 @@ h3 {
   }
 }
 @media (max-width: 760px) {
-  body {
-    padding: 8px;
-  }
-  main {
-    border-width: 5px;
-    border-radius: 26px;
-  }
   header {
     flex-wrap: wrap;
     gap: 10px;
@@ -494,7 +488,8 @@ h3 {
     font-size: 1rem;
   }
   .panel {
-    border-radius: 22px;
+    border-width: 6px 10px;
+    border-radius: 24px;
   }
   .hero {
     grid-template-columns: 1fr;

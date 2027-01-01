@@ -287,6 +287,9 @@ function staffProjection(ctx, source, select) {
       ? work + ',target_hours,hourly_target,daily_target,target_percent,target_amount,extra_allowance,allowance_note,allowance_items'
       : work
   }
+  if (source === 'daily_target_work_view' && ctx.query.get('fields') === 'payroll') {
+    return 'id,work_date,status,claimed_payroll_id,target_hours,target_percent,daily_target,production_cover,target_amount'
+  }
   if (source !== 'employees') return select || '*'
   if (ctx.query.get('fields') === 'attendance') return 'id,name,employee_no,shift,status,joined_date,left_date'
   return canReadEmployeePay(ctx) ? '*' : 'id,name,employee_no,shift,status,joined_date,left_date,job_role,department,employment_type,pay_model'
@@ -460,7 +463,7 @@ add('POST', '/attendance/heartbeat', { public: true }, async (ctx) => {
 for (const method of ['GET','POST']) {
   add(method, '/attendance/monitor', { permissions: ['system.admin'] }, async (ctx) => {
     if (!ctx.principal.isSuperAdmin) throw new ApiError(403, 'Group administrator access required', { code: 'permission_denied' })
-    const data = method === 'GET' ? { device_id: null, action: 'read' } :
+    const data = method === 'GET' ? { device_id: null, action: ctx.query.get('fields') === 'status' ? 'status' : 'read' } :
       body(ctx, z.object({ device_id: attendanceDevice, action: z.enum(['pause','resume','sync']) }).strict())
     return { body: await ctx.gateway.serviceRpc('erp_collector_monitor', {
       p_device: data.device_id, p_actor: ctx.principal.userId, p_action: data.action,
@@ -477,7 +480,7 @@ add('GET', '/attendance/sync-status', { permissions: attendanceAccess, anyPermis
   const device = settings.items[0]?.device_id
   if (!device) return { body: { ready: false } }
   const reports = await ctx.gateway.serviceRpc('erp_collector_monitor', {
-    p_device: device, p_actor: ctx.principal.userId, p_action: 'read',
+    p_device: device, p_actor: ctx.principal.userId, p_action: 'status',
   }, { requestId: ctx.requestId, retrySafe: true })
   const report = reports?.find(row => row.device === device)
   const health = report?.health
@@ -544,16 +547,21 @@ add('POST', '/attendance/fingerprint/bulk-sync', { permissions: ['employees.writ
     select: 'id,name,status', filters: [f('status', 'eq', 'active')],
   })
   const baseKey = idempotency(ctx)
+  const failed = new Set()
+  if (data.failed_only) {
+    const jobs = await ctx.gateway.selectAll('fingerprint_sync_jobs', {
+      ...common, order: 'updated_at.desc', maxRows: 5000,
+      select: 'id,status,employee_id,updated_at', filters: [],
+    })
+    const seen = new Set()
+    for (const job of jobs) {
+      if (!seen.has(job.employee_id) && job.status === 'failed') failed.add(job.employee_id)
+      seen.add(job.employee_id)
+    }
+  }
   const queued = []
   for (const employee of employees) {
-    if (data.failed_only) {
-      const jobs = await ctx.gateway.selectAll('fingerprint_sync_jobs', {
-        ...common, order: 'updated_at.desc', maxRows: 1,
-        select: 'id,status,employee_id',
-        filters: [f('employee_id', 'eq', employee.id)],
-      })
-      if (jobs[0]?.status !== 'failed') continue
-    }
+    if (data.failed_only && !failed.has(employee.id)) continue
     const jobIdempotencyKey = createHash('sha256').update(`${baseKey}:${employee.id}`).digest('hex')
     const receipt = await ctx.gateway.execute('fingerprint.queue', { employee_id: employee.id },
       jobIdempotencyKey, common)
@@ -571,7 +579,7 @@ add('GET', '/attendance/device-management', {
     requestId: ctx.requestId,
     companyId: ctx.principal.companyId,
   }
-  const [settings, allEmployees, assignments, jobs, punches] = await Promise.all([
+  const [settings, allEmployees, assignments, jobs, punchPage] = await Promise.all([
     ctx.gateway.selectPage('fingerprint_sync_settings', {
       ...common, page: 1, pageSize: 1, select: 'company_id,device_id,auto_sync',
       order: 'company_id.asc', filters: [],
@@ -591,12 +599,13 @@ add('GET', '/attendance/device-management', {
       select: 'id,company_id,employee_id,device_id,profile_name,device_user_id,status,detail,updated_at',
       filters: [],
     }),
-    ctx.gateway.selectAll('attendance_punches', {
-      ...common, order: 'punch_at.desc', maxRows: 100,
+    ctx.gateway.selectPage('attendance_punches', {
+      ...common, order: 'punch_at.desc', page: 1, pageSize: Math.min(ctx.config.maxPageSize, 100),
       select: 'id,device_id,device_user_id,employee_id,punch_at,io_mode,verify_mode,retained',
       filters: [f('retained', 'eq', true), f('device_id', 'not.is', 'null')],
     }),
   ])
+  const punches = punchPage.items
   const setting = settings.items[0] ?? null
   const activeAssignments = assignments.filter(row => row.ends_at == null)
   const employees = allEmployees.filter(row => row.status === 'active')
@@ -632,19 +641,23 @@ add('GET', '/attendance/device-management', {
     return range && row.device_id === setting?.device_id && row.device_user_id >= range[0] && row.device_user_id <= range[1]
   })
   const assignedUids = new Set(validAssignments.map(row => row.device_user_id))
+  const assignmentsByEmployee = new Map()
+  for (const row of validAssignments) {
+    if (!assignmentsByEmployee.has(row.employee_id)) assignmentsByEmployee.set(row.employee_id, [])
+    assignmentsByEmployee.get(row.employee_id).push(row)
+  }
   // An inventory taken before an employee status change cannot confirm removal.
   const accountPresence = (employee, uid) => deviceUsers === null ||
     (employee.updated_at && Date.parse(inventory.startedAt ?? inventory.checkedAt) < Date.parse(employee.updated_at))
     ? null : enrollmentByUid.has(uid)
   const inactiveDeviceUsers = allEmployees.filter(row => row.status === 'inactive').flatMap(employee =>
-    validAssignments.filter(row => row.employee_id === employee.id).map(row => ({
+    (assignmentsByEmployee.get(employee.id) ?? []).map(row => ({
       employee_id: employee.id, name: employee.name, uid: row.device_user_id,
       present: accountPresence(employee, row.device_user_id),
       enabled: accountPresence(employee, row.device_user_id) === true ? enrollmentByUid.get(row.device_user_id)?.enabled ?? null : null,
     })))
-  const missingDeviceUsers = employees.filter(row => !validAssignments.some(assignment =>
-    assignment.employee_id === row.id &&
-    (deviceUsers === null || enrollmentByUid.has(assignment.device_user_id)))).map(row => row.id)
+  const missingDeviceUsers = employees.filter(row => !assignmentsByEmployee.get(row.id)?.some(assignment =>
+    deviceUsers === null || enrollmentByUid.has(assignment.device_user_id))).map(row => row.id)
   const unmapped = punches.filter(row => row.employee_id == null).length
   return { body: {
     device: setting?.device_id ?? null,
@@ -683,7 +696,7 @@ add('GET', '/attendance/device-management', {
       erpCount: employees.length,
       employees: employees.map(row => ({
         id: row.id, name: row.name, employee_no: row.employee_no ?? null,
-        device_user_id: validAssignments.find(assignment => assignment.employee_id === row.id)?.device_user_id ?? null,
+        device_user_id: assignmentsByEmployee.get(row.id)?.[0].device_user_id ?? null,
       })),
       deviceUserCount: deviceUsers?.length ?? null,
       inventoryCheckedAt: inventory?.checkedAt ?? null,
@@ -1735,7 +1748,7 @@ const listSpecs = [
     ['payroll.read'],
     {
       source: 'payrolls',
-      select: PAYROLL_SELECT,
+      select: ctx => ctx.query.get('fields') === 'summary' ? 'id,salary_month,status,net_pay,balance_due' : PAYROLL_SELECT,
       allowed: ['payroll_date', 'salary_month', 'reference_no', 'created_at'],
       defaultOrder: 'payroll_date',
       dateColumn: 'payroll_date',

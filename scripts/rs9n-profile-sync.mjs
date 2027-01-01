@@ -219,6 +219,8 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
   let busy = false
   let closed = false
   let lastPoll = 0
+  let nextClaim = 0
+  let hasJobHints = false
   let nextClockSync = 0
   let lastClockSync = null
   let clockError = null
@@ -232,6 +234,12 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
 
   function requestInventory() {
     if (inventorySync) inventoryRefreshRequested = true
+  }
+
+  function reportJobs(pending) {
+    hasJobHints = typeof pending === 'boolean'
+    if (pending) nextClaim = 0
+    if (!hasJobHints) nextClaim = Math.min(nextClaim, Date.now() + 60000)
   }
 
   function diagnostics() {
@@ -331,6 +339,7 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
     if (suppliedId !== deviceId) return null
     const now = Date.now()
     if (lastPoll && now - lastPoll > 30000) {
+      nextClaim = 0
       if (!lastClockSync || now - Date.parse(lastClockSync) > 900000) nextClockSync = 0
       if (inventorySync && !busy) { nextInventory = 0; inventoryPending = [] }
     }
@@ -379,11 +388,23 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
         if (!closed) console.error('Historical attendance sync:', error.message)
       })
       if (closed || Date.now() - lastPoll > 30000) return
-      const job = profileSync ? await call('claim').catch(async error => {
+      if (!profileSync || Date.now() < nextClaim) {
+        await scanInventory()
+        return
+      }
+      // Idle claims reconcile every employee in the database. Check less
+      // frequently between heartbeat hints, but keep draining real work.
+      nextClaim = Date.now() + 30000
+      const job = await call('claim').catch(async error => {
         await scanInventory()
         throw error
-      }) : {}
-      if (!job.id) { await scanInventory(); return }
+      })
+      if (!job.id) {
+        nextClaim = Date.now() + (hasJobHints ? 300000 : 60000)
+        await scanInventory()
+        return
+      }
+      nextClaim = 0
       lease = { id: job.id, lease_id: job.lease_id }
       const occupied = await send('GET_USER_ID_LIST', Buffer.alloc(0), readDeviceUsers)
       const reservation = await call('prepare', { ...lease, occupied })
@@ -461,5 +482,5 @@ export function createRs9nProfileSync({ deviceId, apiUrl, token, fetcher = fetch
     }), bytes => readHistoricalLogBlock(bytes, deviceId, day))
   }
 
-  return { take, receive, drain, retrieveHistoricalAttendance, retrieveDay, diagnostics, requestInventory, close }
+  return { take, receive, drain, retrieveHistoricalAttendance, retrieveDay, diagnostics, requestInventory, reportJobs, close }
 }

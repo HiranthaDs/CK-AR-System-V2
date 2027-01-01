@@ -36,8 +36,10 @@ const queryClient = new QueryClient({
       refetchOnReconnect: true,
       refetchOnMount: 'always',
       retry: (failureCount, error) => {
-        if (error instanceof ApiError && error.status >= 400 && error.status < 500) return false
-        return failureCount < 2
+        // The API already retries transient database failures. Retry only a
+        // lost connection or an unstructured proxy error once in the browser.
+        return failureCount < 1 && error instanceof ApiError &&
+          (error.status === 0 || (error.status >= 500 && !error.code))
       },
     },
     mutations: { retry: false },

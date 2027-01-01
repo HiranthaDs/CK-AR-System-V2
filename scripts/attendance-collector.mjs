@@ -19,6 +19,7 @@ export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enab
     create table if not exists pending (id text primary key,json text not null,queued integer not null);
     create index if not exists pending_age on pending(queued,id);
     create table if not exists delivery (id text primary key,status text not null,reason text,at integer not null);
+    create index if not exists delivery_status_at on delivery(status,at);
     create table if not exists history (id text,status text,reason text,at integer);
     create table if not exists control (device text primary key,paused integer default 0,command text);
     create table if not exists worker_claim (id text primary key,owner text not null,claimed_at integer not null);
@@ -28,6 +29,7 @@ export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enab
   queue.prepare('insert or ignore into control(device) values (?)').run(deviceId)
   const enqueue = queue.prepare('insert or ignore into pending select ?,?,? where not exists(select 1 from delivery where id=?)')
   const workerId = randomUUID()
+  const hasPending = queue.prepare('select 1 from pending limit 1')
   const pending = queue.prepare(`select p.* from pending p
     left join delivery d on d.id=p.id
     left join worker_claim c on c.id=p.id
@@ -47,6 +49,7 @@ export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enab
   let lastPunch = null
   let lastAttempt = null
   let lastHeartbeat = null
+  let heartbeatFailed = false
   let lastError = null
   let storageError = false
   const expireClaims = () => {
@@ -91,15 +94,26 @@ export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enab
     historicalRecoveryEnabled: historicalRecovery, recoverHistory: historicalRecovery ? recoverHistory : null,
   }) : null
   const control = () => queue.prepare('select * from control').get()
-  function health(includeRecovery = true) {
+  // total_changes covers this connection, data_version covers other workers.
+  const revision = queue.prepare('select total_changes() as local, data_version as external from pragma_data_version')
+  let cachedStats
+  function queueStats() {
+    const version = revision.get()
+    if (cachedStats && cachedStats.local === version.local && cachedStats.external === version.external) return cachedStats
     const counts = Object.fromEntries(queue.prepare('select status,count(*) n from delivery group by status').all().map(r => [r.status,r.n]))
     const { total, oldest } = queue.prepare(`select count(*) total,min(p.queued) oldest
       from pending p left join delivery d on d.id=p.id
       where d.status is null or d.status in ('failed','pending')`).get()
     const saved = queue.prepare("select max(at) at from delivery where status='saved'").get().at
+    cachedStats = { ...version, counts, total, oldest, saved }
+    return cachedStats
+  }
+  function health(includeRecovery = true) {
+    const { counts, total, oldest, saved } = queueStats()
     const synced = (counts.saved || 0) + (counts.duplicate || 0) + (counts.unmapped || 0)
     return { enabled: !!enabled && !control().paused, configured: !!enabled, lastTraffic, lastPunch, lastAttempt, lastHeartbeat,
-      lastUpload: saved ? new Date(saved).toISOString() : null, lastError: storageError ? 'SQLite write failed' : lastError,
+      lastUpload: saved ? new Date(saved).toISOString() : null,
+      lastError: storageError ? 'SQLite write failed' : lastError ?? (heartbeatFailed ? 'Heartbeat failed' : null),
       ...(includeRecovery ? { ...provisioning?.diagnostics(), historicalRecovery, lastRecovery, recoveryError, recoveryNextDay: readCheckpoint.get(deviceId)?.next_day ?? null } : {}),
       received: total + synced, synced, pending: total, oldest: oldest ? new Date(oldest).toISOString() : null,
       failed: counts.failed || 0, duplicate: counts.duplicate || 0, skipped: counts.skipped || 0,
@@ -121,31 +135,44 @@ export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enab
   }
   let reportAt = 0
   let retryExtendedHeartbeatAt = 0
+  let acknowledgedInventory = null
+  async function reportHealth() {
+    // Keep a margin below the ERP's 60-second offline threshold.
+    reportAt = Date.now() + 30000
+    try {
+      const extended = Date.now() >= retryExtendedHeartbeatAt
+      const packet = health(extended)
+      if (packet.inventory && packet.inventory.checkedAt === acknowledgedInventory) delete packet.inventory
+      const result = await post('/attendance/heartbeat', { health: packet }).catch(error => {
+        if (closed || !extended || error.message !== 'ERP HTTP 422') throw error
+        retryExtendedHeartbeatAt = Date.now() + 300000
+        return post('/attendance/heartbeat', { health: health(false) })
+      })
+      if (closed) return
+      const { paused, command, jobsPending, inventoryCheckedAt } = result
+      if (typeof paused !== 'boolean') throw new Error('Invalid heartbeat response')
+      acknowledgedInventory = inventoryCheckedAt ?? null
+      provisioning?.reportJobs(jobsPending)
+      if (command && command !== control().command) {
+        nextAttempt = 0
+        provisioning?.requestInventory()
+      }
+      queue.prepare('update control set paused=?,command=? where paused<>? or command is not ?')
+        .run(Number(paused), command ?? null, Number(paused), command ?? null)
+      lastHeartbeat = new Date().toISOString()
+      heartbeatFailed = false
+    } catch {
+      heartbeatFailed = true
+      reportAt = Date.now() + 10000
+    }
+  }
   async function drain() {
+    if (monitor && !closed && Date.now() >= reportAt) void reportHealth()
     if (closed || busy) return
     busy = true
     let batch = []
     try {
-      if (monitor && Date.now() >= reportAt) {
-        reportAt = Date.now() + 15000
-        try {
-          const extendedHeartbeat = Date.now() >= retryExtendedHeartbeatAt
-          const { paused, command } = await post('/attendance/heartbeat', { health: health(extendedHeartbeat) }).catch(error => {
-            if (!extendedHeartbeat || error.message !== 'ERP HTTP 422') throw error
-            retryExtendedHeartbeatAt = Date.now() + 300000
-            return post('/attendance/heartbeat', { health: health(false) })
-          })
-          if (typeof paused !== 'boolean') throw new Error()
-          if (command && command !== control().command) {
-            nextAttempt = 0
-            provisioning?.requestInventory()
-          }
-          queue.prepare('update control set paused=?,command=?').run(Number(paused), command ?? null)
-          lastHeartbeat = new Date().toISOString()
-          if (lastError === 'Heartbeat failed') lastError = null
-        } catch { lastError = 'Heartbeat failed' }
-      }
-      if (!enabled || control().paused || Date.now() < nextAttempt) return
+      if (!enabled || Date.now() < nextAttempt || !hasPending.get() || control().paused) return
       expireClaims()
       batch = pending.all()
       if (!batch.length) return
@@ -196,17 +223,31 @@ export function createCollector({ file, deviceId, deviceIp, baseUrl, token, enab
     }
   }
 
+  let lastVerified = null
+  let lastRejected = null
+  let lastAccepted = null
   const server = createServer(async (request, response) => {
     const source = request.socket.remoteAddress?.replace(/^::ffff:/, '')
     if (request.method === 'GET' && request.url === '/health' && (source === '127.0.0.1' || source === hostAddress(request))) {
       response.setHeader('Content-Type', 'application/json')
-      try { response.end(JSON.stringify(health())) } catch { response.writeHead(503).end() }
+      try { response.end(JSON.stringify({ ...health(), lastVerified, lastRejected, lastAccepted })) } catch { response.writeHead(503).end() }
       return
     }
     if (source !== deviceIp) {
+      lastRejected = { at: new Date().toISOString(), reason: 'Source IP mismatch' }
       response.writeHead(403).end()
       return
     }
+    response.once('finish', () => {
+      const at = new Date().toISOString()
+      if (response.statusCode === 200) {
+        lastAccepted = at
+        if (request.headers.dev_id === deviceId) lastVerified = at
+      } else {
+        const mismatch = request.headers.dev_id && request.headers.dev_id !== deviceId
+        lastRejected = { at, reason: mismatch ? 'Device ID mismatch' : 'Protocol HTTP ' + response.statusCode }
+      }
+    })
     await handleDeviceRequest(request, response, {
       deviceId, provisioning, drain,
       traffic: () => { lastTraffic = new Date().toISOString() },

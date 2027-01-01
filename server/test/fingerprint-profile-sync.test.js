@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { setTimeout } from 'node:timers/promises'
 import { compareFingerprintEmployees, createRs9nProfileSync, encodeDeviceJson, readDeviceProfile, readEnrollmentSummary, readDeviceUsers, readHistoricalAttendance, readHistoricalLogBlock, RS9N_SAFE_COMMANDS } from '../../scripts/rs9n-profile-sync.mjs'
 
@@ -13,6 +13,36 @@ function roster(ids) {
 }
 
 describe('RS9n profile sync', () => {
+  it('keeps local command polls live while idle and wakes on job hints or legacy reconciliation', async () => {
+    const fetcher = vi.fn(async () => replyJson({}))
+    const sync = createRs9nProfileSync({ deviceId, apiUrl: 'http://localhost', token: 'test', fetcher })
+    const now = vi.spyOn(Date, 'now')
+    let time = Date.now()
+    async function tick(seconds) {
+      time += seconds * 1000
+      now.mockReturnValue(time)
+      sync.take(deviceId)
+      await sync.drain()
+    }
+    try {
+      sync.reportJobs(false)
+      await tick(0)
+      for (let i = 0; i < 74; i++) await tick(4)
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      await tick(4)
+      expect(fetcher).toHaveBeenCalledTimes(2)
+      sync.reportJobs(true)
+      await tick(4)
+      expect(fetcher).toHaveBeenCalledTimes(3)
+      sync.reportJobs(undefined)
+      for (let i = 0; i < 15; i++) await tick(4)
+      expect(fetcher).toHaveBeenCalledTimes(4)
+    } finally {
+      now.mockRestore()
+      sync.close()
+    }
+  })
+
   it('sets the clock at the command poll using Sri Lanka wall time', async () => {
     const sync = createRs9nProfileSync({ deviceId, apiUrl: 'http://localhost', token: 'test',
       clockSync: true, profileSync: false })

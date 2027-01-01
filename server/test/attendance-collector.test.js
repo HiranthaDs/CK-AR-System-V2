@@ -13,6 +13,36 @@ const punch = Buffer.from(JSON.stringify({
 }))
 
 describe('RS9n attendance collector', () => {
+  it('delivers a punch during a slow heartbeat and reuses current queue statistics', async () => {
+    const heartbeat = Promise.withResolvers()
+    const fetcher = vi.fn(async (url, options) => {
+      if (url.endsWith('/heartbeat')) return heartbeat.promise
+      const { events } = JSON.parse(options.body)
+      return globalThis.Response.json({ receipts: events.map(event => ({ event_id: event.event_id, status: 'saved' })) })
+    })
+    const collector = createCollector({ file: ':memory:', deviceId: terminal, deviceIp: '127.0.0.1',
+      enabled: true, monitor: true, baseUrl: 'http://localhost', fetcher })
+    const { server } = collector
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    try {
+      await collector.drain()
+      expect(collector.health()).toMatchObject({ pending: 0, synced: 0 })
+      const result = await fetch('http://127.0.0.1:' + server.address().port, {
+        method: 'POST', headers: { dev_id: terminal, request_code: 'realtime_glog' }, body: punch,
+      })
+      expect(await result.text()).toBe('OK')
+      await vi.waitFor(() => expect(collector.health()).toMatchObject({ pending: 0, synced: 1, lastHeartbeat: null }))
+      heartbeat.resolve(globalThis.Response.json({ paused: true, command: 'pause' }))
+      await vi.waitFor(() => expect(collector.health().enabled).toBe(false))
+      await collector.drain()
+      expect(fetcher).toHaveBeenCalledTimes(2)
+    } finally {
+      server.close()
+      await once(server, 'close')
+    }
+  })
+
   it('reads compressed punch metadata without retaining a binary tail', () => {
     const packet = Buffer.concat([punch, Buffer.from([0xff, 0xd8, 0xff])])
     expect(parsePunch(gzipSync(packet), terminal)).toEqual(parsePunch(punch, terminal))

@@ -1,4 +1,4 @@
-import { useAttendanceRefresh } from '../lib/attendanceRefresh'
+import { attendancePolling, useAttendanceRefresh } from '../lib/attendanceRefresh'
 import { useQuery } from '@tanstack/react-query'
 import { Fingerprint } from 'lucide-react'
 import { api } from '../lib/api'
@@ -20,17 +20,17 @@ export function FingerprintConnectionStatus({ company, compact = false, online =
   const monitor = useQuery({
     queryKey: ['attendance-monitor', company],
     queryFn: async ({ signal }) => ({
-      reports: await api.get<FingerprintDeviceReport[]>('/attendance/monitor', undefined, signal),
+      reports: await api.get<FingerprintDeviceReport[]>('/attendance/monitor', { fields: 'status' }, signal),
       checkedAt: Date.now(),
     }),
-    refetchInterval: useAttendanceRefresh(company),
-    refetchOnWindowFocus: 'always',
-    refetchOnReconnect: 'always',
+    ...attendancePolling(useAttendanceRefresh(company), 30000),
+    staleTime: 60000,
   })
 
   const notice = !online || monitor.isError || monitor.isPaused
     ? { label: 'Machine status unavailable', compactLabel: 'Fingerprint unavailable', tone: 'warning' } as const
     : !monitor.data ? { label: 'Checking fingerprint machine…', compactLabel: 'Checking fingerprint…', tone: 'neutral' } as const
+    : monitor.isStale ? { label: 'Refresh to check machine status', compactLabel: 'Refresh fingerprint status', tone: 'neutral' } as const
     : !monitor.data.reports.length ? { label: 'No fingerprint machine registered', compactLabel: 'No fingerprint machine', tone: 'neutral' } as const
     : null
   const reports = monitor.data?.reports.map((report) => ({

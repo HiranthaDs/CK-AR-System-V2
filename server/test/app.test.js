@@ -53,6 +53,51 @@ describe('Node API handler', () => {
 
   const auth = (extra = {}) => ({ Authorization: 'Bearer test-token', ...extra })
 
+  it('shares only simultaneous reads of one token and resolves each company independently', async () => {
+    const lookup = Promise.withResolvers()
+    gateway.fetchProfile.mockImplementation(() => lookup.promise)
+    const read = headers => fetch(origin + '/api/v1/dashboard', { headers }).then(response => response.json())
+    const requests = Promise.all([
+      read(auth()), read(auth({ 'X-Company-ID': OTHER_COMPANY_ID })), read({ Authorization: 'Bearer second-token' }),
+    ])
+    try {
+      await vi.waitFor(() => expect(gateway.verifyToken).toHaveBeenCalledTimes(3))
+      expect(gateway.fetchProfile).toHaveBeenCalledTimes(2)
+    } finally {
+      lookup.resolve(profile())
+    }
+    expect((await requests).map(result => result.company_id)).toEqual([COMPANY_ID, OTHER_COMPANY_ID, COMPANY_ID])
+    await read(auth())
+    expect(gateway.fetchProfile).toHaveBeenCalledTimes(3)
+  })
+
+  it('limits the summary and payroll dialog reads without trimming full payroll detail', async () => {
+    gateway.selectPage = vi.fn(async () => ({ items: [] }))
+    for (const path of ['/payroll?fields=summary', '/daily-work?fields=payroll&status=posted', '/payroll']) {
+      expect((await fetch(origin + '/api/v1' + path, { headers: auth() })).status).toBe(200)
+    }
+    const [summary, targets, full] = gateway.selectPage.mock.calls.map(([, options]) => options)
+    expect(summary.select).toBe('id,salary_month,status,net_pay,balance_due')
+    expect(targets.select).toContain('claimed_payroll_id')
+    expect(targets.select).toContain('target_amount')
+    expect(targets.filters).toContainEqual(expect.objectContaining({ column: 'status', value: 'posted' }))
+    expect(full.select).toContain('payroll_details(*)')
+  })
+
+  it('reads bulk retry jobs once and retries only the latest failed status for active staff', async () => {
+    gateway.selectAll = vi.fn(async source => source === 'employees' ? [{ id: 'one' }, { id: 'two' }] : [
+      { employee_id: 'one', status: 'verified' }, { employee_id: 'two', status: 'failed' },
+      { employee_id: 'one', status: 'failed' }, { employee_id: 'inactive', status: 'failed' },
+    ])
+    const response = await fetch(origin + '/api/v1/attendance/fingerprint/bulk-sync', {
+      method: 'POST', headers: auth({ 'Content-Type': 'application/json', 'Idempotency-Key': 'retry-failed' }),
+      body: JSON.stringify({ failed_only: true }),
+    })
+    expect(response.status).toBe(202)
+    expect(gateway.selectAll).toHaveBeenCalledTimes(2)
+    expect((await response.json()).queued.map(job => job.employee_id)).toEqual(['two'])
+  })
+
   it('serves liveness without authentication and includes security headers', async () => {
     const response = await fetch(`${origin}/api/v1/health/live`, { headers: { 'X-Request-ID': 'test-request-123' } })
     expect(response.status).toBe(200)
@@ -114,7 +159,9 @@ describe('Node API handler', () => {
     allowed.companies[0].permission_codes.push('employees.read')
     allowed.companies[1].permission_codes.push('employees.read')
     gateway.fetchProfile.mockResolvedValue(allowed)
-    gateway.selectPage = vi.fn(async () => ({ items: [{ device_id: device, auto_sync: true }] }))
+    gateway.selectPage = vi.fn(async table => table === 'attendance_punches'
+      ? { items: [{ id: 'recent', employee_id: 'emp-1' }], total: 10000 }
+      : { items: [{ device_id: device, auto_sync: true }] })
     gateway.selectAll = vi.fn(async (table, options) => {
       if (table === 'employees') return options.companyId === COMPANY_ID
         ? [{ id: 'emp-1', name: 'Active CK', status: 'active' }, { id: 'emp-2', name: 'Inactive CK', status: 'inactive' }, { id: 'emp-3', name: 'Removed CK', status: 'inactive' }, { id: 'emp-4', name: 'Recent CK', status: 'inactive', updated_at: '2026-12-20T09:01:00.000Z' }]
@@ -127,6 +174,7 @@ describe('Node API handler', () => {
     const ck = await fetch(origin + '/api/v1/attendance/device-management', { headers: auth({ 'X-Company-ID': COMPANY_ID }) })
     expect(ck.status).toBe(200)
     const ckData = await ck.json()
+    expect(ckData.attendance.recent).toEqual([{ id: 'recent', employee_id: 'emp-1' }])
     expect(ckData.employeeSync).toMatchObject({
       erpCount: 1, deviceUserCount: 3, matchedCount: 1, unmatchedDeviceUsers: [3],
       inactiveDeviceUsers: [{ employee_id: 'emp-2', name: 'Inactive CK', uid: 2, present: true, enabled: true }, { employee_id: 'emp-3', name: 'Removed CK', uid: 4, present: false, enabled: null }, { employee_id: 'emp-4', name: 'Recent CK', uid: 5, present: null, enabled: null }],

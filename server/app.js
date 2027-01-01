@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { performance } from 'node:perf_hooks'
 import { getConfig } from './config.js'
 import { ApiError, problem } from './errors.js'
 import { SupabaseGateway, isUuid } from './gateway.js'
@@ -7,12 +8,17 @@ import { authorize, dispatch, matchRoute } from './routes.js'
 const BODY_LIMIT = 1_048_576
 
 export function createHandler({ config: suppliedConfig, gateway: suppliedGateway } = {}) {
+  let config = suppliedConfig
+  let gateway = suppliedGateway
+  const pendingProfiles = new Map()
   return async function handler(request, response) {
-    let config
-    let requestId = safeRequestId(header(request, 'x-request-id')) || randomUUID()
+    const started = performance.now()
+    const requestId = safeRequestId(header(request, 'x-request-id')) || randomUUID()
     let path = '/api/v1'
+    let route
+    let failure
     try {
-      config = suppliedConfig || getConfig()
+      config ??= getConfig()
       const target = requestTarget(request)
       path = target.path
       setSecurityHeaders(response, requestId, config.production)
@@ -27,18 +33,19 @@ export function createHandler({ config: suppliedConfig, gateway: suppliedGateway
       const method = String(request.method || 'GET').toUpperCase()
       const match = matchRoute(method, path)
       if (!match) throw new ApiError(404, 'API route not found', { code: 'http_error' })
+      route = match.route.path
 
       const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
         ? await readBody(request)
         : {}
-      const gateway = suppliedGateway || new SupabaseGateway(config)
+      gateway ??= new SupabaseGateway(config)
       const ctx = {
         request, response, method, path, query: target.query, body, headers: normalizedHeaders(request),
         requestId, config, gateway, params: match.params, principal: null,
       }
 
       if (!match.route.public) {
-        ctx.principal = await authenticate(ctx)
+        ctx.principal = await authenticate(ctx, pendingProfiles)
         authorize(ctx.principal, match.route)
       }
 
@@ -52,16 +59,25 @@ export function createHandler({ config: suppliedConfig, gateway: suppliedGateway
     } catch (error) {
       if (!(error instanceof ApiError)) console.error('Unhandled API request failure', error)
       const value = problem(error, { path, requestId })
+      failure = value.error
       setSecurityHeaders(response, requestId, config?.production === true)
       response.statusCode = value.error.status
       response.setHeader('Content-Type', 'application/problem+json; charset=utf-8')
       for (const [name, headerValue] of Object.entries(value.error.headers || {})) response.setHeader(name, headerValue)
       response.end(JSON.stringify(value.body))
+    } finally {
+      const durationMs = Math.round(performance.now() - started)
+      if (route && (durationMs >= 2000 || response.statusCode >= 500)) {
+        console.warn(JSON.stringify({
+          requestId, route, method: request.method, status: response.statusCode, durationMs,
+          errorCode: failure?.code, upstreamStatus: failure?.upstreamStatus, databaseCode: failure?.databaseCode,
+        }))
+      }
     }
   }
 }
 
-async function authenticate(ctx) {
+async function authenticate(ctx, pendingProfiles) {
   const authorization = header(ctx.request, 'authorization')
   const match = /^Bearer\s+(.+)$/i.exec(authorization || '')
   if (!match) {
@@ -71,7 +87,17 @@ async function authenticate(ctx) {
   }
   const token = match[1]
   const claims = await ctx.gateway.verifyToken(token)
-  const profile = await ctx.gateway.fetchProfile(token, ctx.requestId, claims.sub)
+  // Share only overlapping reads with the same verified token. Resolve company
+  // and permissions for each request, and never reuse a completed lookup.
+  let lookup = ctx.method === 'GET' && pendingProfiles.get(token)
+  if (!lookup) {
+    lookup = ctx.gateway.fetchProfile(token, ctx.requestId, claims.sub)
+    if (ctx.method === 'GET') {
+      lookup = lookup.finally(() => pendingProfiles.delete(token))
+      pendingProfiles.set(token, lookup)
+    }
+  }
+  const profile = await lookup
   const company = resolveCompany(profile, header(ctx.request, 'x-company-id'))
   const selectedProfile = {
     ...profile,

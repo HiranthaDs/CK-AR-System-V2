@@ -10,7 +10,7 @@ const gateway = new SupabaseGateway({
 describe('Supabase error mapping', () => {
   it('distinguishes a cancelled statement from an unavailable database', async () => {
     const error = await gateway.mapError(globalThis.Response.json({ code: '57014' }, { status: 500 }))
-    expect(error).toMatchObject({ status: 504, code: 'database_query_cancelled' })
+    expect(error).toMatchObject({ status: 504, code: 'database_query_cancelled', upstreamStatus: 500, databaseCode: '57014' })
   })
   it('identifies an outdated ERP operation dispatcher', async () => {
     const error = await gateway.mapError(new globalThis.Response(JSON.stringify({

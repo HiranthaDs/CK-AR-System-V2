@@ -1,4 +1,4 @@
-import { useAttendanceRefresh } from '../../lib/attendanceRefresh'
+import { attendancePolling, useAttendanceRefresh } from '../../lib/attendanceRefresh'
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Download, RefreshCw, Ellipsis, Users, UserCheck, UserX, Clock3, Timer, ClipboardCheck } from 'lucide-react'
@@ -158,7 +158,7 @@ export function AttendanceRecords({ company, year, ...props }: Props) {
     queryKey: ['employees', company, 'attendance-directory'],
     queryFn: ({ signal }) => readAttendanceRows<Employee>('/employees', { fields: 'attendance' }, signal),
     staleTime: 60000,
-    refetchInterval: useAttendanceRefresh(company, props.enabled),
+    ...attendancePolling(useAttendanceRefresh(company, props.enabled), 60000),
   })
   function choosePeriod(label: Period) {
     if (label === 'Custom') {
@@ -286,20 +286,21 @@ function RecordList({
     queryKey: ['attendance-sync-status', company],
     enabled: detecting,
     queryFn: ({ signal }) => api.get<{ ready: boolean }>('/attendance/sync-status', undefined, signal),
-    refetchInterval: poll,
+    ...attendancePolling(poll, 30000),
+    staleTime: 60000,
     retry: false,
   })
   const history = useQuery({
     queryKey: ['attendance-history', company, 'records', from, to],
     queryFn: ({ signal }) => readAttendanceRows<AttendanceHistoryEntry>('/attendance/history', range, signal),
-    refetchInterval: poll,
+    ...attendancePolling(poll),
   })
   const roster = useQuery({
     queryKey: ['attendance-roster', company, 'records', from, to],
     queryFn: ({ signal }) => readAttendanceRows<EmployeeShiftRoster>('/attendance/roster', { ...range, effective: 'true' }, signal),
-    refetchInterval: poll,
+    ...attendancePolling(poll, 60000),
   })
-  const ready = sync.isSuccess && sync.data?.ready === true && !sync.isPaused && !history.isPaused
+  const ready = sync.isSuccess && !sync.isStale && sync.data?.ready === true && !sync.isPaused && !history.isPaused
   const canDetect = detecting && history.isSuccess && roster.isSuccess && shifts.isSuccess && schedule.isSuccess
   const data = useMemo<AttendanceRecord[]>(() => {
     const directory = new Map(staff.map((e) => [e.id, e]))

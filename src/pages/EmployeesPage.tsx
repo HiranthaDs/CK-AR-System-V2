@@ -1,6 +1,6 @@
 import { useDailyShortLeave } from '../components/ShortLeave'
 import { WorkTimeTimeline, OTBreakdown, EarningsBreakdown, PayrollComposition, PaymentProgress, BalanceBar, isReconciled } from '../components/Metrics'
-import { useAttendanceRefresh } from '../lib/attendanceRefresh'
+import { attendancePolling, useAttendanceRefresh } from '../lib/attendanceRefresh'
 import { PayrollRun } from '../components/PayrollRun'
 import { fetchStaffRows, nextEmployeeNumber, salaryMonthRange } from '../lib/staffRows'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -575,13 +575,19 @@ export function EmployeesPage() {
   })
   const pageEmployees = employeesQuery.data?.items.map((employee) => employee.id).join(',')
   const fingerprintDevice = fingerprintSettings.data?.device_id
+  const fingerprintPoll = useAttendanceRefresh(me.active_company_id, tab === 'employees' && !!fingerprintDevice)
   const fingerprintJobs = useQuery({
     queryKey: ['fingerprint-jobs', me.active_company_id, fingerprintDevice, pageEmployees],
     queryFn: ({ signal }) => api.list<FingerprintSyncJob>('/attendance/fingerprint/jobs', {
       device_id: fingerprintDevice, employee_ids: pageEmployees, page_size: 100,
     }, signal),
     enabled: tab === 'employees' && !!fingerprintDevice && !!pageEmployees,
-    refetchInterval: 5000,
+    ...attendancePolling(fingerprintPoll),
+    refetchInterval: query => {
+      if (!fingerprintPoll) return false
+      const syncing = query.state.data?.items.some(job => ['queued', 'checking', 'creating'].includes(job.status))
+      return syncing ? fingerprintPoll : 60000
+    },
   })
   const fingerprintAssignments = useQuery({
     queryKey: ['attendance-assignments', me.active_company_id, fingerprintDevice, pageEmployees],
@@ -589,13 +595,13 @@ export function EmployeesPage() {
       device_id: fingerprintDevice, employee_ids: pageEmployees, active: true, page_size: 100,
     }, signal),
     enabled: tab === 'employees' && attendanceAccess && !!fingerprintDevice && !!pageEmployees,
-    refetchInterval: 5000,
+    ...attendancePolling(fingerprintPoll, 60000),
   })
   const fingerprintManagement = useQuery({
     queryKey: ['fingerprint-device-management', me.active_company_id],
     queryFn: ({ signal }) => api.get<FingerprintDeviceManagement>('/attendance/device-management', undefined, signal),
     enabled: tab === 'employees' && !!me.is_super_admin && !!fingerprintDevice,
-    refetchInterval: 30_000,
+    ...attendancePolling(fingerprintPoll, 120000),
   })
   const syncFingerprint = useMutation({
     mutationFn: (employee: Employee) => api.post('/attendance/fingerprint/jobs', { employee_id: employee.id }),
@@ -640,8 +646,11 @@ export function EmployeesPage() {
   const payrollMonth = payrollMonthSelection ? monthForFiscalYear(year, payrollMonthSelection) : ''
   const selectedSalaryMonth = tab === 'employees' ? monthForFiscalYear(year, localIsoMonth()) : payrollMonth
   const payrollQuery = useQuery({
-    queryKey: ['payroll', me.active_company_id, year, selectedSalaryMonth, 'workspace'],
-    queryFn: ({ signal }) => fetchStaffRows<Payroll>('/payroll', selectedSalaryMonth ? { salary_month: selectedSalaryMonth } : { salary_year: year }, signal),
+    queryKey: ['payroll', me.active_company_id, year, selectedSalaryMonth, tab === 'employees' ? 'summary' : 'workspace'],
+    queryFn: ({ signal }) => fetchStaffRows<Payroll>('/payroll', {
+      ...(selectedSalaryMonth ? { salary_month: selectedSalaryMonth } : { salary_year: year }),
+      fields: tab === 'employees' ? 'summary' : undefined,
+    }, signal),
     select: (allRows) => {
       const selectedMonth = tab === 'employees' ? monthForFiscalYear(year, localIsoMonth()) : payrollMonth
       const monthRows = allRows.filter((row) => !selectedMonth || row.salary_month === selectedMonth)
@@ -3179,7 +3188,7 @@ function DailyWorkDialog({
     },
     enabled: lookupScans,
     staleTime: 0,
-    refetchInterval: useAttendanceRefresh(company, lookupScans),
+    ...attendancePolling(useAttendanceRefresh(company, lookupScans)),
   })
   const pair = lookupScans ? scans.data : undefined
   const scannedIn = pair?.in_at ? localPunchTime(pair.in_at) : null
@@ -4389,6 +4398,8 @@ function PayrollDialog({
       fetchStaffRows<DailyWork>(
         '/daily-work',
         {
+          fields: 'payroll',
+          status: 'posted',
           employee_id: employeeId,
           ...monthRange,
           descending: false,

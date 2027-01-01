@@ -1,5 +1,5 @@
 import {ShortLeave,LeavePolicy} from './ShortLeave'
-import { useAttendanceRefresh, refreshOptions } from '../lib/attendanceRefresh'
+import { attendancePolling, useAttendanceRefresh, refreshOptions } from '../lib/attendanceRefresh'
 import { SlidersHorizontal, Banknote, Sun, Moon, Layers, Fingerprint, CalendarDays, Clock3, Timer, Hourglass, ClipboardCheck, Pencil, UserRoundSearch } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -73,7 +73,7 @@ export function AttendanceWorkspace({ company, companyCode, year, canWrite, supe
     queryKey: ['attendance-punches', company, page, unmappedOnly],
     queryFn: ({ signal }) => api.list<AttendancePunch>('/attendance/punches', { page, page_size: 25, unmapped: unmappedOnly || undefined }, signal),
     enabled: section === 'punches',
-    refetchInterval: useAttendanceRefresh(company),
+    ...attendancePolling(useAttendanceRefresh(company)),
   })
   const pair = [...selected].sort((a, b) => Date.parse(a.punch_at) - Date.parse(b.punch_at))
   const [first, last] = pair
@@ -171,7 +171,8 @@ function FingerprintDeviceManagement({ company, admin, supervisor, groupAdmin }:
   const dashboard = useQuery({
     queryKey: ['fingerprint-device-management', company],
     queryFn: ({ signal }) => api.get<FingerprintDeviceManagement>('/attendance/device-management', undefined, signal),
-    refetchInterval: useAttendanceRefresh(company),
+    ...attendancePolling(useAttendanceRefresh(company), 30000),
+    staleTime: 60000,
   })
   const previewMutation = useMutation({
     mutationFn: () => api.post<AttendanceReconciliationPreview, { from_date: string; to_date: string }>(
@@ -250,17 +251,17 @@ function FingerprintDeviceManagement({ company, admin, supervisor, groupAdmin }:
       {futurePunch && <Card><Badge tone="danger">Terminal timestamp needs review</Badge><p>The last received punch is more than 10 minutes ahead of the current time. Verify the terminal clock and inspect held scans before reconciling attendance.</p></Card>}
       {numberValue(data.connection.unmapped) > 0 && <Card><Badge tone="warning">Unmapped scans</Badge><p>Review employee UID assignments in Fingerprint punches before calculating payroll.</p></Card>}
       <div className="row-actions" role="status" aria-label="Fingerprint device status">
-        <Badge tone={connectionTone}>
+        {dashboard.isStale ? <Badge tone="neutral">Refresh to check collector status</Badge> : <Badge tone={connectionTone}>
           {data.connection.status === 'reported'
             ? (data.connection.lastError ? 'Collector reported an error' : data.connection.collectorPaused ? 'Collector paused' : 'Collector reporting')
             : 'Connection status unavailable'}
-        </Badge>
+        </Badge>}
         {data.device && <Badge tone="neutral">Device {data.device}</Badge>}
       </div>
       <TableWrap layout="details"><table>
         <tbody>
           <tr><th>Device identity</th><td>{data.device ?? 'Unverified'}</td></tr>
-          <tr><th>Physical connectivity</th><td>{physicalStatus.label}</td></tr>
+          <tr><th>Physical connectivity</th><td>{dashboard.isStale ? 'Refresh to check' : physicalStatus.label}</td></tr>
           <tr><th>Last collector heartbeat</th><td>{data.connection.lastHeartbeat ? new Date(data.connection.lastHeartbeat).toLocaleString() : 'Unverified'}</td></tr>
           <tr><th>Last traffic</th><td>{data.connection.lastTraffic ? new Date(data.connection.lastTraffic).toLocaleString() : 'Unverified'}</td></tr>
           <tr><th>Last received punch</th><td>{data.connection.lastPunch ? new Date(data.connection.lastPunch).toLocaleString() : 'Unverified'}</td></tr>
@@ -516,7 +517,7 @@ export function FingerprintPunchSuggestions({ company, year, canWrite, onOpen, u
     queryFn: ({ signal }) => api.list<AttendancePunchPair>('/attendance/punch-pairs', {
       from_date: `${year}-01-01`, to_date: `${year}-12-31`, page, page_size: 25, unrecorded: unrecordedOnly || undefined,
     }, signal),
-    refetchInterval: useAttendanceRefresh(company),
+    ...attendancePolling(useAttendanceRefresh(company)),
   })
 
   const client = useQueryClient()
@@ -672,7 +673,7 @@ function AttendanceSetup({ company, companyCode, year, admin, supervisor, groupA
         <Field label="Interval in seconds"><select name="seconds" className="input" defaultValue={settings?.refresh_seconds || 15}>
           {refreshOptions.map(n => <option key={n} value={n}>{n} seconds</option>)}
         </select></Field>
-        <small>Applies to this company. Manual refresh and terminal uploads remain available.</small>
+        <small>Auto-refresh runs 06:00–10:00 and 16:00–23:00 Sri Lanka time. Use Refresh at other times. The collector uploads punches around the clock.</small>
       </fieldset>
       <label><input type="checkbox" name="auto_prepare" defaultChecked={settings?.auto_prepare === true} /> Automatically prepare completed fingerprint shifts</label>
       <Button type="submit" loading={save.isPending}>Save attendance settings</Button>

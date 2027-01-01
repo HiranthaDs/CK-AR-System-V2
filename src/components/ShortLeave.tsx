@@ -11,6 +11,7 @@ import {
   CalendarDays,
 } from 'lucide-react'
 import { api, makeRequestId } from '../lib/api'
+import { attendancePolling, useAttendanceRefresh } from '../lib/attendanceRefresh'
 import { fetchStaffRows, salaryMonthRange } from '../lib/staffRows'
 import { formatDuration, shortDate, titleCase, localIsoDate } from '../lib/format'
 import { sampleShift, leaveBalance, previewCoverage, type LeaveEvent } from '../lib/leavePreview'
@@ -903,7 +904,7 @@ function useLeaveEvents(company: string, policyId?: string, employeeId?: string)
   return useQuery({
     queryKey: ['short-leave', company, policyId, employeeId],
     enabled: !!policyId,
-    refetchInterval: 30000,
+    ...attendancePolling(useAttendanceRefresh(company, !!policyId), 30000),
     queryFn: ({ signal }) =>
       fetchStaffRows<LeaveEvent>(
         '/attendance/short-events',

@@ -1,5 +1,5 @@
 import {MetricBar} from '../Metrics'
-import { useAttendanceRefresh } from '../../lib/attendanceRefresh'
+import { attendancePolling, useAttendanceRefresh } from '../../lib/attendanceRefresh'
 import { CalendarPlus, Check, ClipboardCheck, UserCheck, UserX, Clock3, Timer, CalendarDays, Calculator, Fingerprint, Wallet, Banknote } from 'lucide-react'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -391,7 +391,7 @@ export function AttendanceOverview({ company, year, canWrite }: { company: strin
       ])
       return { history, staff, advances: advances.filter(row => row.status !== 'reversed') }
     },
-    refetchInterval: useAttendanceRefresh(company),
+    ...attendancePolling(useAttendanceRefresh(company)),
   })
   const rows = overview.data?.history ?? []
   const present = rows.filter(row => !row.is_absent && !row.fingerprint_status)

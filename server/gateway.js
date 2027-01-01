@@ -835,11 +835,14 @@ export class SupabaseGateway {
       detail = 'The database is temporarily unavailable'
     }
     const retryAfter = response.headers.get('retry-after')
-    return new ApiError(status, detail, {
+    const error = new ApiError(status, detail, {
       code,
       errors: upstreamDetails,
       headers: retryAfter ? { 'Retry-After': retryAfter.slice(0, 100) } : {},
     })
+    error.upstreamStatus = response.status
+    if (/^(?:PGRST\d{3}|[0-9A-Z]{5})$/.test(pgCode)) error.databaseCode = pgCode
+    return error
   }
 
   async mapAuthAdminError(response) {

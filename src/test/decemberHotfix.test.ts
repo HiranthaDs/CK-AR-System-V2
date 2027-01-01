@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../lib/api'
-import { attendanceInterval } from '../lib/attendanceRefresh'
+import { attendanceInterval, attendancePolling, inAttendanceWindow } from '../lib/attendanceRefresh'
 import { companyBrand } from '../lib/brand'
 import { invoiceCompany } from '../lib/invoiceBrand'
 import { localIsoDate, localIsoMonth } from '../lib/format'
@@ -10,6 +10,15 @@ import { fetchStaffRows } from '../lib/staffRows'
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('December client fixes', () => {
+  it('uses two half-open Colombo polling windows and leaves disabled screens on manual refresh', () => {
+    const times = ['05:59', '06:00', '09:59', '10:00', '15:59', '16:00', '22:59', '23:00']
+    expect(times.map(time => inAttendanceWindow(Date.parse('2027-01-01T' + time + ':00+05:30'))))
+      .toEqual([false, true, true, false, false, true, true, false])
+    expect(attendancePolling(false, 30000)).toEqual({
+      refetchInterval: false, refetchOnMount: true, refetchOnWindowFocus: false, refetchOnReconnect: false,
+    })
+    expect(attendancePolling(15000, 60000).refetchInterval).toBe(60000)
+  })
   it('uses the Colombo month at the UTC boundary', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-11-30T18:30:00Z'))
