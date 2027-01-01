@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 
 interface DialogProps {
+  panelClassName?: string
   open: boolean
   title: string
   description?: string | undefined
@@ -30,6 +31,7 @@ export function Dialog({
   onClose,
   children,
   footer,
+  panelClassName,
   size = 'medium',
   closeDisabled = false,
 }: DialogProps) {
@@ -92,7 +94,7 @@ export function Dialog({
       if (event.target === event.currentTarget && !closeDisabled) onClose()
     }}>
       <div
-        className={`dialog dialog--${size}`}
+        className={`dialog dialog--${size} ${panelClassName ?? ""}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -116,7 +118,7 @@ export function Dialog({
   )
 }
 
-interface ConfirmDialogProps {
+export interface ConfirmDialogProps {
   open: boolean
   title: string
   message: string

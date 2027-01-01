@@ -1,3 +1,4 @@
+import { SearchSelect as Select } from './SearchSelect'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Tags, Wrench } from 'lucide-react'
@@ -8,11 +9,11 @@ import { z } from 'zod/v3'
 import { api } from '../lib/api'
 import { useSavedFieldOptions } from '../lib/fieldSuggestions'
 import { autoChipStockNameForConversion, CONVERSION_TYPE_OPTIONS, WORK_TYPE_OPTIONS } from '../lib/conversionSetup'
-import { localIsoDate } from '../lib/format'
+import { localIsoDate, money } from '../lib/format'
 import type { ConversionType, MutationReceipt, PieceworkRate } from '../types/api'
-import { Dialog } from './Dialog'
+import { Review, TransactionDialog as Dialog } from './TransactionDialog'
 import { useToast } from './Toast'
-import { Button, Field, Input, Select, Textarea } from './UI'
+import { Button, Field, Input, Textarea } from './UI'
 
 const conversionTypeSchema = z.object({
   id: z.string().optional(),
@@ -96,7 +97,7 @@ export function ConversionTypeDialog({
     },
   }))
   return (
-    <Dialog
+    <Dialog summary={<Review label="Conversion type" value={form.watch('name') || '—'} rows={[['Chip name',form.watch('default_chip_name') || 'Automatic'],['Status',form.watch('status')]]}/>}
       open={open}
       onClose={onClose}
       title={record ? 'Edit conversion type' : 'Add conversion type'}
@@ -196,7 +197,7 @@ export function PieceworkRateDialog({
     },
   }))
   return (
-    <Dialog
+    <Dialog summary={<Review label={form.watch('work_type')||'Piecework rate'} value={money(form.watch('rate_per_kg'))+'/kg'} rows={[['From',form.watch('effective_from')],['Until',form.watch('effective_to') || 'Open ended'],['Status',form.watch('status')]]}/>}
       open={open}
       onClose={onClose}
       title={record ? 'Edit conversion rate' : 'Add conversion rate'}

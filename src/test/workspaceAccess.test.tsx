@@ -38,7 +38,8 @@ it('shows page-scoped sales totals and excludes write and report controls for in
       {id:'two',invoice_no:'D-2',total_amount:100,status:'reversed'},
     ], page:2,pages:2,total:32,page_size:30,
   })
-  view(<SalesPage/>, ['sales.read'])
+  const user=view(<SalesPage/>, ['sales.read'])
+  await user.click(screen.getByRole('tab',{name:'Invoices'}))
   expect(await screen.findByText('Matching invoices')).toBeInTheDocument()
   const cards = screen.getAllByText('This page')
   expect(cards).toHaveLength(3)
@@ -104,4 +105,23 @@ it('limits a direct sale to ready stock and resets the payment when switching to
   expect(paid).toHaveValue(60)
   await user.selectOptions(method, 'credit')
   expect(paid).toHaveValue(0)
+})
+
+it('filters the order cards on the server and shows delivery progress independently of payment',async()=>{
+  const list=vi.spyOn(api,'list').mockImplementation(path=>Promise.resolve({
+    items:path==='/customer-orders'?[{id:'a',order_no:'0007',ordered:10,delivered:4,customer_name:'Sample',
+      stage:'partial',status:'in_progress',source:'staff',total_amount:30,created_at:'2026-12-01'}]:[],
+    page:1,pages:1,total:1,page_size:30,
+  }))
+  vi.spyOn(api,'get').mockResolvedValue({})
+  const user=view(<SalesPage/>,['sales.read'])
+  await user.click(await screen.findByRole('tab',{name:'Customer orders'}))
+  await user.click(await screen.findByRole('tab',{name:/^Partially delivered/}))
+  expect(await screen.findByText('4 of 10 units delivered')).toBeVisible()
+  expect(list).toHaveBeenCalledWith('/customer-orders',expect.objectContaining({stage:'partial',page:1}),expect.anything())
+  await user.click(screen.getByText('View order →'))
+  expect(await screen.findByRole('heading',{name:/Order Profile/})).toBeVisible()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByText('View order →')).toBeNull()
+  expect(screen.queryByText('Update status')).toBeNull()
 })

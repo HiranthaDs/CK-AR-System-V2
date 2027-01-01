@@ -1,8 +1,8 @@
 import { PackingEntry } from './Factory'
 import { useFactory } from '../lib/productionMaster'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Boxes, PackageCheck, AlertTriangle, Clock3, Warehouse, RefreshCw } from 'lucide-react'
+import { Boxes, PackageCheck, AlertTriangle, Clock3, RefreshCw } from 'lucide-react'
 import { api, makeRequestId } from '../lib/api'
 import { fetchStaffRows } from '../lib/staffRows'
 import { money, quantity, shortDate, titleCase } from '../lib/format'
@@ -13,7 +13,6 @@ import {
   Field,
   Input,
   SearchBox,
-  Select,
   SectionTitle,
   ErrorState,
   EmptyState,
@@ -22,7 +21,8 @@ import {
   TableWrap,
   Badge,
 } from './UI'
-import { Dialog } from './Dialog'
+import { TransactionDialog, Review } from './TransactionDialog'
+import { SearchSelect } from './SearchSelect'
 import { useToast } from './Toast'
 
 type Stock = {
@@ -47,6 +47,7 @@ export type Line = Stock & {
   fulfilled: number
   outstanding: number
   shortage: number
+  packed_cover: number
   packing_pending: number
   review_qty: number
   available: number
@@ -77,6 +78,7 @@ const actions = {
 }
 type Choice = { action: keyof typeof actions; row: Line | Product }
 export function Change({ choice: { action, row }, close }: { choice: Choice; close: () => void }) {
+  const form = useId()
   const [key] = useState(makeRequestId)
   const [units, setUnits] = useState('')
   const line = 'order_no' in row ? row : null
@@ -132,21 +134,124 @@ export function Change({ choice: { action, row }, close }: { choice: Choice; clo
       close()
     },
   })
+  const amount = Number(units)
+  const changing = action !== 'schedule'
+  const valid =
+    !changing ||
+    (units !== '' &&
+      amount <= max &&
+      (action === 'review' || action === 'classify' ? amount >= 0 : amount > 0))
+  const delta = valid ? amount : 0
+  const reserved =
+    Number(row.reserved) +
+    (action === 'reserve' ? delta : ['release', 'dispatch'].includes(action) ? -delta : 0)
+  const free = Number(row.ready) + (action === 'reserve' ? -delta : action === 'release' ? delta : 0)
+  const packed = Number(row.packed) + (item ? delta : action === 'dispatch' ? -delta : 0)
+  const delivered = line
+    ? action === 'review'
+      ? delta
+      : Number(line.fulfilled) + (action === 'dispatch' ? delta : 0)
+    : 0
+  const warning = !valid
+    ? amount > max
+      ? 'Quantity exceeds the maximum of ' + qty(max) + ' units.'
+      : 'Enter a valid quantity.'
+    : action === 'dispatch'
+      ? 'This posts a credit invoice and deducts packed stock.'
+      : action === 'review'
+        ? 'This one-time review does not move stock.'
+        : action === 'reserve'
+          ? 'These units will be held for this order.'
+          : undefined
   return (
-    <Dialog
+    <TransactionDialog
       open
       title={actions[action]}
       description={line ? line.order_no + ' · ' + line.customer_name + ' · ' + line.product_name : item!.name}
       onClose={close}
       closeDisabled={save.isPending}
+      summary={
+        item ? (
+          <Review
+            label="Packed after saving"
+            value={qty(packed)}
+            progress={item.total ? packed / item.total : 0}
+            rows={[
+              ['Packed now', qty(item.packed)],
+              ['Unpacked now', qty(item.unpacked)],
+              ['Unpacked after', qty(item.total - packed)],
+              ['Reserved', qty(item.reserved)],
+              ['Total units', qty(item.total)],
+            ]}
+            warning={warning}
+          />
+        ) : (
+          line && (
+            <Review
+              label={
+                action === 'dispatch'
+                  ? 'Invoice amount'
+                  : action === 'schedule'
+                    ? 'Required delivery'
+                    : 'Outstanding after saving'
+              }
+              value={
+                action === 'dispatch'
+                  ? money(delta * line.unit_price)
+                  : action === 'schedule'
+                    ? due
+                      ? shortDate(due)
+                      : 'No date'
+                    : qty(line.ordered - delivered)
+              }
+              progress={line.ordered ? (delivered + reserved) / line.ordered : 0}
+              rows={[
+                ['Ordered', qty(line.ordered)],
+                ['Delivered after', qty(delivered)],
+                ['Order reservation', qty(row.reserved) + ' → ' + qty(reserved)],
+                ['Free packed units', qty(row.ready) + ' → ' + qty(free)],
+                ['Packed after', qty(packed)],
+                ['Delivered or reserved', qty(delivered + reserved) + ' / ' + qty(line.ordered)],
+              ]}
+              warning={warning}
+            />
+          )
+        )
+      }
+      footer={
+        <>
+          <Button type="button" variant="secondary" disabled={save.isPending} onClick={close}>
+            Cancel
+          </Button>
+          <Button type="submit" form={form} loading={save.isPending} disabled={!valid}>
+            {actions[action]}
+          </Button>
+        </>
+      }
     >
       <form
+        id={form}
         className="form-stack"
         onSubmit={(e) => {
           e.preventDefault()
-          if (!save.isPending) save.mutate()
+          if (valid && !save.isPending) save.mutate()
         }}
       >
+        <section className="stock-source">
+          <strong>
+            {row.sku} · {line?.product_name ?? item?.name}
+          </strong>
+          <p>
+            {line
+              ? line.customer_name + ' · ' + line.order_no
+              : qty(row.unclassified) + ' unclassified units'}
+          </p>
+          {changing && (
+            <Button type="button" size="small" variant="secondary" onClick={() => setUnits(String(max))}>
+              Use maximum · {qty(max)}
+            </Button>
+          )}
+        </section>
         {action === 'classify' && (
           <p>
             Count the {qty(row.unclassified)} unclassified units only. The rest of that count will be
@@ -182,18 +287,6 @@ export function Change({ choice: { action, row }, close }: { choice: Choice; clo
             />
           </Field>
         )}
-        {item && (
-          <span>
-            Before · {qty(item.packed)} packed · {qty(item.unpacked)} unpacked · {qty(item.unclassified)}{' '}
-            unclassified
-          </span>
-        )}
-        {item && units !== '' && Number(units) >= 0 && Number(units) <= max && (
-          <strong>
-            After saving · {qty(Number(item.packed) + Number(units))} packed ·{' '}
-            {qty(item.total - item.packed - Number(units))} unpacked · {qty(item.total)} total
-          </strong>
-        )}
         {['review', 'schedule'].includes(action) && (
           <Field label="Required delivery date">
             <Input type="date" value={due} onChange={(e) => setDue(e.target.value)} />
@@ -214,16 +307,8 @@ export function Change({ choice: { action, row }, close }: { choice: Choice; clo
               : 'I have verified these details.'}
         </label>
         {save.isError && <p role="alert">{save.error.message}</p>}
-        <div className="row-actions">
-          <Button type="button" variant="secondary" disabled={save.isPending} onClick={close}>
-            Cancel
-          </Button>
-          <Button type="submit" loading={save.isPending}>
-            {actions[action]}
-          </Button>
-        </div>
       </form>
-    </Dialog>
+    </TransactionDialog>
   )
 }
 function HistoryPanel({ item, close }: { item: Product; close: () => void }) {
@@ -239,7 +324,31 @@ function HistoryPanel({ item, close }: { item: Product; close: () => void }) {
       ),
   })
   return (
-    <Dialog open title={item.name + ' · Packing history'} onClose={close}>
+    <TransactionDialog
+      open
+      title={item.name + ' · Packing history'}
+      description={item.sku}
+      onClose={close}
+      summary={
+        <Review
+          label="Ready for dispatch"
+          value={qty(item.ready)}
+          progress={item.total ? item.packed / item.total : 0}
+          rows={[
+            ['Total units', qty(item.total)],
+            ['Packed', qty(item.packed)],
+            ['Unpacked', qty(item.unpacked)],
+            ['Reserved', qty(item.reserved)],
+            ['Unclassified', qty(item.unclassified)],
+          ]}
+        />
+      }
+      footer={
+        <Button variant="secondary" onClick={close}>
+          Done
+        </Button>
+      }
+    >
       {history.isError ? (
         <ErrorState error={history.error} />
       ) : !history.data ? (
@@ -249,19 +358,23 @@ function HistoryPanel({ item, close }: { item: Product; close: () => void }) {
       ) : (
         <>
           {history.data.items.map((h) => (
-            <article className="machine-history-item" key={h.id}>
+            <article className="packing-event" key={h.id}>
               <strong>
                 {titleCase(h.action)} ·{' '}
                 {new Date(h.created_at).toLocaleString('en-GB', { timeZone: 'Asia/Colombo' })}
               </strong>
-              <p>{h.reason}</p>Changes · Packed {qty(h.packed_change)} · Unpacked {qty(h.unpacked_change)} ·
-              Reserved {qty(h.reserved_change)}
+              <p>{h.reason}</p>
+              <div className="row-actions">
+                <Badge tone="success">Packed {qty(h.packed_change)}</Badge>
+                <Badge tone="info">Unpacked {qty(h.unpacked_change)}</Badge>
+                <Badge tone="warning">Reserved {qty(h.reserved_change)}</Badge>
+              </div>
             </article>
           ))}
           <Pagination page={page} pages={history.data.pages} total={history.data.total} onChange={setPage} />
         </>
       )}
-    </Dialog>
+    </TransactionDialog>
   )
 }
 type Owner = { company_id: string; code: string }
@@ -277,6 +390,10 @@ export function Packing({
   const [search, setSearch] = useState('')
   const [choice, setChoice] = useState<Choice>()
   const factory = useFactory(active)
+  const [newEntry, setNewEntry] = useState(false)
+  const [view, setView] = useState<'total' | 'packed' | 'unpacked' | 'reserved' | 'ready' | 'unclassified'>(
+    'total',
+  )
   const [history, setHistory] = useState<Product>()
   const [page, setPage] = useState(1)
   const query = useQuery({
@@ -303,26 +420,51 @@ export function Packing({
   })
   if (query.isError) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />
   if (!query.data) return <LoadingState />
-  const items = query.data.filter((i) =>
+  const matching = query.data.filter((i) =>
     [i.name, i.sku].join(' ').toLowerCase().includes(search.trim().toLowerCase()),
   )
   const sum = (field: 'packed' | 'unpacked' | 'unclassified' | 'ready' | 'reserved' | 'total') =>
-    qty(items.reduce((s, r) => s + Number(r[field]), 0))
+    qty(matching.reduce((s, r) => s + Number(r[field]), 0))
+  const items = view === 'total' ? matching : matching.filter((i) => i[view] > 0)
   const current = Math.min(page, Math.max(1, Math.ceil(items.length / 25)))
   return (
     <>
-      <div className="staff-summary attendance-summary">
-        <StatCard label="Total finished" icon={Warehouse} value={sum('total')} />
-        <StatCard label="Packed" icon={PackageCheck} tone="green" value={sum('packed')} />
-        <StatCard label="Unpacked" icon={Boxes} tone="amber" value={sum('unpacked')} />
-        <StatCard label="Reserved" icon={Clock3} value={sum('reserved')} />
-        <StatCard label="Ready & free" icon={PackageCheck} tone="green" value={sum('ready')} />
-        <StatCard label="Unclassified" icon={AlertTriangle} tone="slate" value={sum('unclassified')} />
+      {factory.error && <ErrorState error={factory.error} onRetry={() => void factory.refetch()} />}
+      <div className="v2-metrics packing-metrics">
+        {(
+          [
+            ['total', 'All finished units'],
+            ['packed', 'Packed'],
+            ['unpacked', 'Unpacked'],
+            ['reserved', 'Reserved'],
+            ['ready', 'Ready & free'],
+            ['unclassified', 'Unclassified'],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            aria-pressed={key === view}
+            onClick={() => {
+              setView(key)
+              setPage(1)
+            }}
+          >
+            {label}
+            <strong>{sum(key)}</strong>
+          </button>
+        ))}
       </div>
       <Card>
         <SectionTitle
           title="Finished stock · packing"
-          description="Counts reflect the search and visible owners. Reservations are part of packed stock. Verify each opening count before packing."
+          description="Filter products by stock balance above. Reserved units are included in packed stock."
+          actions={
+            write &&
+            companies.some((c) => c.company_id === active) &&
+            factory.data?.some((r) => r.kind === 'Workflow') && (
+              <Button onClick={() => setNewEntry(true)}>Record packing</Button>
+            )
+          }
         />
         <div className="toolbar">
           <SearchBox
@@ -375,7 +517,7 @@ export function Packing({
                           {write && i.company_id === active && (
                             <Button
                               size="small"
-                              disabled={!verify && !Number(i.unpacked)}
+                              disabled={!verify && (!Number(i.unpacked) || !factory.data)}
                               onClick={() => setChoice({ row: i, action: verify ? 'classify' : 'pack' })}
                             >
                               {verify ? 'Verify count' : 'Pack'}
@@ -400,6 +542,7 @@ export function Packing({
           onChange={setPage}
         />
       </Card>
+      {newEntry && <PackingEntry company={active} item="" close={() => setNewEntry(false)} />}
       {choice?.action === 'pack' && factory.data?.some((row) => row.kind === 'Workflow') ? (
         <PackingEntry company={active} item={choice.row.item_id} close={() => setChoice(undefined)} />
       ) : (
@@ -410,6 +553,7 @@ export function Packing({
   )
 }
 function state(r: Line) {
+  if (r.status === 'waiting') return 'On hold'
   if (['cancelled', 'completed'].includes(r.status)) return 'Closed'
   if (!r.outstanding) return 'Fulfilled'
   if (r.shortage > 0) return 'Shortage'
@@ -420,6 +564,7 @@ function state(r: Line) {
 export function Shortages({ company, write }: { company: string; write: boolean }) {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('Open')
+  const [detail, setDetail] = useState<number>()
   const [choice, setChoice] = useState<Choice>()
   const [page, setPage] = useState(1)
   const query = useQuery({
@@ -496,11 +641,16 @@ export function Shortages({ company, write }: { company: string; write: boolean 
             }}
             placeholder="Customer, order, product or SKU"
           />
-          <Select aria-label="Fulfilment status" value={filter} onChange={(e) => select(e.target.value)}>
+          <SearchSelect
+            aria-label="Fulfilment status"
+            value={filter}
+            onChange={(e) => select(e.target.value)}
+          >
             {[
               'Open',
               'Shortage',
               'Packing pending',
+              'On hold',
               'Check stock',
               'Available',
               'Fulfilled',
@@ -509,7 +659,7 @@ export function Shortages({ company, write }: { company: string; write: boolean 
             ].map((k) => (
               <option key={k}>{k}</option>
             ))}
-          </Select>
+          </SearchSelect>
         </div>
         {!filtered.length ? (
           <EmptyState message="No matching order lines." />
@@ -535,12 +685,15 @@ export function Shortages({ company, write }: { company: string; write: boolean 
               </thead>
               <tbody>
                 {filtered.slice((current - 1) * 20, current * 20).map((r) => {
-                  const closed = state(r) === 'Closed'
+                  const closed = state(r) === 'Closed' || r.status === 'waiting'
                   const action = (op: keyof typeof actions) => (
                     <Button
                       size="small"
                       variant="secondary"
-                      onClick={() => setChoice({ row: r, action: op })}
+                      onClick={() => {
+                        setDetail(undefined)
+                        setChoice({ row: r, action: op })
+                      }}
                     >
                       {actions[op]}
                     </Button>
@@ -555,45 +708,80 @@ export function Shortages({ company, write }: { company: string; write: boolean 
                         <small>{r.due_date ? 'Due ' + shortDate(r.due_date) : 'No delivery date'}</small>
                       </td>
                       <td>
-                        <details>
-                          <summary className="fulfil-details">
-                            {r.product_name} · {r.sku}
-                          </summary>
-                          <p>
-                            {!r.reviewed && 'Previous deliveries have not been verified. '}
-                            Packed {qty(r.packed)} · Unpacked {qty(r.unpacked)} · SKU reserved{' '}
-                            {qty(r.item_reserved)} · Ready & free {qty(r.ready)} · Unclassified{' '}
-                            {qty(r.unclassified)}
-                          </p>
-                          {write && !closed && (
-                            <div className="row-actions fulfil-actions">
-                              {!r.reviewed ? (
-                                action('review')
-                              ) : (
-                                <>
-                                  {action('schedule')}
-                                  {r.status === 'pending' ? (
-                                    <small>Confirm in Orders first.</small>
-                                  ) : (
-                                    <>
-                                      {r.verified &&
-                                        r.ready > 0 &&
-                                        r.outstanding > r.reserved &&
-                                        action('reserve')}
-                                      {!r.verified && <small>Verify the count in Inventory → Packing.</small>}
-                                      {r.reserved > 0 && (
-                                        <>
-                                          {action('release')}
-                                          {action('dispatch')}
-                                        </>
-                                      )}
-                                    </>
-                                  )}
-                                </>
-                              )}
-                            </div>
-                          )}
-                        </details>
+                        <Button size="small" variant="ghost" onClick={() => setDetail(r.id)}>
+                          {r.product_name} · {r.sku} {write && !closed && ' · Actions'}
+                        </Button>
+                        {detail === r.id && (
+                          <TransactionDialog
+                            open
+                            title={r.product_name}
+                            description={'#' + r.order_no + ' · ' + r.customer_name}
+                            onClose={() => setDetail(undefined)}
+                            summary={
+                              <Review
+                                label="Production shortage"
+                                value={closed ? '—' : qty(r.shortage)}
+                                rows={[
+                                  ['Ordered', qty(r.ordered)],
+                                  ['Fulfilled', r.reviewed ? qty(r.fulfilled) : 'Unverified'],
+                                  ['To pack', qty(r.packing_pending)],
+                                  ['Reserved for order', qty(r.reserved)],
+                                ]}
+                                progress={r.reviewed ? r.fulfilled / r.ordered : undefined}
+                                warning={
+                                  !r.reviewed
+                                    ? 'Verify earlier deliveries before reserving stock.'
+                                    : !r.verified
+                                      ? 'Verify opening stock in Inventory → Packing.'
+                                      : undefined
+                                }
+                              />
+                            }
+                            footer={
+                              <Button variant="secondary" onClick={() => setDetail(undefined)}>
+                                Close
+                              </Button>
+                            }
+                          >
+                            <SectionTitle title="Stock availability" description={state(r)} />
+                            <p>
+                              {!r.reviewed && 'Previous deliveries have not been verified. '}
+                              Packed {qty(r.packed)} · Unpacked {qty(r.unpacked)} · SKU reserved{' '}
+                              {qty(r.item_reserved)} · Ready & free {qty(r.ready)} · Unclassified{' '}
+                              {qty(r.unclassified)}
+                            </p>
+                            {write && !closed && (
+                              <div className="row-actions fulfil-actions">
+                                {!r.reviewed ? (
+                                  action('review')
+                                ) : (
+                                  <>
+                                    {action('schedule')}
+                                    {r.status === 'pending' ? (
+                                      <small>Confirm in Orders first.</small>
+                                    ) : (
+                                      <>
+                                        {r.verified &&
+                                          r.ready > 0 &&
+                                          r.outstanding > r.reserved &&
+                                          action('reserve')}
+                                        {!r.verified && (
+                                          <small>Verify the count in Inventory → Packing.</small>
+                                        )}
+                                        {r.reserved > 0 && (
+                                          <>
+                                            {action('release')}
+                                            {action('dispatch')}
+                                          </>
+                                        )}
+                                      </>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            )}
+                          </TransactionDialog>
+                        )}
                       </td>
                       <td>
                         {r.reviewed ? (

@@ -1,3 +1,4 @@
+import { SearchSelect as Select } from './SearchSelect'
 import { ActionMenu } from './ActionMenu'
 import { zodResolver } from '@hookform/resolvers/zod'
 import type { UseMutationResult } from '@tanstack/react-query'
@@ -10,8 +11,8 @@ import { supabase } from '../lib/supabase'
 import { money, numberValue } from '../lib/format'
 import { keyOf, MasterChoice } from './ProductionOptions'
 import type { InventoryItem, MutationReceipt } from '../types/api'
-import { Dialog } from './Dialog'
-import { Badge, Button, Field, Input, Select, Textarea } from './UI'
+import { Review, TransactionDialog as Dialog } from './TransactionDialog'
+import { Badge, Button, Field, Input, Textarea } from './UI'
 
 export const productSchema = z.object({
   sku: z.string().max(80).optional(),
@@ -159,6 +160,7 @@ export function ProductDialog({
 
   return (
     <Dialog
+      summary={<Review label={form.watch('name') || 'Product'} value={money(form.watch('selling_price'))} rows={[['Category',form.watch('product_category') || '—'],['Type',form.watch('product_type') || '—'],['Status',form.watch('is_active')?'Active':'Inactive'],['Catalogue',form.watch('show_in_catalog')?'Visible':'Hidden']]}/>}
       open={open}
       onClose={onClose}
       title={record ? 'Edit product' : 'Add product'}
@@ -425,10 +427,8 @@ export function ProductCards({
         ))}
       </div>
       {detail && (
-        <Dialog open title={detail.name} onClose={() => setDetail(undefined)}>
-          <p>
-            {detail.product_category} · {detail.product_type} {detail.size_inches} · {money(detail.selling_price)}
-          </p>
+        <Dialog summary={<Review label={detail.sku||'Product'} value={money(detail.selling_price)} rows={[['Category',detail.product_category],['Type',detail.product_type],['Size',detail.size_inches || '—'],['Status',detail.is_active?'Active':'Inactive']]}/>} open title={detail.name} onClose={() => setDetail(undefined)}>
+          {detail.image_url && <img style={{width:'100%',maxHeight:300,objectFit:'contain'}} src={detail.image_url} alt={detail.name}/>}
           <p>{detail.description}</p>
         </Dialog>
       )}
@@ -451,7 +451,7 @@ export function DeleteProductDialog({
   return (
     <Dialog
       open
-      title="Reverse product?"
+      summary={<Review label={product.name} value="Deactivate" rows={[[ 'History','Retained'],['Stock','Unchanged']]} warning={confirmation!=='reverse'?'Enter reverse to confirm.':undefined}/>} title="Reverse product?"
       onClose={onCancel}
       closeDisabled={busy}
       description={`Deactivate ${product.name}? Stock and history are retained.`}

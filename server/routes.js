@@ -1,3 +1,4 @@
+import { acceptsMaterial } from '../shared/factoryRoutes.js'
 import { createHash, createHmac } from 'node:crypto'
 import { z } from 'zod'
 import { ApiError } from './errors.js'
@@ -22,7 +23,7 @@ function invoiceFilters({ query }) {
     case 'order': return [f('order_id', 'not.is', 'null')]
     case 'direct': return [f('order_id', 'is', 'null'), f('sale_items.item.stage', 'eq', 'finished')]
     case 'waste': return [f('sale_items.item.bin.store', 'eq', 'Waste')]
-    case 'pellet': return [f('sale_items.item.bin.store', 'eq', 'Pellet')]
+    case 'pellet': return [f('sale_items.item.bin.store', 'in', 'Pellet,Packed pellet')]
     default: throw new ApiError(422, 'Invalid invoice category', { code: 'request_validation_failed' })
   }
 }
@@ -1242,6 +1243,7 @@ const listSpecs = [
   ['GET','/production-plans',['production.read'],{source:'production_plans',allowed:['starts_at'],defaultOrder:'starts_at',includeStatus:false}],
   ['GET','/factory/crew',['production.read','inventory.read'],{any:true,source:'factory_crew',allowed:['name'],defaultOrder:'name'}],
   ['GET','/factory/labels',['production.read','inventory.read','sales.read'],{any:true,source:'factory_labels',allowed:['name'],defaultOrder:'name',includeStatus:false,}],
+  ['GET','/factory/rate-methods',['inventory.read','production.read','system.admin'],{any:true,source:'factory_rate_methods',allowed:['id'],defaultOrder:'id',includeStatus:false}],
   ['GET','/factory/stores',['production.read','inventory.read','sales.read'],{any:true,source:'factory_stores',allowed:['name'],defaultOrder:'name',includeStatus:false,}],
   ['GET','/factory/events',['production.read','inventory.read'],{any:true,source:'factory_events',allowed:['work_date'],defaultOrder:'work_date',includeStatus:false,}],
   ['GET', '/factory/sorting', ['production.read', 'inventory.read'], {
@@ -1263,6 +1265,16 @@ const listSpecs = [
   ['GET','/sales-customers',['sales.read'],{source:'sales_customer_directory',allowed:['name'],defaultOrder:'name',includeStatus:false}],
   ['GET','/operation-choices',['sales.read','inventory.read'],{any:true,source:'operation_choices',allowed:['label'],defaultOrder:'label',includeStatus:false}],
   ['GET','/order-products',['sales.read'],{any:true,source:'order_products',allowed:['name'],defaultOrder:'name',includeStatus:false,}],
+  ['GET','/supplier-payables',['finance.read','inventory.read'],{source:'supplier_payables',allowed:['purchase_date'],defaultOrder:'purchase_date',includeStatus:false,searchColumn:'supplier_name'}],
+  ['GET','/sales-receipts',['sales.read'],{source:'sale_payments',select:'id,reference_no,payment_date,amount,method,status,sale_id,sales!sale_payments_sale_id_fkey(invoice_no,customer_name)',allowed:['payment_date'],defaultOrder:'payment_date',dateColumn:'payment_date',includeStatus:false,searchColumn:'reference_no'}],
+  ['GET','/order-fund-summary',['sales.read'],{source:'customer_fund_balances',select:'id,order_id,sale_id,state,remaining,amount,reference_no,received_on,method',dateColumn:'received_on',searchColumn:'reference_no',allowed:['created_at'],defaultOrder:'created_at',includeStatus:false}],
+  ['GET','/order-stages',['sales.read'],{source:'order_workspace',select:'id,stage',dateColumn:'created_at',dateIsTimestamp:true,searchColumn:'customer_name',extra:ctx=>ctx.query.get('order_no')?[f('order_no','eq',ctx.query.get('order_no'))]:[],allowed:['created_at'],defaultOrder:'created_at',includeStatus:false}],
+  ['GET','/order-dues',['sales.read'],{source:'sales',select:'id,order_id,balance_due,paid_amount',extra:ctx=>[f('status','eq','posted'),...(ctx.query.has('order_id')?[f('order_id','eq',requireUuid(ctx.query.get('order_id'),'order_id'))]:[])],allowed:['sale_date'],defaultOrder:'sale_date',includeStatus:false}],
+  ['GET','/customer-funds',['sales.read'],{source:'customer_fund_balances',allowed:['created_at'],defaultOrder:'created_at',includeStatus:false,
+    extra:ctx=>{
+      const key=ctx.query.has('sale_id')?'sale_id':'order_id'
+      return [f(key,'eq',requireUuid(ctx.query.get(key),key))]
+    }}],
   ['GET','/order-deliveries',['sales.read'],{any:true,source:'order_deliveries',allowed:['created_at'],defaultOrder:'created_at',includeStatus:false,extra:ctx=>[f('order_id','eq',requireUuid(ctx.query.get('order_id'),'order_id'))],}],
 
   ['GET','/attendance/short-policies',[...attendanceAccess,'system.admin'],{
@@ -1634,9 +1646,11 @@ const listSpecs = [
     '/customer-orders',
     ['sales.read'],
     {
-      source: 'customer_orders',
-      select: CUSTOMER_ORDER_SELECT,
+      source: ctx=>ctx.query.has('stage')?'order_workspace':'customer_orders',
+      select: ctx=>ctx.query.has('stage')?'*':CUSTOMER_ORDER_SELECT,
       extra:ctx=>[
+        ...(ctx.query.has('order_id')?[f('id','eq',requireUuid(ctx.query.get('order_id'),'order_id'))]:[]),
+        ...(ctx.query.has('stage') && ctx.query.get('stage')!=='all' ? [f('stage','eq',parse(z.enum(['pending','partial','waiting','completed','rejected']),ctx.query.get('stage')))] : []),
         ...(ctx.query.get('order_no')?[f('order_no','eq',ctx.query.get('order_no'))]:[]),
         ...(booleanQuery(ctx.query,'invoice_only',false)?[f('status','in','confirmed,in_progress,ready')]:[]),
       ],
@@ -1953,26 +1967,46 @@ const storeBase={date:z.iso.date(),qty:storeQty,notes:z.string().max(1000).optio
 const crew=z.array(z.uuid()).min(1).max(100)
 const clockFields={machine:z.uuid(),source:z.uuid(),output:storeQty,overhead:z.number().nonnegative(),start:z.iso.time({precision:-1}).optional(),end:z.iso.time({precision:-1}).optional()}
 const factoryEntry=z.discriminatedUnion('action',[
+ z.strictObject({action:z.literal('rate_method'),rate_id:z.uuid(),method:z.enum(['Machine','Manual']),enabled:z.boolean()}),
  z.strictObject({action:z.literal('enable'),confirm:z.literal(true)}),
  z.strictObject({action:z.literal('label'),kind:z.enum(['RM','Waste']),name:z.string().trim().min(1).max(80)}),
  z.strictObject({...storeBase,action:z.literal('opening'),source:z.uuid(),rm_id:z.uuid(),store:z.enum(['Crushed','Dried']),confirm:z.literal(true)}),
  z.strictObject({...storeBase,action:z.literal('sort'),source:z.uuid(),output:storeQty,crew,confirm:z.literal(true),
   waste:z.array(z.strictObject({category:z.uuid(),kg:storeQty,value:storeQty})).max(100)}),
- z.strictObject({...storeBase,...clockFields,action:z.literal('process'),process:z.enum(['Shredder','Crusher','Washing','Dryer','Hopper Dryer','Pellet']),type_id:z.uuid(),
+ z.strictObject({...storeBase,...clockFields,action:z.literal('process'),machine:z.uuid().optional(),method:z.enum(['Machine','Manual']).optional(),process:z.enum(['Shredder','Crusher','Washing','Dryer','Hopper Dryer','Pellet']),type_id:z.uuid(),
   workers:z.array(z.strictObject({employee_id:z.uuid(),task:z.string(),rate_id:z.uuid(),quantity_kg:storeQty,rate_per_kg:storeQty})).min(1).max(100)}),
  z.strictObject({...storeBase,...clockFields,action:z.literal('run'),product:z.uuid(),crew,hours:storeQty.max(24),shift:z.enum(['Day','Night'])}),
- z.strictObject({...storeBase,action:z.literal('qc'),run:z.uuid(),checker:z.uuid(),output:z.int().nonnegative(),damage_kg:storeQty.optional(),route:z.enum(['Crusher','Shredder']).optional()}),
+ z.strictObject({...storeBase,action:z.literal('qc'),run:z.uuid(),checker:z.uuid(),output:z.int().nonnegative(),damage_kg:storeQty.optional(),route:z.enum(['Crusher','Shredder']).optional(),
+   confirmed:z.literal(true).optional(),destination:z.enum(['inventory','pack','sale']).optional(),reason:z.string().trim().min(1).max(500).optional(),
+   method:z.string().trim().min(1).max(100).optional(),customer:z.string().trim().min(1).max(160).optional(),price:storeQty.optional()}),
+ z.strictObject({...storeBase,action:z.enum(['pellet_pack','pellet_unpack']),source:z.uuid(),crew,method:z.string().trim().min(1).max(100)}),
  z.strictObject({...storeBase,action:z.literal('pack'),product:z.uuid(),output:storeQty,method:z.string().trim().min(1).max(100),crew,revision:z.int().nonnegative(),total:storeQty}),
  z.strictObject({...storeBase,action:z.literal('material_sale'),source:z.uuid(),price:storeQty,customer:z.string().trim().min(1).max(160),method:z.enum(['cash','credit','bank_transfer','cheque','other']),paid:z.number().nonnegative()})
 ]).superRefine((entry,ctx)=>{
   const reject=(field,message)=>ctx.addIssue({code:'custom',path:[field],message})
   if(entry.action==='sort' && entry.output >= entry.qty) reject('output','Pure RM must be less than input.')
+  if(entry.action==='sort'){
+    if(new Set(entry.waste.map(w=>w.category)).size!==entry.waste.length) reject('waste','Combine duplicate waste categories.')
+    if(entry.output<entry.qty && Number(entry.waste.reduce((n,w)=>n+w.kg,entry.output).toFixed(6))>entry.qty) reject('waste','Pure and waste exceed input.')
+  }
+  if(entry.action==='qc'){
+    if(!Number.isInteger(entry.qty)||entry.output>entry.qty) reject('output','Check inspected and approved units.')
+    if(entry.output<entry.qty&&!entry.damage_kg) reject('damage_kg','Weigh the rejected units.')
+    if(entry.destination && entry.destination!=='inventory'){
+      if(!entry.confirmed||!entry.reason||!entry.output) reject('reason','Enter approved units and an exception reason.')
+      if(entry.destination==='pack'&&!entry.method) reject('method','Choose a packing method.')
+      if(entry.destination==='sale'&&(!entry.price||!entry.customer)) reject('customer','Enter a customer and unit price.')
+    }
+  }
   if(entry.action==='run'||entry.action==='process'){
     if(Boolean(entry.start)!==Boolean(entry.end)||(entry.start&&entry.start===entry.end))
       reject('end','Provide both times with different start and end values.')
     if(entry.action==='run'&&!Number.isInteger(entry.output)) reject('output','Enter whole units.')
   }
   if(entry.action==='process'){
+    if(entry.method==='Manual' ? entry.machine || !['Washing','Dryer'].includes(entry.process) : !entry.machine)
+      reject('machine','Choose an eligible machine or manual washing or drying.')
+    if(entry.output>entry.qty) reject('output','Output exceeds input.')
     const kg=entry.workers.reduce((sum,w)=>sum+w.quantity_kg,0)
     if(Number(kg.toFixed(6))!==entry.qty) reject('workers','Assign the full input quantity.')
   }
@@ -2003,10 +2037,29 @@ const mutations = [
     address:z.string().max(500),po:z.string().max(100),terms:z.string().max(500),notes:z.string().max(2000),
     items:z.array(z.strictObject({item_id:z.uuid(),qty:z.int().positive().max(10000),price:storeQty})).min(1).max(100)
   }),'order.create','body',201],
+  ['POST','/supplier-settlements',['finance.read','inventory.read','finance.write'],z.union([
+    z.strictObject({purchase_id:z.uuid(),date:z.iso.date(),amount:storeQty,method:z.enum(['cash','bank_transfer'])}),
+    z.strictObject({purchase_id:z.uuid(),reverse_id:z.uuid(),reason:z.string().trim().min(1).max(500)}),
+  ]),'supplier.settle','body',201],
+  ['POST','/customer-funds',['sales.write'],z.union([
+    z.strictObject({action:z.literal('receive'),date:z.iso.date(),amount:storeQty,order_id:z.uuid(),method:z.enum(['cash','bank_transfer'])}),
+    z.strictObject({action:z.literal('receive'),date:z.iso.date(),amount:storeQty,order_id:z.uuid().optional(),sale_id:z.uuid().optional(),
+      method:z.literal('cheque'),bank:z.string().trim().min(1).max(100),cheque_no:z.string().trim().min(1).max(80),cheque_date:z.iso.date()})
+      .refine(x=>Boolean(x.sale_id)!==Boolean(x.order_id)),
+    z.strictObject({action:z.literal('clear'),date:z.iso.date(),id:z.uuid()}),
+    z.strictObject({action:z.enum(['bounce','cancel']),date:z.iso.date(),id:z.uuid(),reason:z.string().trim().min(1).max(500)}),
+  ]),'customer.fund','body',201],
+  ['POST','/order-installments',['sales.write'],z.union([
+    z.strictObject({order_id:z.uuid(),due_date:z.iso.date(),amount:storeQty}),
+    z.strictObject({order_id:z.uuid(),cancel_id:z.uuid()}),
+  ]),'order.installment','body',201],
   ['POST','/order-deliveries',['sales.write'],z.strictObject({
     order_id:z.uuid(),date:z.iso.date(),confirm:z.literal(true),direct_confirmed:z.boolean(),
+    cheque:z.strictObject({amount:storeQty,bank:z.string().trim().min(1).max(100),cheque_no:z.string().trim().min(1).max(80),cheque_date:z.iso.date()}).optional(),
+    reason:z.string().trim().min(1).max(500).optional(),paid:storeQty.optional(),method:z.enum(['cash','bank_transfer']).optional(),
     items:z.array(z.strictObject({item_id:z.uuid(),qty:z.int().positive(),unpacked:z.int().nonnegative(),revision:z.int().positive()})).min(1).max(100)
-  }),'order.deliver','body',201],
+  }).refine(x=>!(x.cheque&&x.paid)&&Boolean(x.paid)===Boolean(x.method) && x.items.every(i=>i.unpacked<=i.qty && (!i.unpacked || (x.direct_confirmed && x.reason))),
+    'Confirm unpacked units with a reason and check payment details.'),'order.deliver','body',201],
   ['POST','/attendance/short-payroll',['system.admin'],z.strictObject({
     policy_id:z.uuid(),from_date:z.iso.date(),reference:z.string().trim().min(3).max(500),confirmed:z.literal(true),
   }),'leave.payroll','body',200],
@@ -2312,6 +2365,13 @@ for (const [
       Object.keys(ctx.params).find((key) => !['sale_id', 'payroll_id'].includes(key)) || Object.keys(ctx.params)[0]
     const recordId = idName ? requireUuid(ctx.params[idName], idName) : null
     let payload = parsed
+    if (operation==='factory.post' && ['process','run'].includes(parsed.action)) {
+      const stock=await ctx.gateway.selectOne('factory_stores',parsed.source,{
+        token:ctx.principal.token,requestId:ctx.requestId,companyId:ctx.principal.companyId,select:'id,store,detail',
+      })
+      if(!stock || !acceptsMaterial(parsed.process??'run',stock))
+        throw new ApiError(422,'This material cannot enter the selected process. Refresh stock and choose an eligible source.')
+    }
     if (mode === 'upsert') payload = { ...parsed, id: recordId }
     if (mode === 'delete') payload = { id: recordId }
     if (mode === 'replace') payload = { target: { id: recordId }, replacement: parsed }
@@ -2320,6 +2380,7 @@ for (const [
       payload = {
         id: requireUuid(ctx.params.order_id, 'order_id'),
         status: parsed.status,
+        ...(parsed.reason ? {reason:parsed.reason} : {}),
       }
     if (mode === 'child') {
       const parentKey = ctx.params.sale_id ? 'sale_id' : 'payroll_id'
@@ -2331,6 +2392,7 @@ for (const [
       payload = { ...parsed, [parentKey]: parentId }
     }
     if (mode === 'reverseChild') payload = reversePayload(requireUuid(ctx.params.payment_id, 'payment_id'), parsed)
+    if(operation==='sale_payment.reverse') payload={...payload,sale_id:requireUuid(ctx.params.sale_id,'sale_id')}
     return {
       status: responseStatus,
       body: await execute(ctx, operation, payload),

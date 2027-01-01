@@ -1,0 +1,276 @@
+.dialog.transaction {
+  width: min(1210px, 100%);
+  max-height: 94dvh;
+  border-radius: 14px;
+  color: #21334d;
+}
+.transaction > .dialog__header {
+  padding: 18px 24px;
+  background: white;
+}
+.transaction > .dialog__header h2 {
+  font-size: 21px;
+  letter-spacing: -0.45px;
+}
+.transaction > .dialog__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(275px, 28vw, 340px);
+  padding: 0;
+  overflow: hidden;
+  min-height: 0;
+}
+.transaction-fields,
+.transaction-review {
+  min-width: 0;
+  overflow: auto;
+  padding: 22px 24px;
+  overscroll-behavior: contain;
+  container-type: inline-size;
+}
+.transaction-review {
+  padding: 20px;
+  background: #f4f7fb;
+  border-left: 1px solid #e1e7ef;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.transaction-review > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.transaction-review > header h3 {
+  font-size: 15px;
+  margin: 0;
+}
+.transaction-review > header span {
+  color: #138466;
+  font-size: 10px;
+  font-weight: 700;
+  background: #e3f7ef;
+  padding: 5px 8px;
+  border-radius: 20px;
+}
+.transaction-review > header span::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #15996e;
+  margin-right: 6px;
+}
+.transaction-review .review-primary,
+.transaction-review [aria-live] > strong:first-child {
+  display: block;
+  padding: 16px;
+  border-radius: 11px;
+  background: #203e76;
+  color: white;
+}
+.transaction-review .review-primary small {
+  color: #c5d8fd;
+  font-size: 11px;
+}
+.transaction-review .review-primary strong {
+  display: block;
+  color: white;
+  font-size: 24px;
+  line-height: 1.25;
+  letter-spacing: -0.4px;
+  margin: 6px 0;
+  font-variant-numeric: tabular-nums;
+}
+.transaction-review .review-card {
+  background: white;
+  border: 1px solid #e1e7ef;
+  border-radius: 10px;
+  padding: 13px;
+  margin: 11px 0;
+}
+.transaction-review .review-card > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid #f0f2f6;
+  font-size: 12px;
+  color: #687990;
+}
+.transaction-review .review-card b {
+  text-align: right;
+  color: #23344d;
+}
+.transaction-review progress {
+  width: 100%;
+  accent-color: #15996e;
+  margin-top: 10px;
+}
+.review-warning,
+.transaction-confirm {
+  padding: 14px;
+  border: 1px solid #f1dbad;
+  background: #fff7e5;
+  color: #814f12;
+  border-radius: 9px;
+  line-height: 1.6;
+}
+.transaction-confirm {
+  display: flex;
+  align-items: start;
+  gap: 12px;
+}
+.transaction-confirm svg {
+  flex: none;
+}
+.transaction > .dialog__footer {
+  padding: 14px 24px;
+  background: white;
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.search-select {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 34px;
+  gap: 4px;
+  min-width: 0;
+}
+.search-select > button {
+  display: grid;
+  place-items: center;
+  background: #f4f7fb;
+  border: 1px solid #dae3ef;
+  border-radius: 7px;
+  color: #294879;
+  cursor: pointer;
+}
+@container (max-width:600px) {
+  .transaction-fields .form-grid,
+  .transaction-fields .quotation-manual-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .transaction-fields .form-grid > * {
+    grid-column: 1;
+  }
+}
+@media (max-width: 700px) {
+  .dialog-backdrop:has(> .transaction) {
+    padding: 6px;
+  }
+  .dialog.transaction {
+    max-height: 96dvh;
+    min-width: 0;
+  }
+  .transaction > .dialog__body {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+  .transaction-fields,
+  .transaction-review {
+    overflow: visible;
+    flex: none;
+    padding: 14px;
+    border-left: none;
+  }
+  .transaction > .dialog__header,
+  .transaction > .dialog__footer {
+    padding: 12px 14px;
+  }
+  .transaction > .dialog__header h2 {
+    font-size: 18px;
+  }
+  .transaction > .dialog__footer {
+    max-height: 30dvh;
+    overflow: auto;
+  }
+  .transaction > .dialog__footer .button {
+    width: auto;
+    flex: 1 1 auto;
+  }
+}
+.transaction > .dialog__header,
+.transaction > .dialog__footer {
+  flex: none;
+}
+.transaction > .dialog__header {
+  max-height: 30dvh;
+  overflow: auto;
+}
+.dialog-backdrop:has(> .transaction) {
+  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.transaction-fields :is(.line-card--sale, .line-card--quotation) {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid #dce5f1;
+  background: #f8faff;
+  gap: 14px;
+  padding: 18px;
+}
+.transaction-fields .line-card--sale > :is(.remote-select, .calculated-field--stock) {
+  grid-column: span 2;
+}
+.transaction-fields .line-card--sale > .icon-button {
+  justify-self: end;
+  grid-column: -2;
+}
+.transaction-fields .line-card--quotation > .icon-button {
+  position: static;
+  justify-self: end;
+}
+.transaction-fields .form-stack > .section-title {
+  border-bottom: 1px solid #e1e7ef;
+  padding-bottom: 12px;
+}
+@container (max-width:680px) {
+  .transaction-fields :is(.line-card--sale, .line-card--quotation) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width:420px) {
+  .transaction-fields :is(.line-card--sale, .line-card--quotation) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .transaction-fields
+    :is(.line-card--sale, .line-card--quotation)
+    > :is(*, .remote-select, .calculated-field--stock) {
+    grid-column: 1;
+  }
+}
+.search-results {
+  display: grid;
+  grid-column: 1/-1;
+  max-height: 220px;
+  overflow: auto;
+  gap: 4px;
+  background: #fff;
+  border: 1px solid #dde6f2;
+  border-radius: 8px;
+  padding: 6px;
+}
+.search-results input {
+  position: sticky;
+  top: 0;
+}
+.search-results button {
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: #203e76;
+  background: white;
+  border: 0;
+  border-radius: 5px;
+  padding: 8px;
+  cursor: pointer;
+}
+.search-results button:is(:hover, :focus-visible) {
+  background: #e8f0ff;
+}

@@ -1,10 +1,12 @@
+import { ConfirmDialog } from './TransactionDialog'
+import { SearchSelect as Select } from './SearchSelect'
 import { ProductionSuggestion } from './ProductionSuggestion'
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Pencil, Plus } from 'lucide-react'
 import { api } from '../lib/api'
 import { useMaster } from '../lib/productionMaster'
-import { Button, Card, Field, Input, Select } from './UI'
+import { Button, Card, Field, Input } from './UI'
 
 const labels = {
   product_category:'Product category', product_type:'Product type', size:'Size (inches)',
@@ -89,6 +91,7 @@ export function MasterChoice({field, parent='', value, change, company, error}: 
   const options=useOptions(company)
   const cache=useQueryClient()
   const [manual,setManual]=useState(false)
+  const [remove,setRemove] = useState('')
   const [removeError, setRemoveError] = useState('')
   const label=labels[field]
   const all=options.data?.filter(o=>o.field===field && keyOf(o.parent)===keyOf(parent)) ?? []
@@ -107,7 +110,7 @@ export function MasterChoice({field, parent='', value, change, company, error}: 
     }
   }
   async function removeLocation(location: string) {
-    if (!window.confirm('Remove “' + location + '” from locations? Existing records will keep their values.')) return
+    setRemove('')
     setRemoveError('')
     try { await removeOption(location)?.(); change('') }
     catch (error) { setRemoveError(error instanceof Error ? error.message : 'Could not remove location.') }
@@ -140,8 +143,9 @@ export function MasterChoice({field, parent='', value, change, company, error}: 
         </Select>
       </Field>
       {field === 'location' && !manual && match && removeOption(match.label) && (
-        <Button type="button" variant="ghost" size="small" onClick={() => void removeLocation(match.label)}>Remove {match.label}</Button>
+        <Button type="button" variant="ghost" size="small" onClick={() => setRemove(match.label)}>Remove {match.label}</Button>
       )}
+      <ConfirmDialog open={!!remove} title="Remove location?" message={'Remove '+remove+' from locations? Existing records keep their values.'} confirmLabel="Remove" destructive onCancel={()=>setRemove('')} onConfirm={()=>void removeLocation(remove)}/>
       {removeError && <small role="alert">{removeError}</small>}
       {manual&&<Field label="Enter location" required>
         <Input required maxLength={100} value={value} onChange={e=>change(e.target.value)}/>

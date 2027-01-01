@@ -1,3 +1,4 @@
+import { SearchSelect as Select } from './SearchSelect'
 import { useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Archive, CalendarDays, CircleCheck, Component, Pencil, Plus, TriangleAlert, Wrench } from 'lucide-react'
@@ -7,7 +8,7 @@ import { useMaster } from '../lib/productionMaster'
 import type { Machine } from '../lib/machineOperations'
 import { ProductPicker } from './MachineMaster'
 import { eligible, keyOf, useOptions } from './ProductionOptions'
-import { ConfirmDialog, Dialog } from './Dialog'
+import { ConfirmDialog, Review, TransactionDialog as Dialog } from './TransactionDialog'
 import {
   Badge,
   Button,
@@ -18,7 +19,6 @@ import {
   Input,
   LoadingState,
   SearchBox,
-  Select,
   StatCard,
   Textarea,
 } from './UI'
@@ -140,6 +140,7 @@ function MoldDialog({
     <Dialog
       open
       size="large"
+      summary={<Review label="Mold registry" value={label?.mold_name || 'Select product'} rows={[['Molds',count],['Status',status],['Acquired',date],['Affected plans',affected.length]]} warning={affected.length?'Review existing bookings before saving.':undefined}/>}
       title={record ? 'Edit mold' : 'Add mold'}
       onClose={close}
       closeDisabled={save.isPending}
@@ -407,6 +408,7 @@ function PlanDialog({
   year: number
   close: () => void
 }) {
+  const [units,setUnits] = useState(String(record?.units??''))
   const [machine, setMachine] = useState(record?.machine_id ?? '')
   const [product, setProduct] = useState(record?.product_id ?? '')
   const [mold, setMold] = useState(record?.mold_id ?? '')
@@ -444,6 +446,7 @@ function PlanDialog({
   return (
     <Dialog
       open
+      summary={<Review label={data.labels.get(product)?.mold_name || 'Planned output'} value={quantity(units)+' units'} rows={[['Machine',current?.name || '—'],['Mold',selected?.code || '—'],['Start',start.replace('T',' ')],['End',end.replace('T',' ')]]} warning={invalid?'End must follow start.':busy?'Machine already booked.':reserved.has(mold)?'Mold already booked.':undefined}/>}
       title={record ? 'Edit production plan' : 'New production plan'}
       size="large"
       onClose={close}
@@ -521,7 +524,7 @@ function PlanDialog({
           </Select>
         </Field>
         <Field label="Planned units" required>
-          <Input required type="number" min="1" max="2147483647" name="units" defaultValue={record?.units} />
+          <Input required type="number" min="1" max="2147483647" name="units" value={units} onChange={event=>setUnits(event.target.value)} />
         </Field>
         {needsMold && (
           <Field

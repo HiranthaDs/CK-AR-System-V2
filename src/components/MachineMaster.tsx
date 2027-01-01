@@ -1,8 +1,8 @@
+import { SearchSelect as Select } from './SearchSelect'
 import {
   Plus,
   Eye,
   Pencil,
-  FlaskConical,
   Clock3,
   Wrench,
   CalendarDays,
@@ -13,7 +13,6 @@ import {
 } from 'lucide-react'
 import { clockRange, runningAt, type WorkInterval } from '../lib/workInterval'
 import { money } from '../lib/format'
-import { machineDemo } from '../lib/machineDemo'
 import { useMaster } from '../lib/productionMaster'
 import { flowLabel } from './MachineOutput'
 import { MasterChoice, useOptions, eligible, keyOf } from './ProductionOptions'
@@ -28,7 +27,6 @@ import {
   Card,
   Field,
   Input,
-  Select,
   SectionTitle,
   TableWrap,
   Pagination,
@@ -37,7 +35,7 @@ import {
   Tabs,
   EmptyState,
 } from './UI'
-import { Dialog } from './Dialog'
+import { Review, TransactionDialog as Dialog } from './TransactionDialog'
 import type { InventoryItem } from '../types/api'
 
 import { MachineCommand, type Command } from './MachineCommand'
@@ -100,27 +98,52 @@ export function MachineSelect({
 }) {
   const options = useOptions(company)
   const machines = useMaster<Machine>(company, '/machines')
-  const available = machines.data?.filter(
-    (m) => m.status === 'Active' && m.operational_state !== 'Idle' && eligible(options.data ?? [], m.category, m.kind, conversion)
-      && (!process || m.kind.toLowerCase().includes(({Washing:'wash',Pellet:'pellet','Hopper Dryer':'hopper'} as Record<string,string>)[process]??process.toLowerCase())),
-  ) ?? []
-  const unavailable = !!value && machines.isSuccess && options.isSuccess &&
-    !machines.isFetching && !options.isFetching && !available.some(machine => machine.id === value)
+  const available =
+    machines.data?.filter(
+      (m) =>
+        m.status === 'Active' &&
+        (!m.operational_state || m.operational_state === 'Operational') &&
+        eligible(options.data ?? [], m.category, m.kind, conversion) &&
+        (process !== 'Dryer' || !/hopper/i.test(m.kind)) &&
+        (!process ||
+          m.kind
+            .toLowerCase()
+            .includes(
+              ({ Washing: 'wash', Pellet: 'pellet', 'Hopper Dryer': 'hopper' } as Record<string, string>)[
+                process
+              ] ?? process.toLowerCase(),
+            )),
+    ) ?? []
+  const unavailable =
+    !!value &&
+    machines.isSuccess &&
+    options.isSuccess &&
+    !machines.isFetching &&
+    !options.isFetching &&
+    !available.some((machine) => machine.id === value)
   useEffect(() => {
     if (unavailable) change('')
   }, [unavailable, change])
   const empty = machines.data && options.data && !available.length
   return (
-    <Field label="Machine" required error={machines.error?.message ?? options.error?.message ?? (empty ? undefined : error)}
-      hint={empty ? 'No eligible machines. Start idle machines or check Master → Machines for ' + (conversion ? 'active Conversions machines.' : 'active Production injection molding machines.') : undefined}>
+    <Field
+      label="Machine"
+      required
+      error={machines.error?.message ?? options.error?.message ?? (empty ? undefined : error)}
+      hint={
+        empty
+          ? 'No eligible machines. Start idle machines or check Master → Machines for ' +
+            (conversion ? 'active Conversions machines.' : 'active Production injection molding machines.')
+          : undefined
+      }
+    >
       <Select required value={value} onChange={(e) => change(e.target.value)}>
         <option value="">Select machine</option>
-        {available
-          .map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name} - {m.location}
-            </option>
-          ))}
+        {available.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.name} - {m.location}
+          </option>
+        ))}
       </Select>
     </Field>
   )
@@ -137,8 +160,7 @@ export function ProductPicker({
   select: (item?: InventoryItem) => void
 }) {
   const catalogue = useMaster<InventoryItem>(company, '/products')
-  const products = catalogue.data?.filter((p) => p.is_active && p.product_category) ??
-    []
+  const products = catalogue.data?.filter((p) => p.is_active && p.product_category) ?? []
   const current = products.find((p) => p.id === id)
   const unavailable = !!id && catalogue.isSuccess && !catalogue.isFetching && !current
   useEffect(() => {
@@ -150,8 +172,14 @@ export function ProductPicker({
   const matches = group.filter((p) => p.product_type === (current?.product_type || kind))
   return (
     <>
-      <Field label="Product category" required error={catalogue.error?.message}
-        hint={catalogue.data && !products.length ? 'Add an active product in Master → Products first.' : undefined}>
+      <Field
+        label="Product category"
+        required
+        error={catalogue.error?.message}
+        hint={
+          catalogue.data && !products.length ? 'Add an active product in Master → Products first.' : undefined
+        }
+      >
         <Select
           required
           value={current?.product_category || category}
@@ -168,7 +196,8 @@ export function ProductPicker({
       <Field label="Product type" required>
         <Select
           required
-          disabled={!group.length} value={current?.product_type || kind}
+          disabled={!group.length}
+          value={current?.product_type || kind}
           onChange={(e) => {
             setCategory(current?.product_category || category)
             setKind(e.target.value)
@@ -182,7 +211,8 @@ export function ProductPicker({
       <Field label="Final product name" required error={error}>
         <Select
           required
-          disabled={!matches.length} value={current?.id || ''}
+          disabled={!matches.length}
+          value={current?.id || ''}
           onChange={(e) => select(matches.find((p) => p.id === e.target.value))}
         >
           <option value="">Select product</option>
@@ -198,41 +228,11 @@ export function ProductPicker({
 }
 type Mode = 'Machine' | 'Maintenance' | 'Breakdown' | 'Details'
 type MachineAccess = { company: string; write: boolean; admin: boolean }
-type Demo = ReturnType<typeof machineDemo>
-export function Machines(access: MachineAccess) {
-  const [demo, setDemo] = useState<Demo>()
-  const preview = import.meta.env.DEV && (
-    <Button
-      size="small"
-      variant="secondary"
-      icon={FlaskConical}
-      onClick={() => setDemo(demo ? undefined : machineDemo(Date.now()))}
-    >
-      {demo ? 'Exit sample' : 'Preview 5 machines'}
-    </Button>
-  )
-  return (
-    <MachineContent
-      key={demo ? 'demo' : access.company}
-      {...access}
-      write={!demo && access.write}
-      admin={!demo && access.admin}
-      demo={demo}
-      preview={preview}
-    />
-  )
-}
-function MachineContent({
-  company,
-  write,
-  admin,
-  demo,
-  preview,
-}: MachineAccess & { demo: Demo | undefined; preview: React.ReactNode }) {
+export function Machines({ company, write, admin }: MachineAccess) {
   const cache = useQueryClient()
   const options = useOptions(company)
-  const machines = useMaster<Machine>(company, '/machines', !demo)
-  const services = useMaster<Service>(company, '/machine-events', !demo)
+  const machines = useMaster<Machine>(company, '/machines')
+  const services = useMaster<Service>(company, '/machine-events')
   const [section, setSection] = useState<MachineRecordSection>('Machine List')
   const [category, setCategory] = useState('')
   const [filters, setFilters] = useState<Record<string, string>>({})
@@ -240,21 +240,25 @@ function MachineContent({
   const [dialog, setDialog] = useState<{ mode: Mode; m?: Machine | undefined; e?: Service | undefined }>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const activity = useMaster<Activity>(company, '/machine-activity', !demo)
+  const activity = useMaster<Activity>(company, '/machine-activity')
   const [asOf] = useState(Date.now)
-  const rows = demo?.machines ?? machines.data ?? []
-  const events = demo ? [] : (services.data ?? [])
+  const rows = machines.data ?? []
+  const events = services.data ?? []
   const [command, setCommand] = useState<Command>()
   const [registryStatus, setRegistryStatus] = useState('Active')
-  const m = dialog?.mode === 'Details' ? rows.find(row => row.id === dialog.m?.id) ?? dialog.m : dialog?.m
-  const selected = m && dialog?.mode === 'Details' && write && activity.isSuccess
-    ? summarize(m, activity.data, events, asOf) : undefined
+  const m = dialog?.mode === 'Details' ? (rows.find((row) => row.id === dialog.m?.id) ?? dialog.m) : dialog?.m
+  const selected =
+    m && dialog?.mode === 'Details' && write && activity.isSuccess
+      ? summarize(m, activity.data, events, asOf)
+      : undefined
   const e = dialog?.e
   const mode = dialog?.mode
   const [group, setGroup] = useState('')
   const [kind, setKind] = useState('')
   const [model, setModel] = useState('')
   const [location, setLocation] = useState('')
+  const [service, setService] = useState<Record<string, string>>({})
+  const targetMachine = rows.find((row) => row.id === service.machine_id)
   const [status, setStatus] = useState('')
   const [customName, setCustomName] = useState(false)
   const [typedName, setTypedName] = useState('')
@@ -273,6 +277,13 @@ function MachineContent({
   const suggestedName = kind && kind !== '_' ? kind + ' ' + String(sequence).padStart(2, '0') : ''
   function show(mode: Mode, m?: Machine, e?: Service) {
     setError('')
+    setService({
+      machine_id: m?.id ?? '',
+      started: e?.started?.slice(0, mode === 'Maintenance' ? 10 : 16) ?? '',
+      completed: e?.completed?.slice(0, mode === 'Maintenance' ? 10 : 16) ?? '',
+      cost: String(e?.cost ?? 0),
+      provider: e?.provider ?? '',
+    })
     setCustomName(!!m)
     setTypedName(m?.name || '')
     setGroup(m?.category || '')
@@ -291,6 +302,7 @@ function MachineContent({
           type={type}
           required={required}
           defaultValue={value ?? ''}
+          onChange={(ev) => setService({ ...service, [name]: ev.target.value })}
           min={type === 'number' ? 0 : undefined}
           step={type === 'number' ? '0.01' : undefined}
         />
@@ -402,17 +414,15 @@ function MachineContent({
     .sort((a, b) => b.event.started.localeCompare(a.event.started))
   const total = section === 'Machine List' ? filtered.length : serviceRows.length
   const currentPage = Math.min(registryPage, Math.ceil(total / 20) || 1)
-  if (!demo && (machines.isLoading || services.isLoading))
+  if (machines.isLoading || services.isLoading)
     return (
       <>
-        {preview}
         <LoadingState />
       </>
     )
-  if (!demo && (machines.error || services.error))
+  if (machines.error || services.error)
     return (
       <>
-        {preview}
         <ErrorState
           error={machines.error || services.error}
           onRetry={() => void cache.invalidateQueries({ queryKey: ['master', company] })}
@@ -427,8 +437,6 @@ function MachineContent({
         admin={admin}
         machines={rows}
         services={events}
-        sample={demo?.activity}
-        preview={preview}
         profile={(row) => show('Details', row)}
         add={() => show('Machine')}
         onRecords={(next) => {
@@ -498,7 +506,7 @@ function MachineContent({
                       </thead>
                       <tbody>
                         {filtered.slice((currentPage - 1) * 20, currentPage * 20).map((row) => {
-                          const summary = summarize(row, demo?.activity ?? activity.data ?? [], events, asOf)
+                          const summary = summarize(row, activity.data ?? [], events, asOf)
                           return (
                             <tr key={row.id}>
                               <td data-label="Machine">
@@ -711,45 +719,164 @@ function MachineContent({
         </Card>
       </MachineOperations>
       {command ? (
-        <MachineCommand command={command} company={company} admin={admin} close={() => setCommand(undefined)} />
-      ) : dialog && (
-        <Dialog
-          open
-          size={mode === 'Details' ? 'wide' : mode === 'Machine' ? 'large' : 'medium'}
-          title={
-            mode === 'Details'
-              ? m!.name
-              : mode === 'Machine' && !m
-                ? 'Add New Machine'
-                : ((m && mode === 'Machine') || e ? 'Edit ' : 'Add ') + mode
-          }
-          closeDisabled={busy}
-          onClose={() => setDialog(undefined)}
-        >
-          {mode === 'Details' ? (
-            <>
-              {selected && selected.state !== 'Decommissioned' && (
-                <div className="row-actions mo-profile-actions">
-                  {selected.openBreakdown ? (
-                    <Button onClick={() => show('Breakdown', m, selected.openBreakdown)}>Update breakdown</Button>
-                  ) : selected.state === selected.reported && (
-                    <Button onClick={() => setCommand({ row: selected, mode: 'Change status' })}>Change status</Button>
-                  )}
-                  <Button variant="secondary" onClick={() => setCommand({ row: selected, mode: 'New ticket' })}>New ticket</Button>
-                  <Button variant="secondary" onClick={() => show('Maintenance', m)}>Record service</Button>
-                  <Button variant="secondary" onClick={() => show('Machine', m)}>Edit machine</Button>
+        <MachineCommand
+          command={command}
+          company={company}
+          admin={admin}
+          close={() => setCommand(undefined)}
+        />
+      ) : (
+        dialog && (
+          <Dialog
+            open
+            description={
+              mode === 'Machine'
+                ? 'Register equipment and verify eligibility for production.'
+                : mode === 'Details'
+                  ? 'Machine profile and operating history.'
+                  : 'Record work, service dates and costs in LKR.'
+            }
+            summary={
+              mode === 'Machine' ? (
+                <div aria-label="Machine preview">
+                  <Review
+                    label={group || 'Machine registry'}
+                    value={(customName ? typedName : suggestedName) || 'Machine name'}
+                    rows={[
+                      ['Type', kind || '—'],
+                      ['Model', model || '—'],
+                      ['Location', location || '—'],
+                      ['Registry', registryStatus],
+                      [
+                        'Work eligibility',
+                        !kind || !options.data
+                          ? 'Select a type to check run eligibility.'
+                          : registryStatus !== 'Active' ||
+                              (m?.operational_state && m.operational_state !== 'Operational')
+                            ? 'Unavailable for new work'
+                            : eligible(options.data, group, kind, false)
+                              ? 'Eligible for production runs'
+                              : eligible(options.data, group, kind, true)
+                                ? 'Eligible for conversions'
+                                : 'Maintenance only',
+                      ],
+                    ]}
+                    progress={
+                      [group, kind, location, customName ? typedName : suggestedName].filter(Boolean).length /
+                      4
+                    }
+                  />
                 </div>
-              )}
-              <History
-                sample={demo?.activity}
-                company={company}
-                machine={m!}
-                events={events.filter((row) => row.machine_id === m!.id)}
-              />
-            </>
-          ) : (
-            <div className={mode === 'Machine' ? 'mo-editor' : undefined}>
+              ) : mode === 'Details' ? (
+                <Review
+                  label={m!.kind}
+                  value={m!.name}
+                  rows={[
+                    ['Location', m!.location],
+                    ['Registry', m!.status],
+                    ['Operating state', selected?.state ?? m!.operational_state ?? '—'],
+                    ['Service records', events.filter((x) => x.machine_id === m!.id).length],
+                    ['Next service', nextServices.get(m!.id)?.completed?.slice(0, 10) || '—'],
+                  ]}
+                />
+              ) : (
+                <Review
+                  label={targetMachine?.name || 'Select machine'}
+                  value={money(service.cost)}
+                  rows={[
+                    ['Event', mode],
+                    ['Status', mode === 'Maintenance' ? 'Serviced' : status],
+                    ['Start', service.started?.replace('T', ' ') || '—'],
+                    [
+                      mode === 'Maintenance' ? 'Next service' : 'Completion',
+                      mode === 'Breakdown' && status !== 'Fixed'
+                        ? 'Pending'
+                        : service.completed?.replace('T', ' ') || '—',
+                    ],
+                    ['Provider', service.provider || '—'],
+                  ]}
+                  warning={
+                    (mode === 'Maintenance' || status === 'Fixed') &&
+                    service.completed &&
+                    service.started &&
+                    service.completed < service.started
+                      ? 'Completion must be on or after the start.'
+                      : mode === 'Breakdown' && status !== 'Fixed'
+                        ? 'Open breakdowns prevent new production work.'
+                        : undefined
+                  }
+                />
+              )
+            }
+            footer={
+              mode === 'Details' ? (
+                <Button variant="secondary" onClick={() => setDialog(undefined)}>
+                  Close
+                </Button>
+              ) : (
+                <>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() => setDialog(undefined)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button form="machine-record" type="submit" loading={busy}>
+                    Save {mode}
+                  </Button>
+                </>
+              )
+            }
+            title={
+              mode === 'Details'
+                ? m!.name
+                : mode === 'Machine' && !m
+                  ? 'Add New Machine'
+                  : ((m && mode === 'Machine') || e ? 'Edit ' : 'Add ') + mode
+            }
+            closeDisabled={busy}
+            onClose={() => setDialog(undefined)}
+          >
+            {mode === 'Details' ? (
+              <>
+                {selected && selected.state !== 'Decommissioned' && (
+                  <div className="row-actions mo-profile-actions">
+                    {selected.openBreakdown ? (
+                      <Button onClick={() => show('Breakdown', m, selected.openBreakdown)}>
+                        Update breakdown
+                      </Button>
+                    ) : (
+                      selected.state === selected.reported && (
+                        <Button onClick={() => setCommand({ row: selected, mode: 'Change status' })}>
+                          Change status
+                        </Button>
+                      )
+                    )}
+                    <Button
+                      variant="secondary"
+                      onClick={() => setCommand({ row: selected, mode: 'New ticket' })}
+                    >
+                      New ticket
+                    </Button>
+                    <Button variant="secondary" onClick={() => show('Maintenance', m)}>
+                      Record service
+                    </Button>
+                    <Button variant="secondary" onClick={() => show('Machine', m)}>
+                      Edit machine
+                    </Button>
+                  </div>
+                )}
+                <History
+                  company={company}
+                  machine={m!}
+                  events={events.filter((row) => row.machine_id === m!.id)}
+                />
+              </>
+            ) : (
               <form
+                id="machine-record"
                 className="form-grid form-grid--two"
                 onSubmit={(ev) => {
                   ev.preventDefault()
@@ -793,7 +920,12 @@ function MachineContent({
                         />
                       </Field>
                       {!m && customName && suggestedName && (
-                        <Button type="button" size="small" variant="ghost" onClick={() => setCustomName(false)}>
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="ghost"
+                          onClick={() => setCustomName(false)}
+                        >
                           Use suggested name
                         </Button>
                       )}
@@ -809,7 +941,12 @@ function MachineContent({
                           : undefined
                       }
                     >
-                      <Select required name="status" value={registryStatus} onChange={event => setRegistryStatus(event.target.value)}>
+                      <Select
+                        required
+                        name="status"
+                        value={registryStatus}
+                        onChange={(event) => setRegistryStatus(event.target.value)}
+                      >
                         {['Active', 'Inactive', 'Under Repair'].map((value) => (
                           <option
                             key={value}
@@ -823,7 +960,9 @@ function MachineContent({
                                   ) ||
                                     events.some(
                                       (e) =>
-                                        e.machine_id === m.id && e.kind === 'Breakdown' && e.status !== 'Fixed',
+                                        e.machine_id === m.id &&
+                                        e.kind === 'Breakdown' &&
+                                        e.status !== 'Fixed',
                                     ))
                             }
                           >
@@ -842,7 +981,12 @@ function MachineContent({
                 ) : (
                   <>
                     <Field label="Machine" required>
-                      <Select required name="machine_id" defaultValue={m?.id}>
+                      <Select
+                        required
+                        name="machine_id"
+                        value={service.machine_id}
+                        onChange={(ev) => setService({ ...service, machine_id: ev.target.value })}
+                      >
                         <option value="">Select machine</option>
                         {rows
                           .filter((row) => !m || m.id === row.id)
@@ -897,53 +1041,24 @@ function MachineContent({
                   </>
                 )}
                 {error && <p role="alert">{error}</p>}
-                <Button type="button" variant="secondary" disabled={busy} onClick={() => setDialog(undefined)}>
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={busy}>
-                  Save {mode}
-                </Button>
               </form>
-              {mode === 'Machine' && (
-                <aside className="mo-draft" aria-label="Machine preview">
-                  <small>Machine preview · Unsaved</small>
-                  <strong>{(customName ? typedName : suggestedName) || 'Machine name'}</strong>
-                  <span>{[group, kind, model].filter(Boolean).join(' · ') || 'Choose a category and type'}</span>
-                  <span>{location || 'Location pending'} · {registryStatus}</span>
-                  <small>{!kind || !options.data ? 'Select a type to check run eligibility.'
-                    : registryStatus !== 'Active' || m?.operational_state === 'Idle' ? 'Unavailable for new work'
-                    : eligible(options.data, group, kind, false) ? 'Eligible for production runs'
-                    : eligible(options.data, group, kind, true) ? 'Eligible for conversions'
-                    : 'Maintenance only'}</small>
-                </aside>
-              )}
-            </div>
-          )}
-        </Dialog>
+            )}
+          </Dialog>
+        )
       )}
     </>
   )
 }
-function History({
-  company,
-  machine,
-  events,
-  sample,
-}: {
-  company: string
-  machine: Machine
-  events: Service[]
-  sample: Activity[] | undefined
-}) {
+function History({ company, machine, events }: { company: string; machine: Machine; events: Service[] }) {
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
-  const [point,setPoint] = useState('')
+  const [point, setPoint] = useState('')
   const invalidRange = Boolean(from && to && from > to)
-  const postings = useMaster<Posting>(company, '/machine-postings?machine_id=' + machine.id, !sample)
+  const postings = useMaster<Posting>(company, '/machine-postings?machine_id=' + machine.id)
   const [activity, setActivity] = useState('')
-  const journal = useMaster<Activity>(company, '/machine-activity', !sample)
+  const journal = useMaster<Activity>(company, '/machine-activity')
   const [now] = useState(Date.now)
-  const summary = summarize(machine, sample ?? journal.data ?? [], events, now)
+  const summary = summarize(machine, journal.data ?? [], events, now)
   const timeline = summary.log.filter((a) => {
     if (point) return false
     const date = stamp(a.recorded_at).slice(0, 10)
@@ -956,7 +1071,8 @@ function History({
   })
   const expenses = events.filter(
     (event) =>
-      !point && (!activity || event.kind === activity || (activity === 'Expenses' && Number(event.cost) > 0)) &&
+      !point &&
+      (!activity || event.kind === activity || (activity === 'Expenses' && Number(event.cost) > 0)) &&
       event.started >= from &&
       (!to || event.started.slice(0, 10) <= to),
   )
@@ -964,14 +1080,21 @@ function History({
     (sum, event) => sum + Number(event.cost),
     timeline.reduce((n, a) => n + Number(a.details.cost || 0), 0),
   )
-  const operations = (sample ? [] : postings.data ?? []).filter(row =>
-    row.machine_id === machine.id && (!point || row.status === 'posted') && runningAt(row, point) && (!activity || activity === row.activity) &&
-    row.activity_date >= from && (!to || row.activity_date <= to))
-  const totals = ['Production', 'Conversion'].flatMap(kind => {
-    const posted = operations.filter(row => row.activity === kind && row.status === 'posted')
+  const operations = (postings.data ?? []).filter(
+    (row) =>
+      row.machine_id === machine.id &&
+      (!point || row.status === 'posted') &&
+      runningAt(row, point) &&
+      (!activity || activity === row.activity) &&
+      row.activity_date >= from &&
+      (!to || row.activity_date <= to),
+  )
+  const totals = ['Production', 'Conversion'].flatMap((kind) => {
+    const posted = operations.filter((row) => row.activity === kind && row.status === 'posted')
     if (!posted.length) return []
-    const input = posted.every(row => row.input_kg != null)
-      ? posted.reduce((sum, row) => sum + Number(row.input_kg), 0) : undefined
+    const input = posted.every((row) => row.input_kg != null)
+      ? posted.reduce((sum, row) => sum + Number(row.input_kg), 0)
+      : undefined
     const output = posted.reduce((sum, row) => sum + Number(row.quantity), 0)
     return [kind + ' (' + posted.length + ' posted) · ' + flowLabel(input, output, kind === 'Conversion')]
   })
@@ -997,21 +1120,20 @@ function History({
       event.status,
       'LKR ' + event.cost,
     ]),
-    ...operations
-      .map((row) => [
-        row.activity_date,
-        row.activity,
-        [row.reference_no, row.product, clockRange(row)].filter(Boolean).join(' · '),
-        [row.machine, row.crew || 'Crew unavailable'].join(' · '),
-        '',
-        row.status,
-        flowLabel(row.input_kg, row.quantity, row.activity === 'Conversion'),
-      ]),
+    ...operations.map((row) => [
+      row.activity_date,
+      row.activity,
+      [row.reference_no, row.product, clockRange(row)].filter(Boolean).join(' · '),
+      [row.machine, row.crew || 'Crew unavailable'].join(' · '),
+      '',
+      row.status,
+      flowLabel(row.input_kg, row.quantity, row.activity === 'Conversion'),
+    ]),
   ]
     .sort((a, b) => (b[0] || '').localeCompare(a[0] || ''))
     .filter((row) => (row[0] ?? '') >= from && (!to || (row[0] ?? '').slice(0, 10) <= to))
   const title = [
-    sample ? 'SAMPLE DATA' : company.toUpperCase(),
+    company.toUpperCase(),
     machine.name,
     machine.id,
     new Date().toLocaleDateString('en-GB', { timeZone: 'Asia/Colombo' }),
@@ -1040,7 +1162,15 @@ function History({
     autoTable(doc, {
       startY: 14 + lines.length * 5,
       head: [
-        ['Date', 'Activity', 'Details', 'Provider / machine', 'Next / fixed', 'Status', 'Cost / input and output'],
+        [
+          'Date',
+          'Activity',
+          'Details',
+          'Provider / machine',
+          'Next / fixed',
+          'Status',
+          'Cost / input and output',
+        ],
       ],
       body: rows,
     })
@@ -1074,7 +1204,7 @@ function History({
           </div>
         </div>
         {journal.isLoading && <LoadingState />}
-        {!sample && journal.error && <ErrorState error={journal.error} />}
+        {journal.error && <ErrorState error={journal.error} />}
         <div className="mo-profile-summary">
           <StatCard
             icon={Clock3}
@@ -1119,16 +1249,35 @@ function History({
         />
         <div className="toolbar">
           <Field label="From">
-            <Input type="date" max={to || undefined} value={from} onChange={(ev) => setFrom(ev.target.value)} />
+            <Input
+              type="date"
+              max={to || undefined}
+              value={from}
+              onChange={(ev) => setFrom(ev.target.value)}
+            />
           </Field>
           <Field label="To">
             <Input type="date" min={from || undefined} value={to} onChange={(ev) => setTo(ev.target.value)} />
           </Field>
-          <Field className="mo-local-time" label="Run at (Colombo)" hint="Filters timed runs only. Quantities cover the full batch.">
-            <Input type="datetime-local" value={point} onChange={ev=>setPoint(ev.target.value)} />
+          <Field
+            className="mo-local-time"
+            label="Run at (Colombo)"
+            hint="Filters timed runs only. Quantities cover the full batch."
+          >
+            <Input type="datetime-local" value={point} onChange={(ev) => setPoint(ev.target.value)} />
           </Field>
           {(from || to || point) && (
-            <Button size="small" variant="ghost" onClick={() => { setFrom(''); setTo(''); setPoint('') }}>Reset dates</Button>
+            <Button
+              size="small"
+              variant="ghost"
+              onClick={() => {
+                setFrom('')
+                setTo('')
+                setPoint('')
+              }}
+            >
+              Reset dates
+            </Button>
           )}
         </div>
         {invalidRange ? (
@@ -1136,8 +1285,12 @@ function History({
         ) : (
           <>
             {!point && <p>Filtered expenses · {money(total)}</p>}
-            {totals.map(text => <p key={text}><strong>{text}</strong></p>)}
-            {!sample && postings.error?.message}
+            {totals.map((text) => (
+              <p key={text}>
+                <strong>{text}</strong>
+              </p>
+            ))}
+            {postings.error?.message}
             {timeline
               .filter((a) => a.details.document)
               .map((a) => (
@@ -1147,7 +1300,7 @@ function History({
                   </a>
                 </p>
               ))}
-            {(sample || (postings.data && journal.data)) && (
+            {postings.data && journal.data && (
               <div className="row-actions">
                 <Button icon={Download} onClick={() => void report(false)}>
                   Download PDF

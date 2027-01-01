@@ -1,6 +1,9 @@
+import { SearchSelect as Select } from '../components/SearchSelect'
+import './erpV2.css'
+import { ProductionCenter, type CenterTarget } from '../components/ProductionCenter'
 import { productionHours, splitKilograms } from '../lib/productionInputs'
 import { MoldMaster, ProductionPlans } from '../components/Molds'
-import { FactoryMaster, FactoryPanel } from '../components/Factory'
+import { FactoryMaster, FactoryPanel, RateMethods } from '../components/Factory'
 import './inventory.css'
 import { allocationError } from '../../shared/conversionAllocations.js'
 import { useFactory, useMaster } from '../lib/productionMaster'
@@ -19,7 +22,7 @@ import {
   AlertTriangle,
   Boxes,
   CalendarDays,
-  ChevronDown, ChevronRight,
+  ChevronDown,
   CircleHelp,
   Factory,
   Gauge,
@@ -29,7 +32,6 @@ import {
   Plus,
   Recycle,
   RotateCcw,
-  Scale,
   Trash2,
   Wrench,
 } from 'lucide-react'
@@ -40,7 +42,7 @@ import { autoChipStockNameForConversion, conversionTypeForBulkMaterial } from '.
 import { localIsoDate, money, numberValue, quantity, recordValue, shortDate, titleCase } from '../lib/format'
 import type { BulkRmRate, Conversion, ConversionType, Employee, InventoryItem, InventoryPosition, MutationReceipt, Page, PieceworkRate, ProductionRun, ProductionSummary, RawMaterialPurchase } from '../types/api'
 import { useToast } from '../components/Toast'
-import { ConfirmDialog, Dialog } from '../components/Dialog'
+import { ConfirmDialog, Review, TransactionDialog as Dialog } from '../components/TransactionDialog'
 import { RemoteSelect } from '../components/RemoteSelect'
 import { ConversionTypeDialog, PieceworkRateDialog } from '../components/ConversionSetupDialogs'
 import { ActionMenu } from '../components/ActionMenu'
@@ -60,7 +62,6 @@ import {
   Pagination,
   SearchBox,
   SectionTitle,
-  Select,
   StatCard,
   TableWrap,
   Tabs,
@@ -181,7 +182,7 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
   const queryClient = useQueryClient()
   const factory = useFactory(company)
   const staged = factory.data?.some(x=>x.kind==='Workflow')
-  const [bulkTab,setBulkTab]=useState<'Purchases'|'Sorting'|'Waste sales'>('Purchases')
+  const [bulkTab,setBulkTab]=useState<'Purchases'|'Sorting'|'Waste sales'>(initial==='sorting'?'Sorting':'Purchases')
   const masterTabs=['Products','Machines','Molds','RM types','Waste categories','Bulk RM rates','Rate master','Master Settings'] as const
   const [master, setMaster] = useState<typeof masterTabs[number]>(initial==='machines'?'Machines':'Products')
   const [moldProduct, setMoldProduct] = useState('')
@@ -192,8 +193,10 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
   }
   const [category, setCategory] = useState('')
   const [active, setActive] = useState('')
-  const [tab, setTab] = useState<ProductionTab>(initial==='plans'||initial==='stores'||initial==='qc'||initial==='runs'||initial==='conversions'||initial==='purchases'?initial:initial==='machines'?'products':'dashboard')
+  const [tab, setTab] = useState<ProductionTab>(initial==='sorting'?'purchases':initial==='plans'||initial==='stores'||initial==='qc'||initial==='runs'||initial==='conversions'||initial==='purchases'?initial:initial==='machines'?'products':'dashboard')
+  const [launch,setLaunch]=useState<{stage:string;source:string;rm:string}>()
   function changeSection(value: ProductionTab) {
+    setLaunch(undefined)
     setTab(value)
     setPage(1)
     setSearch('')
@@ -393,13 +396,33 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
   const openBulkRate = (record?: BulkRmRate) => { setEditingBulkRate(record ?? null); setBulkRateOpen(true) }
   const openConversion = (record?: Conversion) => { setEditingConversion(record ?? null); setConversionOpen(true) }
   const openRate = (record?: PieceworkRate) => { setEditingRate(record ?? null); setRateOpen(true) }
-  const openRun = (record?: ProductionRun, product?: InventoryItem) => { if(staged){setProductionProduct(product??null);changeSection('runs');return} setEditingRun(record ?? null); setProductionProduct(product ?? null); setRunOpen(true) }
+  const openRun = (record?: ProductionRun, product?: InventoryItem) => { if(staged){setProductionProduct(product??null);changeSection('runs');setLaunch({stage:'run',source:'',rm:''});return} setEditingRun(record ?? null); setProductionProduct(product ?? null); setRunOpen(true) }
 
+  function openCenter(target:CenterTarget, source='', rm='') {
+    if (target==='machines') { setMaster('Machines'); changeSection('products'); return }
+    if (target==='orders'||target==='shortages'||target==='packing'||target==='pellets') {
+      window.location.assign((target==='packing'||target==='pellets'?'inventory':'sales')+'?tab='+target)
+      return
+    }
+    if(target==='qc') { changeSection('qc');return }
+    if(target==='stores'||target==='Damaged'){
+      changeSection('stores')
+      setLaunch({stage:'',source:target==='Damaged'?'Damaged':source,rm})
+      return
+    }
+    if(target==='run') setProductionProduct(null)
+    if(target==='Sorting') setBulkTab('Sorting')
+    changeSection(target==='Sorting'?'purchases':target==='run'?'runs':'conversions')
+    if(staged) setLaunch({stage:target,source,rm})
+  }
   const inMaster = tab === 'products'
   const machineView = tab === 'products' && master === 'Machines'
   return (
-    <div className={inMaster ? 'page-stack production-master' : 'page-stack'}>
-      {inMaster ? <PageHeader title="Production & conversion" description="Manage products, machines, molds and production settings." /> : <PageHeader eyebrow="Manufacturing operations" title="Production & conversion" description="Control the finished-product master, material procurement, conversion labor, piecework rates, and production." actions={production && <div className="row-actions"><Button variant="secondary" icon={Boxes} onClick={() => { setEditingProduct(null); setProductOpen(true) }}>Add New Product</Button>{tab !== 'runs' && <Button icon={Plus} onClick={() => openRun()}>Record production</Button>}</div>} />}
+    <div className={"erp-v2 "+(inMaster ? 'page-stack production-master' : tab==='dashboard'?'page-stack production-center':'page-stack')}>
+       {tab==='dashboard' ? <PageHeader title="Production Command Center" description="Material flow, work queues and dispatch readiness." actions={<div className="row-actions">
+        {inventory&&<Button variant="secondary" icon={Plus} onClick={()=>openPurchase()}>Purchase RM</Button>}
+        {production&&<Button icon={Plus} onClick={()=>staged ? openCenter('run') : staged===false ? openRun() : changeSection('runs')}>Record production</Button>}
+      </div>}/> : inMaster ? <PageHeader title="Production & conversion" description="Manage products, machines, molds and production settings." /> : <PageHeader title={tab==='qc'?'Quality Control':tab==='stores'?'Material stores':tab==='plans'?'Production plan':'Production & conversion'} description={{purchases:'Bulk RM procurement, sorting and recoverable waste.',conversions:'Select a process, source stock, machine and effective worker rates.',runs:'Use hopper-dried chips or available loose pellets for final products.',stores:'Inventory by processing stage and RM type.',plans:'Schedule machines and molds for production.',qc:'Inspect partial batches, approve goods and route rejects to recycling.'}[tab]} />}
       <Tabs value={tab} onChange={changeSection} ariaLabel="Production sections" items={[
         { value: 'dashboard', label: 'Dashboard', icon: Gauge },
         { value: 'purchases', label: 'Bulk RM', icon: PackagePlus },
@@ -411,7 +434,8 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
         { value: 'products', label: 'Master', icon: Boxes },
       ]} />
 
-      {tab === 'dashboard' ? summaryQuery.isLoading ? <LoadingState label="Calculating manufacturing position…" /> : summaryQuery.isError ? <ErrorState error={summaryQuery.error} onRetry={() => void summaryQuery.refetch()} /> : summaryQuery.data ? <ProductionDashboard summary={summaryQuery.data} navigate={changeSection} /> : null : null}
+      {tab==='dashboard'&&<ProductionCenter key={company} company={company} staged={staged} permissions={permissions} open={openCenter} output={summaryQuery.data?numberValue(summaryQuery.data.today_output_quantity):undefined}/>}
+      {tab === 'dashboard' ? summaryQuery.isLoading ? <LoadingState label="Calculating manufacturing position…" /> : summaryQuery.isError ? <ErrorState error={summaryQuery.error} onRetry={() => void summaryQuery.refetch()} /> : summaryQuery.data ? <ProductionDashboard summary={summaryQuery.data} /> : null : null}
       {inMaster && <>
         <header className="attendance-heading">
           <h2>Master</h2>
@@ -445,13 +469,14 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
       </>}
       {tab === 'products' && master === 'Products' ? <ProductList onMold={addMold} canWrite={production} query={productsQuery} hasFilters={hasFilters} page={page} setPage={setPage} onAdd={() => { setEditingProduct(null); setProductOpen(true) }} onEdit={(product) => { setEditingProduct(product); setProductOpen(true) }} onDelete={setDeletingProduct} onProduce={(product) => openRun(undefined, product)} /> : null}
       {inMaster && (master==='RM types'||master==='Waste categories') && <FactoryMaster key={master+company} company={company} kind={master==='RM types'?'RM':'Waste'} write={production} admin={permissions.includes('system.admin')}/>}
+      {inMaster&&master==='Rate master'&&permissions.includes('system.admin')&&<RateMethods company={company} rates={ratesQuery.data?.items??[]}/>}
       {inMaster&&master==='Rate master'&&rates&&<Button onClick={()=>setConversionTypeOpen(true)}>Add conversion type</Button>}
       {tab==='purchases'&&<MasterNavigation label="Bulk RM" value={bulkTab} items={['Purchases','Sorting','Waste sales'] as const} onChange={setBulkTab}/>}
-      {tab==='purchases'&&bulkTab!=='Purchases'&&<FactoryPanel company={company} key={bulkTab+company} readSales={permissions.includes('sales.read')||permissions.includes('system.admin')} area={bulkTab==='Sorting'?'sort':'waste'} write={bulkTab==='Sorting'?production:permissions.includes('sales.write')||permissions.includes('system.admin')}/>}
-      {(tab==='stores'||tab==='qc'||tab==='dashboard')&&<FactoryPanel company={company} key={company+tab} area={tab==='dashboard'?'summary':tab} write={production}/>}
+      {tab==='purchases'&&bulkTab!=='Purchases'&&<FactoryPanel company={company} key={bulkTab+company} launch={launch} readSales={permissions.includes('sales.read')||permissions.includes('system.admin')} area={bulkTab==='Sorting'?'sort':'waste'} write={bulkTab==='Sorting'?production:permissions.includes('sales.write')||permissions.includes('system.admin')}/>}
+      {(tab==='stores'||tab==='qc')&&<FactoryPanel company={company} key={company+tab} canPack={inventory} canSell={permissions.includes('sales.write')||permissions.includes('system.admin')} area={tab} launch={launch} write={production}/>}
       {(tab==='runs'||tab==='conversions')&&factory.isError&&<ErrorState error={factory.error} onRetry={()=>void factory.refetch()}/>}
       {(tab==='runs'||tab==='conversions')&&staged===false&&permissions.includes('system.admin')&&<small>Using the original workflow. Configure staged production under Master → RM types.</small>}
-      {staged&&(tab==='runs'||tab==='conversions')&&<FactoryPanel company={company} key={company+tab} area={tab==='runs'?'run':'process'} write={tab==='runs'?production:inventory} initialProduct={productionProduct}/>}
+      {(tab==='runs'||tab==='conversions')&&<FactoryPanel canProcess={inventory} company={company} key={company+tab} launch={launch} area={tab==='runs'?'run':'process'} write={tab==='runs'?production:inventory} initialProduct={productionProduct}/>}
       {tab === 'purchases' && bulkTab==='Purchases' ? <PurchaseList canWrite={inventory} query={purchasesQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openPurchase()} onAddRate={() => openBulkRate()} onEdit={openPurchase} onInvoice={(record) => setInvoicePurchaseId(record.id)} onReverse={(record) => setReverseTarget({ type: 'rm-purchases', id: record.id, reference: record.invoice_no ?? record.reference_no ?? record.id })} /> : null}
       {tab === 'products' && master === 'Bulk RM rates' ? <BulkRateList canWrite={inventory} query={bulkRatesQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openBulkRate()} onEdit={openBulkRate} onDeactivate={setDeactivatingBulkRate} /> : null}
       {(tab === 'conversions' || tab === 'runs') && <MachineOutput company={company} year={year} conversion={tab === 'conversions'} />}
@@ -474,24 +499,12 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
   )
 }
 
-function ProductionDashboard({ summary, navigate }: { summary: ProductionSummary; navigate: (tab: ProductionTab) => void }) {
+function ProductionDashboard({ summary }: { summary: ProductionSummary }) {
   const chart = summary.recent_daily.map((row) => ({
     date: row.production_date.slice(5),
     output: numberValue(row.output_quantity),
   }))
   return <div className="page-stack">
-    <div className="stats-grid stats-grid--four">
-      <StatCard label="Today's output" value={`${quantity(summary.today_output_quantity)} units`} hint={`${summary.today_runs} posted runs`} icon={Factory} tone="green" />
-      <StatCard label="Today's chip input" value={`${quantity(summary.today_input_kg)} kg`} icon={Scale} tone="blue" />
-      <StatCard label="Month production" value={`${quantity(summary.month_output_quantity)} units`} hint={`${summary.month_runs} posted runs`} icon={CalendarDays} tone="purple" />
-      <StatCard label="Live material value" value={money(numberValue(summary.bulk_value) + numberValue(summary.chip_value))} icon={Boxes} tone="amber" />
-    </div>
-    <nav className="stock-flow" aria-label="Production workflow">
-      <button onClick={() => navigate('purchases')}><small>01 · Receive</small><strong>Bulk RM</strong><ChevronRight size={17} /></button>
-      <button onClick={() => navigate('conversions')}><small>02 · Bulk to chips</small><strong>Conversions</strong><ChevronRight size={17} /></button>
-      <button onClick={() => navigate('runs')}><small>03 · Chips to products</small><strong>Production runs</strong><ChevronRight size={17} /></button>
-      <button onClick={() => navigate('products')}><small>Products & machines</small><strong>Master</strong><ChevronRight size={17} /></button>
-    </nav>
     <div className="dashboard-grid">
       <Card className="chart-card"><SectionTitle title="Recent production" description="Finished units by production date" />{chart.length ? <div className="chart-frame"><ResponsiveContainer width="100%" height="100%"><BarChart data={chart}><CartesianGrid vertical={false} strokeDasharray="3 3" /><XAxis dataKey="date" /><YAxis /><Tooltip /><Bar dataKey="output" name="Output" fill="#2563eb" radius={[6, 6, 0, 0]} /></BarChart></ResponsiveContainer></div> : <EmptyState message="Production trends appear after runs are posted." />}</Card>
       <Card><SectionTitle title="Current pipeline" description="Database-calculated totals across the complete catalogue" /><dl className="metric-list"><div><dt>Bulk materials</dt><dd>{summary.bulk_item_count}</dd></div><div><dt>Bulk value</dt><dd>{money(summary.bulk_value)}</dd></div><div><dt>Chip materials</dt><dd>{summary.chip_item_count}</dd></div><div><dt>Chip value</dt><dd>{money(summary.chip_value)}</dd></div></dl></Card>
@@ -679,7 +692,7 @@ function ConversionDialog({ company, open, record, mutation, onClose }: { compan
   })
   if (addingType) return <ConversionTypeDialog open record={null} onCreated={item=>chooseType(item.id,item)} onClose={()=>setAddingType(false)}/>
   return (
-    <Dialog open={open} onClose={onClose} title={record ? 'Correct bulk-to-chip conversion' : 'Post bulk-to-chip conversion'} description={record ? 'The original record and its accounting trail remain intact as a reversal; this saves a linked corrected replacement.' : 'Choose saved setup values for fast entry, or select Manual to type one-off data.'} size="wide" closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={onClose} disabled={mutation.isPending}>Cancel</Button><Button icon={Recycle} loading={mutation.isPending} onClick={() => void submit()}>{record ? 'Save correction' : 'Post conversion & earnings'}</Button></>}>
+    <Dialog summary={<Review label="Chip output" value={quantity(watched.output_kg,6)+' kg'} rows={[[ 'Input',quantity(watched.input_kg,6)+' kg'],['Waste / gain',quantity(waste,6)+' kg'],['After posting',availableInputKg!=null?quantity(availableInputKg-numberValue(watched.input_kg),6)+' kg':'—'],['Labor allocation',money(labor)],['Overhead',money(watched.overhead_cost)]]} progress={numberValue(watched.output_kg)/numberValue(watched.input_kg)} warning={waste<0?'Review output greater than input.':undefined}/>} open={open} onClose={onClose} title={record ? 'Correct bulk-to-chip conversion' : 'Post bulk-to-chip conversion'} description={record ? 'The original record and its accounting trail remain intact as a reversal; this saves a linked corrected replacement.' : 'Choose saved setup values for fast entry, or select Manual to type one-off data.'} size="wide" closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={onClose} disabled={mutation.isPending}>Cancel</Button><Button icon={Recycle} loading={mutation.isPending} onClick={() => void submit()}>{record ? 'Save correction' : 'Post conversion & earnings'}</Button></>}>
       <form className="form-stack" onSubmit={(event) => void submit(event)}>
         <div className="form-grid form-grid--three">
           <RemoteSelect<InventoryPosition>
@@ -720,7 +733,7 @@ function ConversionDialog({ company, open, record, mutation, onClose }: { compan
           <Field label="End time" hint="Earlier end means next day. Leave both blank if unknown." error={form.formState.errors.end_time?.message}><Input type="time" {...form.register('end_time')} /></Field>
           <OverheadCostField inputId="conversion-overhead-cost"><Input id="conversion-overhead-cost" type="number" min="0" step="0.01" {...form.register('overhead_cost')} /></OverheadCostField>
           <div className="calculated-field"><span>Waste / gain</span><strong className={waste < 0 ? 'text-danger' : ''}>{quantity(waste)} kg</strong><small>Maximum output: {quantity(numberValue(watched.input_kg) * 1.02)} kg</small></div>
-          <div className="calculated-field"><span>Labor allocation</span><strong>{money(labor)}</strong><small>{sameTask ? quantity(assigned,6)+' / '+quantity(watched.input_kg,6)+' kg assigned' : 'Each task has its own allocation'}</small></div>
+          <div className="calculated-field"><span>Labor allocation</span><small>{sameTask ? quantity(assigned,6)+' / '+quantity(watched.input_kg,6)+' kg assigned' : 'Each task has its own allocation'}</small></div>
         </div>
         <div className="setup-guidance-list">
           {(typesQuery.isError || ratesQuery.isError) ? <SetupGuidance tone="warning" title="Some saved setup values are unavailable">Manual type, task, and rate entry remains available. Saved selections will return after the database request succeeds.</SetupGuidance> : null}
@@ -785,7 +798,7 @@ function ProductionDialog({ company, open, record, initialProduct, mutation, onC
     mutation.mutate({ ...(values.id ? { id: values.id } : {}), body: { ...(values.reference_no ? { reference_no: values.reference_no } : {}), production_date: values.production_date, shift: values.shift || null, machine_id: values.machine_id, ...(values.start_time ? {start_time: values.start_time, end_time: values.end_time} : {}), product_category: values.product_category, operator_employee_id: values.operator_employee_id, chip_item_id: values.chip_item_id, ...(values.finished_item_id ? { finished_item_id: values.finished_item_id } : {}), finished_item_name: values.finished_item_name, product_type: values.product_type, selling_price: values.selling_price, input_kg: values.input_kg, output_quantity: values.output_quantity, working_hours: values.working_hours, overhead_cost: values.overhead_cost, notes: values.notes || null } })
   })
   return (
-    <Dialog open={open} onClose={onClose} title={record ? 'Correct production run' : 'Record production run'} description="Existing effects are released and reposted atomically when correcting a run." size="large" closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button icon={Factory} loading={mutation.isPending} onClick={() => void submit()}>Save production</Button></>}>
+    <Dialog summary={<Review label={watched.finished_item_name||'Finished output'} value={quantity(watched.output_quantity)+' units'} rows={[['Input',quantity(watched.input_kg,6)+' kg'],['Chip balance',chipAvailable!=null ? quantity(chipAvailable-numberValue(watched.input_kg),6)+' kg':'—'],['Estimated total cost',money(estimatedTotal)],['Estimated unit cost',numberValue(watched.output_quantity)?money(estimatedTotal/numberValue(watched.output_quantity)):'—']]} progress={chipAvailable?numberValue(watched.input_kg)/chipAvailable:undefined} warning={chipAvailable!=null&&numberValue(watched.input_kg)>chipAvailable?'Input exceeds available stock.':undefined}/>} open={open} onClose={onClose} title={record ? 'Correct production run' : 'Record production run'} description="Existing effects are released and reposted atomically when correcting a run." size="large" closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button icon={Factory} loading={mutation.isPending} onClick={() => void submit()}>Save production</Button></>}>
       <form className="form-grid form-grid--three" onSubmit={(event) => void submit(event)}>
         <h3 className="field--span-3">Production information</h3>
         <Field label="Production date" required><Input type="date" {...form.register('production_date')} /></Field>
@@ -816,8 +829,6 @@ function ProductionDialog({ company, open, record, initialProduct, mutation, onC
           includeOption={item => !!record || item.item_name?.trim().toLowerCase() !== 'auto abs chip' || numberValue(item.quantity_on_hand) !== 0} value={form.watch('chip_item_id')} onChange={(value) => form.setValue('chip_item_id', value, { shouldValidate: true })} onSelectItem={(item) => { setSelectedChip(item); if (item) form.setValue('input_kg', record?.chip_item_id === item.item_id ? numberValue(record.input_kg) : numberValue(item.quantity_on_hand), { shouldValidate: true }) }} optionValue={(item) => item.item_id} optionLabel={(item) => `${item.item_name} • ${quantity(item.quantity_on_hand)} kg available`} required error={form.formState.errors.chip_item_id?.message} selectedLabel={record?.chip_item?.name} />
         <Field label="Chip input (kg)" required error={form.formState.errors.input_kg?.message} hint={chipAvailable != null ? `${quantity(chipAvailable, 6)} kg available for this entry.` : undefined}><Input type="number" min="0.000001" max={chipAvailable} step="0.000001" {...form.register('input_kg')} /></Field>
         <Field label="Output quantity" required error={form.formState.errors.output_quantity?.message}><Input type="number" min="0.000001" step="0.000001" {...form.register('output_quantity')} /></Field>
-        <div className="calculated-field"><span>Estimated total cost</span><strong>{money(estimatedTotal)}</strong><small>Final weighted cost is server-calculated</small></div>
-        <div className="calculated-field"><span>Estimated unit cost</span><strong>{money(numberValue(watched.output_quantity) ? estimatedTotal / numberValue(watched.output_quantity) : 0)}</strong><small>Material + overhead</small></div>
         <Field label="Notes" className="field--span-3"><Textarea rows={2} {...form.register('notes')} /></Field>
       </form>
     </Dialog>

@@ -536,17 +536,6 @@
   }
 }
 .mo-profile-actions { margin-bottom: 16px; flex-wrap: wrap; }
-.mo-editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 27%); gap: 18px; align-items: start; }
-.mo-draft {
-  display: grid; gap: 9px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius);
-  font-size: .86rem; background: #f4f8ff; color: var(--muted); overflow-wrap: anywhere;
-}
-.mo-draft strong { color: var(--ink); font-size: 1.05rem; }
-.mo-draft small { color: var(--primary); font-weight: 700; }
-@media (max-width: 800px) {
-  .mo-editor { grid-template-columns: minmax(0, 1fr); }
-  .mo-draft { grid-row: 1; padding: 12px; gap: 4px; }
-}
 @media (max-width: 500px) {
   .row-actions.mo-profile-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
   .mo-profile-actions .button { white-space: normal; padding-inline: 6px; }

@@ -1,6 +1,9 @@
-import {FactoryPanel} from '../components/Factory'
+import './erpV2.css'
+import { MaterialStores } from '../components/MaterialStores'
+import { PackingEntry } from '../components/Factory'
+import { type FactoryLabel, useMaster } from '../lib/productionMaster'
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query'
-import { Fragment, useState } from 'react'
+import { Fragment, useState, useId } from 'react'
 import {
   AlertTriangle,
   Boxes,
@@ -12,10 +15,10 @@ import {
   PackageX,
   LayoutDashboard,
   RefreshCw,
-  ChevronRight,
 } from 'lucide-react'
-import { Packing } from '../components/Fulfilment'
-import { Dialog } from '../components/Dialog'
+import { Packing, Change, type Product } from '../components/Fulfilment'
+import { TransactionDialog, Review } from '../components/TransactionDialog'
+import { SearchSelect } from '../components/SearchSelect'
 import { api } from '../lib/api'
 import { money, numberValue as n, quantity, shortDate, titleCase } from '../lib/format'
 import type { InventoryPosition, Numeric } from '../types/api'
@@ -33,7 +36,6 @@ import {
   Pagination,
   SearchBox,
   SectionTitle,
-  Select,
   StatCard,
   TableWrap,
   Tabs,
@@ -41,8 +43,18 @@ import {
 import './inventory.css'
 
 type Stage = InventoryPosition['stage']
-type Tab = Stage | 'pellets' | 'packing' | 'overview' | 'movements' | 'report'
-type Stock = InventoryPosition & { minimum?: Numeric; catalogue_company?: string | null }
+type Tab = Stage | 'catalogue' | 'pellets' | 'packing' | 'overview' | 'movements' | 'report'
+type Stock = InventoryPosition & {
+  product_category?: string
+  packed?: Numeric
+  unpacked?: Numeric
+  reserved?: Numeric
+  ready?: Numeric
+  unclassified?: Numeric
+  verified?: boolean
+  minimum?: Numeric
+  catalogue_company?: string | null
+}
 type Company = { company_id: string; code: string; permission_codes: string[] }
 type Row = { item: Stock; owners: Map<string, Stock> }
 type Movement = {
@@ -64,7 +76,7 @@ type Movement = {
   operator_name: string | null
 }
 const stages: Stage[] = ['bulk', 'chip', 'finished']
-const labels = { bulk: 'Bulk materials', chip: 'Chips', finished: 'Finished products' }
+const labels = { pellets: 'Pellets', bulk: 'Bulk materials', chip: 'Chips', finished: 'Finished products' }
 const qty = (value: unknown) => quantity(value, 6)
 const pageSize = 25
 const allowed = (c: Company, permission: string) =>
@@ -150,44 +162,118 @@ function Exports({
   )
 }
 
-function Minimum({ item, company }: { item: Stock; company: Company }) {
+function StockProfile({
+  row,
+  companies,
+  write,
+  close,
+}: {
+  row: Row
+  companies: Company[]
+  write: boolean
+  close: () => void
+}) {
+  const form = useId()
+  const item = row.item
   const cache = useQueryClient()
   const [value, setValue] = useState(String(item.minimum ?? 0))
   const save = useMutation({
     mutationFn: () => api.post('/inventory/minimum', { item_id: item.item_id, minimum: Number(value) }),
     onSuccess: () => cache.invalidateQueries({ queryKey: ['inventory'] }),
   })
+  const minimum = Number(value)
+  const company = companies[0]!
+  const total = [...row.owners.values()].reduce((sum, r) => sum + n(r.inventory_value), 0)
   return (
-    <form
-      className="toolbar"
-      onSubmit={(e) => {
-        e.preventDefault()
-        save.mutate()
-      }}
-    >
-      <Field
-        label={company.code + ' minimum (' + item.unit + ')'}
-        hint="0 disables low-stock alerts for this item."
-      >
-        <Input
-          type="number"
-          min="0"
-          max="99999999999999"
-          step="0.000001"
-          required
-          value={value}
-          onChange={(e) => {
-            save.reset()
-            setValue(e.target.value)
-          }}
+    <TransactionDialog
+      open
+      title={item.item_name}
+      description={[item.sku, titleCase(item.stage), item.unit].filter(Boolean).join(' · ')}
+      onClose={close}
+      closeDisabled={save.isPending}
+      summary={
+        <Review
+          label="Stock value"
+          value={money(total)}
+          rows={[
+            ['Physical stock', qty(item.shared_quantity_on_hand)],
+            ...companies.flatMap((c) => {
+              const stock = row.owners.get(c.company_id)
+              if (!stock) return []
+              const fields: [string, string][] = [
+                [c.code + ' stock', qty(stock.quantity_on_hand)],
+                [c.code + ' average unit cost', money(stock.average_unit_cost)],
+                [c.code + ' minimum', qty(stock.minimum)],
+              ]
+              if (stock.stage === 'finished' && stock.packed != null)
+                fields.push(
+                  [c.code + ' packed', qty(stock.packed)],
+                  [c.code + ' unpacked', qty(stock.unpacked)],
+                  [c.code + ' reserved', qty(stock.reserved)],
+                  [c.code + ' ready', qty(stock.ready)],
+                )
+              return fields
+            }),
+            ...(item.stage === 'finished'
+              ? [['Selling price', money(item.selling_price)] as [string, string]]
+              : []),
+          ]}
+          progress={write && minimum > 0 ? n(item.quantity_on_hand) / minimum : undefined}
+          warning={
+            write && minimum > n(item.quantity_on_hand)
+              ? 'Short of the proposed minimum by ' +
+                qty(minimum - n(item.quantity_on_hand)) +
+                ' ' +
+                item.unit
+              : undefined
+          }
         />
-      </Field>
-      <Button type="submit" loading={save.isPending} disabled={Number(value) === n(item.minimum)}>
-        Save minimum
-      </Button>
-      {save.isSuccess && <small role="status">Minimum saved</small>}
-      {save.error && <small role="alert">{save.error.message}</small>}
-    </form>
+      }
+      footer={
+        <>
+          <Button variant="secondary" disabled={save.isPending} onClick={close}>
+            Done
+          </Button>
+          {write && (
+            <Button form={form} type="submit" disabled={minimum === n(item.minimum)} loading={save.isPending}>
+              Save minimum
+            </Button>
+          )}
+        </>
+      }
+    >
+      {write && (
+        <form
+          className="stock-threshold"
+          id={form}
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!save.isPending) save.mutate()
+          }}
+        >
+          <Field
+            label={company.code + ' minimum (' + item.unit + ')'}
+            hint="Set to zero to disable low-stock alerts."
+          >
+            <Input
+              type="number"
+              required
+              min={0}
+              max="99999999999999"
+              step="0.000001"
+              value={value}
+              onChange={(e) => {
+                save.reset()
+                setValue(e.target.value)
+              }}
+            />
+          </Field>
+          {save.isSuccess && <small role="status">Minimum saved</small>}
+          {save.error && <small role="alert">{save.error.message}</small>}
+        </form>
+      )}
+      <Ledger companies={companies} item={item} />
+    </TransactionDialog>
   )
 }
 
@@ -394,7 +480,7 @@ function Ledger({ companies, item }: { companies: Company[]; item?: Stock }) {
   )
 }
 
-export function InventoryPage({initial}: {initial?:string|null}) {
+export function InventoryPage({ initial }: { initial?: string | null }) {
   const { me } = useAppContext()
   const active = {
     company_id: me.active_company_id,
@@ -406,8 +492,18 @@ export function InventoryPage({initial}: {initial?:string|null}) {
     ...(me.companies ?? []).filter((c) => c.company_id !== active.company_id && allowed(c, 'inventory.read')),
   ]
   const [scope, setScope] = useState(active.company_id)
-  const [tab, setTab] = useState<Tab>(initial==='packing'||initial==='finished'||initial==='bulk'||initial==='chip'||initial==='pellets'?initial:'overview')
+  const [tab, setTab] = useState<Tab>(
+    initial === 'packing' ||
+      initial === 'finished' ||
+      initial === 'bulk' ||
+      initial === 'chip' ||
+      initial === 'pellets'
+      ? initial
+      : 'overview',
+  )
   const [filter, setFilter] = useState('')
+  const [category, setCategory] = useState('')
+  const [productType, setProductType] = useState('')
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
   const [detail, setDetail] = useState('')
@@ -441,14 +537,28 @@ export function InventoryPage({initial}: {initial?:string|null}) {
   const change = (next: Tab, stock = '') => {
     setTab(next)
     setFilter(stock)
+    setCategory('')
+    setProductType('')
     setSearch('')
     setPage(1)
   }
+  const finished = group('finished')
+  const categories = [...new Set(finished.map((r) => r.item.product_category).filter(Boolean))].sort()
+  const types = [
+    ...new Set(
+      finished
+        .filter((r) => !category || r.item.product_category === category)
+        .map((r) => r.item.product_type)
+        .filter(Boolean),
+    ),
+  ].sort()
   const results = rows.filter(
     (r) =>
-      (tab === 'overview' || tab === 'report' || r.item.stage === tab) &&
+      (!category || r.item.product_category === category) &&
+      (!productType || r.item.product_type === productType) &&
+      (tab === 'overview' || tab === 'catalogue' || tab === 'report' || r.item.stage === tab) &&
       (!filter || (filter === 'in' ? !out(r) : filter === 'out' ? out(r) : warning(r))) &&
-      [r.item.item_name, r.item.sku, r.item.product_type]
+      [r.item.item_name, r.item.sku, r.item.product_type, r.item.product_category]
         .join(' ')
         .toLowerCase()
         .includes(search.trim().toLowerCase()),
@@ -458,7 +568,36 @@ export function InventoryPage({initial}: {initial?:string|null}) {
   const error = queries.find((q) => q.error)?.error
   const companyLabel = shared ? 'Shared warehouse' : owner.code
   const cache = useQueryClient()
-  const refresh = () => void Promise.all(['inventory','fulfilment'].map(key => cache.invalidateQueries({queryKey:[key]})))
+  const finishedView = tab === 'finished' && !shared
+  const packable =
+    finishedView && owner.company_id === active.company_id && allowed(active, 'inventory.write')
+  const factory = useMaster<FactoryLabel>(active.company_id, '/factory/labels', packable)
+  const packing = useMaster<Product>(active.company_id, '/inventory/packing', packable)
+  const [choice, setChoice] = useState<Product>()
+  const packingAction = (id: string) => {
+    const product = packing.data?.find((p) => p.item_id === id)
+    if (!product) return '—'
+    const verify = !product.verified || product.unclassified > 0
+    return (
+      <Button
+        size="small"
+        disabled={!factory.data || (!verify && !Number(product.unpacked))}
+        onClick={() => setChoice(product)}
+      >
+        {verify ? 'Verify count' : 'Pack'}
+      </Button>
+    )
+  }
+  const material =
+    !shared &&
+    owner.company_id === active.company_id &&
+    (tab === 'overview' || tab === 'chip' || tab === 'bulk' || tab === 'pellets') &&
+    !filter &&
+    !search
+  const refresh = () =>
+    void Promise.all(
+      ['inventory', 'fulfilment', 'master'].map((key) => cache.invalidateQueries({ queryKey: [key] })),
+    )
   const columns = [
     'SKU',
     'Item',
@@ -483,294 +622,419 @@ export function InventoryPage({initial}: {initial?:string|null}) {
     value(r),
   ])
   return (
-    <div className="page-stack stock-page">
+    <div className="page-stack stock-page erp-v2">
       <PageHeader
         title="Inventory"
-        description="Company ownership and physical stock in the shared warehouse."
+        description={
+          (shared ? 'Shared warehouse' : owner.code + ' company stock') + ' · Stock and dispatch readiness'
+        }
         actions={
-          <Button
-            variant="secondary"
-            icon={RefreshCw}
-            onClick={refresh}
-            loading={queries.some((q) => q.isFetching)}
-          >
-            Refresh
-          </Button>
+          <nav aria-label="Stock ownership" className="row-actions">
+            {[...companies, { company_id: 'shared', code: 'Shared warehouse' }].map((c) => (
+              <Button
+                key={c.company_id}
+                size="small"
+                aria-pressed={scope === c.company_id}
+                variant={scope === c.company_id ? 'primary' : 'secondary'}
+                onClick={() => {
+                  setScope(c.company_id)
+                  change(tab === 'report' ? 'overview' : tab)
+                  setDetail('')
+                }}
+              >
+                {c.code}
+              </Button>
+            ))}
+            <Button
+              size="small"
+              variant="secondary"
+              aria-label="Refresh"
+              title="Refresh"
+              icon={RefreshCw}
+              onClick={refresh}
+              loading={queries.some((q) => q.isFetching)}
+            />
+          </nav>
         }
       />
-      <nav aria-label="Stock ownership" className="row-actions">
-        {[...companies, { company_id: 'shared', code: 'Shared warehouse' }].map((c) => (
-          <Button
-            key={c.company_id}
-            size="small"
-            aria-pressed={scope === c.company_id}
-            variant={scope === c.company_id ? 'primary' : 'secondary'}
-            onClick={() => {
-              setScope(c.company_id)
-              change(tab === 'report' ? 'overview' : tab)
-              setDetail('')
-            }}
-          >
-            {c.code}
-          </Button>
-        ))}
-      </nav>
       <Tabs
         value={tab}
         onChange={(v) => change(v)}
         ariaLabel="Inventory sections"
         items={[
           { value: 'overview', label: 'Overview', icon: LayoutDashboard },
-          { value: 'bulk', label: labels.bulk, icon: PackageSearch },
-          { value: 'chip', label: labels.chip, icon: Scale },
+          { value: 'bulk', label: 'Bulk RM', icon: PackageSearch },
+          { value: 'chip', label: 'Chip stock', icon: Scale },
           { value: 'finished', label: labels.finished, icon: Boxes },
           { value: 'pellets', label: 'Pellets', icon: Boxes },
           { value: 'packing', label: 'Packing', icon: Boxes },
           { value: 'movements', label: 'Stock movements', icon: History },
+          { value: 'catalogue', label: 'All items', icon: Warehouse },
           ...(report ? [{ value: 'report' as const, label: 'Reports', icon: ClipboardList }] : []),
         ]}
       />
-      {tab === 'pellets' ? <>{visible.map(c=><section key={c.company_id}><h3>{c.code}</h3><PelletStock company={c.company_id}/></section>)}</> : tab === 'packing' ? <>
-        {visible.some(c=>c.company_id===active.company_id)&&allowed(active,'inventory.write')&&<FactoryPanel key={active.company_id} company={active.company_id} area="pack" write/>}
-        <Packing key={scope} companies={visible} active={active.company_id} write={allowed(active,'inventory.write')} /></> : error ? (
+      {tab === 'packing' ? (
+        <Packing
+          key={scope}
+          companies={visible}
+          active={active.company_id}
+          write={allowed(active, 'inventory.write')}
+        />
+      ) : tab === 'pellets' && !material ? (
+        <>
+          {visible.map((c) => (
+            <section key={c.company_id}>
+              <h3>{c.code}</h3>
+              <PelletStock company={c.company_id} />
+            </section>
+          ))}
+        </>
+      ) : error ? (
         <ErrorState error={error} onRetry={refresh} />
       ) : queries.some((q) => q.isLoading) ? (
         <LoadingState />
       ) : (
         <>
-          <div className="staff-summary attendance-summary">
-            <StatCard
-              icon={Warehouse}
-              tone="blue"
-              label={shared ? 'Visible stock value' : owner.code + ' stock value'}
-              value={money(rows.reduce((sum, r) => sum + value(r), 0))}
-              hint={visible.map((c) => c.code).join(' + ')}
-              onClick={() => change('overview')}
+          {material && (
+            <MaterialStores
+              key={scope + tab}
+              company={scope}
+              tab={tab}
+              can={(permission) => allowed(active, permission)}
+              values={new Map(rows.map((r) => [r.item.item_id, value(r)]))}
+              detail={setDetail}
             />
-            {stages.map((stage, i) => (
+          )}
+          {!material && (
+            <Card>
+              {tab === 'movements' ? (
+                <Ledger companies={visible} key={scope} />
+              ) : (
+                <>
+                  <SectionTitle
+                    title={
+                      companyLabel +
+                      ' · ' +
+                      (tab === 'overview' || tab === 'catalogue'
+                        ? 'All items'
+                        : tab === 'report'
+                          ? 'Report'
+                          : labels[tab])
+                    }
+                    description={
+                      shared
+                        ? 'Physical stock is counted once. Low stock is checked per owner.'
+                        : 'Select an item for history and minimum stock.'
+                    }
+                    actions={
+                      report && <Exports title={'Inventory ' + companyLabel} columns={columns} rows={data} />
+                    }
+                  />
+                  {packable && (factory.error || packing.error) && (
+                    <ErrorState error={factory.error ?? packing.error} onRetry={refresh} />
+                  )}
+                  <div className="toolbar">
+                    <SearchBox
+                      value={search}
+                      onChange={(v) => {
+                        setSearch(v)
+                        setPage(1)
+                      }}
+                      placeholder="Search item, type or SKU"
+                    />
+                    {tab === 'finished' && (
+                      <>
+                        <SearchSelect
+                          aria-label="Product category"
+                          value={category}
+                          onChange={(e) => {
+                            setCategory(e.target.value)
+                            setProductType('')
+                            setPage(1)
+                          }}
+                        >
+                          <option value="">All categories</option>
+                          {categories.map((v) => (
+                            <option key={v}>{v}</option>
+                          ))}
+                        </SearchSelect>
+                        <SearchSelect
+                          aria-label="Product type"
+                          value={productType}
+                          onChange={(e) => {
+                            setProductType(e.target.value)
+                            setPage(1)
+                          }}
+                        >
+                          <option value="">All types</option>
+                          {types.map((v) => (
+                            <option key={v}>{v}</option>
+                          ))}
+                        </SearchSelect>
+                      </>
+                    )}
+                    <SearchSelect
+                      aria-label="Availability"
+                      value={filter}
+                      onChange={(e) => {
+                        setFilter(e.target.value)
+                        setPage(1)
+                      }}
+                    >
+                      <option value="">All quantities</option>
+                      <option value="in">In stock</option>
+                      <option value="low">Low stock</option>
+                      <option value="out">Out of stock</option>
+                    </SearchSelect>
+                    {(search || filter || category || productType) && (
+                      <Button size="small" variant="ghost" onClick={() => change(tab)}>
+                        Reset filters
+                      </Button>
+                    )}
+                    <small aria-live="polite">{results.length} items</small>
+                  </div>
+                  {tab === 'report' && results.length > 0 && (
+                    <div className="inventory-detail-summary">
+                      {stages.map((stage) => {
+                        const matching = results.filter((r) => r.item.stage === stage)
+                        return (
+                          <div key={stage}>
+                            <span>{labels[stage]}</span>
+                            <strong>{money(matching.reduce((sum, r) => sum + value(r), 0))}</strong>
+                            <small>
+                              {qty(matching.reduce((sum, r) => sum + balance(r), 0))}{' '}
+                              {stage === 'finished' ? 'units' : 'kg'} · {matching.length} items
+                            </small>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                  {!results.length ? (
+                    <EmptyState message="No matching stock." />
+                  ) : (
+                    <TableWrap layout="records">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Item / SKU</th>
+                            {finishedView ? (
+                              <>
+                                <th>Category / type</th>
+                                <th>Packed</th>
+                                <th>Unpacked</th>
+                                <th>Reserved</th>
+                                <th>Ready</th>
+                                <th>Action</th>
+                              </>
+                            ) : (
+                              <>
+                                <th>Stage</th>
+                                {visible.map((c) => (
+                                  <th key={c.company_id}>{c.code}</th>
+                                ))}
+                                <th>Physical stock</th>
+                                <th>Availability</th>
+                                <th>Stock value</th>
+                                <th>Last movement</th>
+                              </>
+                            )}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {results.slice((current - 1) * pageSize, current * pageSize).map((r) => (
+                            <tr key={r.item.item_id}>
+                              <td>
+                                <button className="stock-item" onClick={() => setDetail(r.item.item_id)}>
+                                  {r.item.item_name}
+                                </button>
+                                <span className="table-subtext">
+                                  {(finishedView
+                                    ? [r.item.sku, r.item.unit]
+                                    : [r.item.product_category, r.item.product_type, r.item.sku, r.item.unit]
+                                  )
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                  {!r.item.is_active ? ' · Inactive' : ''}
+                                </span>
+                              </td>
+                              {finishedView ? (
+                                <>
+                                  <td>
+                                    {[r.item.product_category, r.item.product_type]
+                                      .filter(Boolean)
+                                      .join(' / ') || '—'}
+                                  </td>
+                                  <td>{qty(r.item.packed)}</td>
+                                  <td>{qty(r.item.unpacked)}</td>
+                                  <td>{qty(r.item.reserved)}</td>
+                                  <td>
+                                    <Badge tone={r.item.ready ? 'success' : 'neutral'}>
+                                      {qty(r.item.ready)} pcs
+                                    </Badge>
+                                  </td>
+                                  <td>
+                                    {packable ? (
+                                      packingAction(r.item.item_id)
+                                    ) : (
+                                      <Button
+                                        size="small"
+                                        variant="secondary"
+                                        onClick={() => setDetail(r.item.item_id)}
+                                      >
+                                        History
+                                      </Button>
+                                    )}
+                                  </td>
+                                </>
+                              ) : (
+                                <>
+                                  <td>{titleCase(r.item.stage)}</td>
+                                  {visible.map((c) => {
+                                    const item = r.owners.get(c.company_id)
+                                    return (
+                                      <td key={c.company_id}>
+                                        {item ? qty(item.quantity_on_hand) : '—'}
+                                        {item && item.stage === 'finished' && item.packed != null && (
+                                          <div className="packing-breakdown">
+                                            <div aria-hidden="true">
+                                              <i
+                                                style={{
+                                                  width:
+                                                    (100 * n(item.ready)) /
+                                                      Math.max(1, n(item.quantity_on_hand)) +
+                                                    '%',
+                                                }}
+                                              />
+                                              <i
+                                                style={{
+                                                  width:
+                                                    (100 * n(item.reserved)) /
+                                                      Math.max(1, n(item.quantity_on_hand)) +
+                                                    '%',
+                                                }}
+                                              />
+                                            </div>
+                                            <small>
+                                              {qty(item.packed)} packed · {qty(item.unpacked)} loose
+                                            </small>
+                                            <small>
+                                              {qty(item.reserved)} reserved · {qty(item.ready)} ready
+                                            </small>
+                                            {!item.verified && <small>Verify opening stock</small>}
+                                          </div>
+                                        )}
+                                        {item && low(item) && (
+                                          <small className="table-subtext">
+                                            Short {qty(n(item.minimum) - n(item.quantity_on_hand))}
+                                          </small>
+                                        )}
+                                      </td>
+                                    )
+                                  })}
+                                  <td>
+                                    <strong>{qty(r.item.shared_quantity_on_hand)}</strong>
+                                  </td>
+                                  <td>
+                                    <Badge tone={out(r) ? 'danger' : warning(r) ? 'warning' : 'success'}>
+                                      {status(r)}
+                                    </Badge>
+                                  </td>
+                                  <td>{money(value(r))}</td>
+                                  <td>
+                                    {shortDate(
+                                      shared ? r.item.shared_last_movement_at : r.item.last_movement_at,
+                                    )}
+                                  </td>
+                                </>
+                              )}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </TableWrap>
+                  )}
+                  <Pagination
+                    page={current}
+                    pages={Math.ceil(results.length / pageSize)}
+                    total={results.length}
+                    onChange={setPage}
+                  />
+                </>
+              )}
+            </Card>
+          )}
+          {tab !== 'movements' && (
+            <div className="stock-metrics">
               <StatCard
-                key={stage}
-                icon={[PackageSearch, Scale, Boxes][i]!}
-                tone={stage === 'bulk' ? 'amber' : stage === 'chip' ? 'purple' : 'green'}
-                label={labels[stage]}
-                pressed={tab === stage}
-                value={
-                  qty(group(stage).reduce((sum, r) => sum + balance(r), 0)) +
-                  (stage === 'finished' ? ' units' : ' kg')
-                }
-                hint={group(stage).length + ' items'}
-                onClick={() => change(stage)}
+                icon={Warehouse}
+                tone="blue"
+                label={shared ? 'Visible stock value' : owner.code + ' stock value'}
+                value={money(rows.reduce((sum, r) => sum + value(r), 0))}
+                hint={visible.map((c) => c.code).join(' + ')}
+                onClick={() => change('overview')}
               />
-            ))}
-            <StatCard
-              icon={AlertTriangle}
-              label="Low stock"
-              value={rows.filter(warning).length}
-              hint="Below company minimum"
-              tone="amber"
-              pressed={filter === 'low'}
-              onClick={() => change('overview', 'low')}
-            />
-            <StatCard
-              icon={PackageX}
-              label="Out of stock"
-              value={rows.filter(out).length}
-              hint={companyLabel}
-              tone="red"
-              pressed={filter === 'out'}
-              onClick={() => change('overview', 'out')}
-            />
-          </div>
-          {tab === 'overview' && (
-            <div className="stock-flow">
-              {(['bulk', 'chip', 'finished', 'movements'] as const).map((key, i) => (
-                <button key={key} onClick={() => change(key)}>
-                  <small>
-                    {['01 · Purchase', '02 · Conversion', '03 · Production', '04 · Sales & reversals'][i]}
-                  </small>
-                  <strong>{key === 'movements' ? 'Stock movements' : labels[key]}</strong>
-                  <ChevronRight size={17} />
-                </button>
+              {stages.map((stage, i) => (
+                <StatCard
+                  key={stage}
+                  icon={[PackageSearch, Scale, Boxes][i]!}
+                  tone={stage === 'bulk' ? 'amber' : stage === 'chip' ? 'purple' : 'green'}
+                  label={labels[stage]}
+                  pressed={tab === stage}
+                  value={
+                    qty(group(stage).reduce((sum, r) => sum + balance(r), 0)) +
+                    (stage === 'finished' ? ' units' : ' kg')
+                  }
+                  hint={group(stage).length + ' items'}
+                  onClick={() => change(stage)}
+                />
               ))}
+              <StatCard
+                icon={AlertTriangle}
+                label="Low stock"
+                value={rows.filter(warning).length}
+                hint="Below company minimum"
+                tone="amber"
+                pressed={filter === 'low'}
+                onClick={() => change('catalogue', 'low')}
+              />
+              <StatCard
+                icon={PackageX}
+                label="Out of stock"
+                value={rows.filter(out).length}
+                hint={companyLabel}
+                tone="red"
+                pressed={filter === 'out'}
+                onClick={() => change('catalogue', 'out')}
+              />
             </div>
           )}
-          <Card>
-            {tab === 'movements' ? (
-              <Ledger companies={visible} key={scope} />
+          {choice &&
+            choice.company_id === active.company_id &&
+            (!choice.verified || choice.unclassified > 0 ? (
+              <Change choice={{ action: 'classify', row: choice }} close={() => setChoice(undefined)} />
+            ) : factory.data?.some((s) => s.kind === 'Workflow') ? (
+              <PackingEntry
+                company={active.company_id}
+                item={choice.item_id}
+                close={() => setChoice(undefined)}
+              />
             ) : (
-              <>
-                <SectionTitle
-                  title={
-                    companyLabel +
-                    ' · ' +
-                    (tab === 'overview' ? 'All items' : tab === 'report' ? 'Report' : labels[tab])
-                  }
-                  description={
-                    shared
-                      ? 'Physical stock is counted once. Low stock is checked per owner.'
-                      : 'Select an item for history and minimum stock.'
-                  }
-                  actions={
-                    report && <Exports title={'Inventory ' + companyLabel} columns={columns} rows={data} />
-                  }
-                />
-                <div className="toolbar">
-                  <SearchBox
-                    value={search}
-                    onChange={(v) => {
-                      setSearch(v)
-                      setPage(1)
-                    }}
-                    placeholder="Search item, type or SKU"
-                  />
-                  <Select
-                    aria-label="Availability"
-                    value={filter}
-                    onChange={(e) => {
-                      setFilter(e.target.value)
-                      setPage(1)
-                    }}
-                  >
-                    <option value="">All quantities</option>
-                    <option value="in">In stock</option>
-                    <option value="low">Low stock</option>
-                    <option value="out">Out of stock</option>
-                  </Select>
-                  {(search || filter) && <Button size="small" variant="ghost" onClick={() => change(tab)}>Reset filters</Button>}
-                  <small aria-live="polite">{results.length} items</small>
-                </div>
-                {tab === 'report' && results.length > 0 && (
-                  <div className="inventory-detail-summary">
-                    {stages.map((stage) => {
-                      const matching = results.filter((r) => r.item.stage === stage)
-                      return (
-                        <div key={stage}>
-                          <span>{labels[stage]}</span>
-                          <strong>{money(matching.reduce((sum, r) => sum + value(r), 0))}</strong>
-                          <small>
-                            {qty(matching.reduce((sum, r) => sum + balance(r), 0))}{' '}
-                            {stage === 'finished' ? 'units' : 'kg'} · {matching.length} items
-                          </small>
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
-                {!results.length ? (
-                  <EmptyState message="No matching stock." />
-                ) : (
-                  <TableWrap>
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Item / SKU</th>
-                          <th>Stage</th>
-                          {visible.map((c) => (
-                            <th key={c.company_id}>{c.code}</th>
-                          ))}
-                          <th>Physical stock</th>
-                          <th>Availability</th>
-                          <th>Stock value</th>
-                          <th>Last movement</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {results.slice((current - 1) * pageSize, current * pageSize).map((r) => (
-                          <tr key={r.item.item_id}>
-                            <td>
-                              <button className="stock-item" onClick={() => setDetail(r.item.item_id)}>
-                                {r.item.item_name}
-                              </button>
-                              <span className="table-subtext">
-                                {r.item.sku} · {r.item.unit}
-                                {!r.item.is_active ? ' · Inactive' : ''}
-                              </span>
-                            </td>
-                            <td>{titleCase(r.item.stage)}</td>
-                            {visible.map((c) => {
-                              const item = r.owners.get(c.company_id)
-                              return (
-                                <td key={c.company_id}>
-                                  {item ? qty(item.quantity_on_hand) : '—'}
-                                  {item && low(item) && (
-                                    <small className="table-subtext">
-                                      Short {qty(n(item.minimum) - n(item.quantity_on_hand))}
-                                    </small>
-                                  )}
-                                </td>
-                              )
-                            })}
-                            <td>
-                              <strong>{qty(r.item.shared_quantity_on_hand)}</strong>
-                            </td>
-                            <td>
-                              <Badge tone={out(r) ? 'danger' : warning(r) ? 'warning' : 'success'}>
-                                {status(r)}
-                              </Badge>
-                            </td>
-                            <td>{money(value(r))}</td>
-                            <td>
-                              {shortDate(shared ? r.item.shared_last_movement_at : r.item.last_movement_at)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </TableWrap>
-                )}
-                <Pagination
-                  page={current}
-                  pages={Math.ceil(results.length / pageSize)}
-                  total={results.length}
-                  onChange={setPage}
-                />
-              </>
-            )}
-          </Card>
+              <Change choice={{ action: 'pack', row: choice }} close={() => setChoice(undefined)} />
+            ))}
           {selected && (
-            <Dialog
-              open
-              title={selected.item.item_name}
-              description={selected.item.sku + ' · ' + selected.item.unit}
-              size="wide"
-              onClose={() => setDetail('')}
-            >
-              <div className="inventory-detail-summary">
-                <div>
-                  <span>Physical stock</span>
-                  <strong>{qty(selected.item.shared_quantity_on_hand)}</strong>
-                </div>
-                {visible.map((c) => {
-                  const item = selected.owners.get(c.company_id)
-                  return (
-                    item && (
-                      <div key={c.company_id}>
-                        <span>{c.code} stock</span>
-                        <strong>{qty(item.quantity_on_hand)}</strong>
-                        <small>
-                          Avg. {money(item.average_unit_cost)} · Min. {qty(item.minimum)}
-                        </small>
-                      </div>
-                    )
-                  )
-                })}
-                <div>
-                  <span>Stock value</span>
-                  <strong>{money(value(selected))}</strong>
-                </div>
-                {selected.item.stage === 'finished' && (
-                  <div>
-                    <span>Selling price</span>
-                    <strong>{money(selected.item.selling_price)}</strong>
-                  </div>
-                )}
-              </div>
-              {!shared &&
+            <StockProfile
+              key={detail}
+              row={selected}
+              companies={visible}
+              write={
+                !shared &&
                 owner.company_id === active.company_id &&
                 (!selected.item.catalogue_company || selected.item.catalogue_company === active.company_id) &&
-                allowed(active, 'inventory.write') && <Minimum company={active} item={selected.item} />}
-              <Ledger companies={visible} item={selected.item} />
-            </Dialog>
+                allowed(active, 'inventory.write')
+              }
+              close={() => setDetail('')}
+            />
           )}
         </>
       )}
@@ -778,10 +1042,32 @@ export function InventoryPage({initial}: {initial?:string|null}) {
   )
 }
 
-function PelletStock({company}:{company:string}){
- const [stock]=useQueries({queries:[{queryKey:['inventory','pellets',company],queryFn:({signal}:{signal:AbortSignal})=>all<{id:string;rm_type:string;store:string;qty:number}>('/factory/stores',company,signal)}]})
- if(stock.isError)return <ErrorState error={stock.error}/>
- if(!stock.data)return <LoadingState/>
- const rows=stock.data.filter(r=>r.store==='Pellet')
- return <Card>{rows.length?rows.map(r=><p key={r.id}>{r.rm_type} · {r.qty} kg</p>):'No pellets in stock.'}</Card>
+function PelletStock({ company }: { company: string }) {
+  const [stock] = useQueries({
+    queries: [
+      {
+        queryKey: ['inventory', 'pellets', company],
+        queryFn: ({ signal }: { signal: AbortSignal }) =>
+          all<{ id: string; rm_type: string; store: string; qty: number }>(
+            '/factory/stores',
+            company,
+            signal,
+          ),
+      },
+    ],
+  })
+  if (stock.isError) return <ErrorState error={stock.error} />
+  if (!stock.data) return <LoadingState />
+  const rows = stock.data.filter((r) => ['Pellet', 'Packed pellet'].includes(r.store))
+  return (
+    <Card>
+      {rows.length
+        ? rows.map((r) => (
+            <p key={r.id}>
+              {r.store} · {r.rm_type} · {r.qty} kg
+            </p>
+          ))
+        : 'No pellets in stock.'}
+    </Card>
+  )
 }

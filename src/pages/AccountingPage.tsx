@@ -1,3 +1,6 @@
+import './erpV2.css'
+import { SupplierSettlements } from '../components/SupplierSettlements'
+import '../components/orderFlow.css'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
@@ -66,7 +69,14 @@ import {
   roundManualJournalLines,
 } from './accountingJournal'
 
-type AccountingTab = 'overview' | 'quick' | 'journal' | 'ledger' | 'reports' | 'studio'
+const balanceSections = {
+  liquidity: {label:'Cash & bank',codes:['CASH','BANK']},
+  receivables: {label:'Receivables',codes:['ACCOUNTS_RECEIVABLE','CUSTOMER_ADVANCES']},
+  payables: {label:'Payables',codes:['ACCOUNTS_PAYABLE','WAGES_PAYABLE','OVERHEAD_PAYABLE','PAYROLL_DEDUCTIONS_PAYABLE','EMPLOYER_CONTRIBUTION_PAYABLE']},
+  chart: {label:'Chart of accounts',codes:[]},
+  trial: {label:'Trial balance',codes:[]},
+}
+type AccountingTab = keyof typeof balanceSections | 'overview' | 'quick' | 'journal' | 'ledger' | 'reports' | 'studio'
 
 const accountCategories = ['asset', 'liability', 'equity', 'revenue', 'expense'] as const
 const fiscalDate = (year: number) => z.string()
@@ -274,8 +284,8 @@ export function AccountingPage() {
   }), [balances])
 
   return (
-    <div className="page-stack">
-      <PageHeader eyebrow={`${year} fiscal ledger`} title="Accounting control centre" description="Post balanced journals, inspect the master ledger, and produce server-calculated statements." />
+    <div className="page-stack erp-v2">
+      <PageHeader title="Accounting" description={`Financial control centre · ${me.active_company_code} · ${year}`} actions={canWrite&&<div className="row-actions"><Button onClick={()=>changeTab('quick')} icon={ReceiptText}>Quick entry</Button><Button variant="secondary" icon={ListPlus} onClick={()=>changeTab('journal')}>Journals</Button></div>}/>
       {accountingMutationError ? (
         <InlineNotice tone="danger" title="Accounting change was not saved">
           {accountingMutationError instanceof Error ? accountingMutationError.message : 'Review the accounting entry and try again.'}
@@ -283,13 +293,18 @@ export function AccountingPage() {
       ) : null}
       <Tabs value={tab} onChange={changeTab} ariaLabel="Accounting sections" items={[
         ...(finance ? [{ value: 'overview' as const, label: 'Overview', icon: Scale }] : []),
-        ...(canWrite ? [{ value: 'quick' as const, label: 'Quick entry', icon: ReceiptText }] : []),
+        ...(finance ? Object.entries(balanceSections).slice(0,3).map(([key,s])=>({value:key as AccountingTab,label:s.label})) : []),
+        ...(canWrite&&tab==='quick' ? [{ value: 'quick' as const, label: 'Quick entry', icon: ReceiptText }] : []),
         ...(finance ? [{ value: 'journal' as const, label: 'Journals', icon: ListPlus }] : []),
         ...(finance ? [{ value: 'ledger' as const, label: 'Master ledger', icon: BookOpenCheck }] : []),
         ...(reports ? [{ value: 'reports' as const, label: 'Statements', icon: FileBarChart }] : []),
+        ...(finance ? Object.entries(balanceSections).slice(3).map(([key,s])=>({value:key as AccountingTab,label:s.label})) : []),
         ...(reports && finance ? [{ value: 'studio' as const, label: 'PDF Studio', icon: FilePenLine }] : []),
       ]} />
 
+      {tab==='payables'&&(admin||(me.permission_codes.includes('inventory.read')&&me.permission_codes.includes('finance.read')))&&<SupplierSettlements company={me.active_company_id} write={canWrite}/>}
+      {tab in balanceSections && <BalanceSection key={tab} section={tab as keyof typeof balanceSections} balances={balances} loading={balancesQuery.isLoading} error={balancesQuery.error}/>}
+      {tab==='overview'&&balances.length>0&&<FinancialSnapshot balances={balances} {...totals} go={changeTab}/>}
       {tab === 'overview' ? <AccountingOverview loading={balancesQuery.isLoading} error={balances.length ? null : balancesQuery.error} refreshError={balancesQuery.isRefetchError ? balancesQuery.error : null} balances={balances} totals={totals} retry={() => void balancesQuery.refetch()} /> : null}
       {tab === 'quick' ? <QuickEntry key={`quick-${year}`} year={year} accounts={balances} accountsLoading={balancesQuery.isLoading} accountsError={balances.length ? null : balancesQuery.error} retryAccounts={() => void balancesQuery.refetch()} mutation={createJournal} /> : null}
       {tab === 'journal' ? (
@@ -379,6 +394,33 @@ export function AccountingPage() {
       />
     </div>
   )
+}
+
+function BalanceSection({section,balances,loading,error}:{section:keyof typeof balanceSections;balances:AccountBalance[];loading:boolean;error:unknown}) {
+  const [term,setTerm]=useState('')
+  if(loading)return <LoadingState/>
+  if(error)return <ErrorState error={error}/>
+  const {label,codes}=balanceSections[section]
+  const rows=balances.filter(r=>(!codes.length||(codes as string[]).includes(r.account_code)) &&
+    (r.account_code+' '+r.account_name).toLowerCase().includes(term.trim().toLowerCase()))
+  const debit=rows.reduce((s,r)=>s+Number(r.debit_total??r.debit??0),0)
+  const credit=rows.reduce((s,r)=>s+Number(r.credit_total??r.credit??0),0)
+  const scale=Math.max(1,...rows.map(r=>Math.abs(Number(r.balance))))
+  return <Card>
+    <SectionTitle title={label} description="Posted activity for the selected year. Open Master ledger to inspect source transactions."/>
+    {section==='chart'&&<SearchBox value={term} onChange={setTerm} placeholder="Account code or name"/>}
+    {!rows.length?<EmptyState message="No matching accounts."/>:<>
+      {codes.length>0&&<div className="stats-grid stats-grid--four">{rows.map(r=>
+        <section key={r.account_code} className="account-meter"><small>{r.account_name}</small><strong>{money(r.balance)}</strong>
+          <progress aria-label={r.account_name} max={scale} value={Math.abs(Number(r.balance))}/>
+        </section>)}</div>}
+      <TableWrap><table><thead><tr><th>Code</th><th>Account</th><th>Category</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead>
+        <tbody>{rows.map(r=><tr key={r.account_code}><td>{r.account_code}</td><td>{r.account_name}</td><td>{titleCase(r.category)}</td>
+          <td>{money(r.debit_total??r.debit)}</td><td>{money(r.credit_total??r.credit)}</td><td>{money(r.balance)}</td></tr>)}</tbody>
+        {section==='trial'&&<tfoot><tr><td colSpan={3}>Totals and difference</td><td>{money(debit)}</td><td>{money(credit)}</td><td>{money(roundCurrency(debit-credit))}</td></tr></tfoot>}
+      </table></TableWrap>
+    </>}
+  </Card>
 }
 
 function AccountingOverview({ loading, error, refreshError, balances, totals, retry }: {
@@ -678,4 +720,16 @@ function LedgerView({ query, page, setPage, search, setSearch, moduleFilter, set
       </> : <EmptyState message="No ledger lines match the current filters." />}
     </Card>
   )
+}
+
+function FinancialSnapshot({balances,revenue,expenses,go}:{balances:AccountBalance[];revenue:number;expenses:number;go:(v:AccountingTab)=>void}){
+ const value=(code:string)=>numberValue(balances.find(b=>b.account_code===code)?.balance)
+ const cash=value('CASH'), bank=value('BANK'), cost=value('COGS'), profit=roundCurrency(revenue-expenses)
+ const bars=[['Revenue',revenue,'#15996e'],['Cost of sales',cost,'#d2a34a'],['Other expenses',roundCurrency(expenses-cost),'#cf6673'],['Net result',profit,profit<0?'#ce4655':'#3566db']] as const
+ const max=Math.max(1,...bars.map(([,v])=>Math.abs(v)))
+ return <>
+ <div className="v2-metrics">{([['Revenue',revenue,'Posted sales and other income','ledger'],['Expenses',expenses,'Cost of sales and operating costs','ledger'],['Net profit / loss',profit,'Posted financial result','trial'],['Trade receivables',value('ACCOUNTS_RECEIVABLE'),'Outstanding customer balances','receivables']] as const).map(([label,v,hint,t])=><button key={label} onClick={()=>go(t)}>{label}<strong>{money(v)}</strong><small>{hint}</small></button>)}</div>
+ <div className="v2-finance"><section><span>Cash &amp; bank position</span><strong>{money(cash+bank)}</strong><div><span>Cash on hand<b>{money(cash)}</b></span><span>Bank balance<b>{money(bank)}</b></span></div><button onClick={()=>go('liquidity')}>View cash &amp; bank →</button></section>
+ <Card><SectionTitle title="Profit & loss" description="Posted financial performance"/>{bars.map(([label,v,color])=><div className="v2-bar" key={label}>{label}<b>{money(v)}</b><div><i style={{background:color,width:Math.abs(v)/max*100+'%'}}/></div></div>)}</Card></div>
+ </>
 }

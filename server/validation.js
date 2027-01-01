@@ -764,7 +764,8 @@ const journal = z
 const reverse = z.object({ reason: optional(text(1000, 3)) }).strict()
 const customerOrderStatus = z
   .object({
-    status: z.enum(['pending', 'confirmed', 'in_progress', 'ready', 'completed', 'cancelled']),
+    status: z.enum(['pending', 'confirmed', 'in_progress', 'ready', 'waiting', 'completed', 'cancelled']),
+    reason:z.string().trim().min(1).max(500).optional(),
   })
   .strict()
 const purge = z

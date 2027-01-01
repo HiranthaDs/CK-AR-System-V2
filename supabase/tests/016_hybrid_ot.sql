@@ -5,7 +5,8 @@ declare
   staff uuid := gen_random_uuid();
   clerk uuid := gen_random_uuid();
   company uuid;
-  d date := (date_trunc('month',current_date)-interval '1 month')::date + 5;
+  -- Ordinary weekday OT. The sixth of the previous month can be a Sunday.
+  d date := date_trunc('week',date_trunc('month',current_date)-interval '1 month'+interval '7 days')::date;
   config jsonb := '{"day":{"half_day_cutoff":"12:00","half_day":"half_pay","early_out":"missing_hours","ot_enabled":true,"ot_window_minutes":210,"sync_delay_minutes":15,"ot_rate":200,"ot_bands":[{"from_minute":0,"to_minute":60,"hourly_rate":300}]}}';
   sample record;
   pricing jsonb;

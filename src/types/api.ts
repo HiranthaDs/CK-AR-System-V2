@@ -127,7 +127,7 @@ export interface InventoryItem extends JsonRecord {
   value?: Numeric
 }
 
-export type CustomerOrderStatus = 'pending' | 'confirmed' | 'in_progress' | 'ready' | 'completed' | 'cancelled'
+export type CustomerOrderStatus = 'waiting' | 'pending' | 'confirmed' | 'in_progress' | 'ready' | 'completed' | 'cancelled'
 
 export interface CustomerOrderItem extends JsonRecord {
   id: number
@@ -153,6 +153,11 @@ export interface CustomerOrder extends JsonRecord {
   customer_email?: string | null
   customer_address?: string | null
   notes?: string | null
+  stage?: 'pending'|'partial'|'waiting'|'completed'|'rejected'
+  ordered?: number
+  delivered?: number
+  activity?: {status:string;recorded_at:string;reason:string|null}[]
+  installments?: {id:string;amount:number;due_date:string;cancelled_at:string|null}[]
   status: CustomerOrderStatus
   subtotal: Numeric
   total_amount: Numeric
@@ -974,6 +979,7 @@ export interface Payment extends JsonRecord {
 }
 
 export interface Sale extends JsonRecord {
+  company_id?: Id
   order_id?: string | null
   order_no?: string | null
   id: Id

@@ -1,3 +1,4 @@
+import { SearchSelect as Select } from './SearchSelect'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Plus,
@@ -48,7 +49,6 @@ import {
   LoadingState,
   SearchBox,
   SectionTitle,
-  Select,
   TableWrap,
   Pagination,
   Input,
@@ -227,8 +227,6 @@ type Props = {
   write: boolean
   admin: boolean
   profile: (m: Machine) => void
-  sample?: Activity[] | undefined
-  preview?: ReactNode
   children: ReactNode
   add: () => void
   onRecords?: (section: MachineRecordSection) => void
@@ -241,12 +239,10 @@ export function MachineOperations({
   admin,
   profile,
   children,
-  sample,
-  preview,
   add,
   onRecords,
 }: Props) {
-  const activity = useMaster<Activity>(company, '/machine-activity', !sample)
+  const activity = useMaster<Activity>(company, '/machine-activity')
   const [view, setView] = useState<MachineView>(onRecords ? 'Machine List' : 'Overview')
   const [filters, setFilters] = useState<Record<string, string>>({})
   const [expanded, setExpanded] = useState(false)
@@ -262,7 +258,7 @@ export function MachineOperations({
     const timer = setInterval(() => setNow(Date.now()), 60000)
     return () => clearInterval(timer)
   }, [])
-  const activityByMachine = groupRecords(sample ?? activity.data ?? [])
+  const activityByMachine = groupRecords(activity.data ?? [])
   const servicesByMachine = groupRecords(services)
   const all = machines.map((m) =>
     summarize(m, activityByMachine.get(m.id) ?? [], servicesByMachine.get(m.id) ?? [], now),
@@ -486,9 +482,7 @@ export function MachineOperations({
     <div className="mo">
       <header className="attendance-heading">
         <h2>Machines</h2>
-        {sample && <small>Sample data · 5 machines · Read only</small>}
         <div className="row-actions">
-          {preview}
           {write && (
             <Button icon={Plus} onClick={add}>
               Add New Machine
@@ -507,9 +501,9 @@ export function MachineOperations({
       {saved && <p role="status">Machine activity saved.</p>}
       {registry ? (
         children
-      ) : !sample && activity.isLoading ? (
+      ) : activity.isLoading ? (
         <LoadingState />
-      ) : !sample && activity.error ? (
+      ) : activity.error ? (
         <ErrorState error={activity.error} onRetry={() => void activity.refetch()} />
       ) : (
         <>

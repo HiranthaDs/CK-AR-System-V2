@@ -78,7 +78,6 @@ it('removes a waste option inside the open picker and keeps the other options', 
   vi.spyOn(api, 'list').mockImplementation(() => Promise.resolve({
     items: [...rows], page: 1, pages: 1, page_size: 100, total: rows.length,
   }))
-  vi.spyOn(window, 'confirm').mockReturnValue(true)
   const post = vi.spyOn(api, 'post').mockImplementation(() => {
     rows.pop()
     return Promise.resolve({})
@@ -88,6 +87,8 @@ it('removes a waste option inside the open picker and keeps the other options', 
   </ToastProvider></QueryClientProvider>)
   await userEvent.click(await screen.findByRole('button', { name: 'Waste category' }))
   await userEvent.click(screen.getByRole('button', { name: 'Remove Sample' }))
+  expect(post).not.toHaveBeenCalled()
+  await userEvent.click(screen.getByRole('button', { name: 'Remove' }))
   expect(post).toHaveBeenCalledWith('/field-suggestions/remove', { source: 'factory', id: 'sample' })
   await waitFor(() => expect(screen.queryByRole('option', { name: 'Sample' })).toBeNull())
   expect(screen.getByRole('option', { name: 'Iron' })).toBeInTheDocument()

@@ -55,7 +55,19 @@ begin
  perform public.erp_execute('sale.reverse',jsonb_build_object('company_id',c,'id',inv,'reason','QA reversal'),'reverse-'||actor);
  assert exists(select from finished_packing where item_id=item and packed=700 and total=1000 and reserved=300);
  assert exists(select from order_shortages where id=line and outstanding=700);
- perform public.erp_execute('customer_order.status',jsonb_build_object('company_id',c,'id',(select order_id from customer_order_items where id=line),'status','cancelled'),'cancel-'||actor);
+ base:=jsonb_build_object('company_id',c,'id',(select order_id from customer_order_items where id=line),'reason','Reconcile opening delivery');
+ begin
+   perform public.erp_execute('customer_order.status',base||'{"status":"cancelled"}','cancel-'||actor);
+   assert false,'Rejected a partly delivered order';
+ exception when raise_exception then assert sqlerrm like 'Reconcile deliveries%';end;
+ assert exists(select from finished_packing where item_id=item and reserved=300);
+ perform public.erp_execute('customer_order.status',base||'{"status":"waiting"}','hold-'||actor);
  assert exists(select from finished_packing where item_id=item and reserved=0);
+ assert exists(select from order_shortages where id=line and outstanding=0 and shortage=0);
+ assert exists(select from order_workspace where id=(base->>'id')::uuid and stage='waiting' and activity#>>'{0,status}'='waiting');
+ perform public.erp_execute('customer_order.status',base||'{"status":"confirmed"}','resume-'||actor);
+ assert exists(select from order_workspace where id=(base->>'id')::uuid and stage='partial' and delivered=100);
+ perform public.erp_execute('customer_order.status',base||jsonb_build_object('id',o,'status','cancelled'),'reject-'||actor);
+ assert exists(select from order_workspace where id=o and stage='rejected');
 end $$;
 rollback;

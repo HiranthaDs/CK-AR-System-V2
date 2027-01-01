@@ -337,6 +337,8 @@ describe('permission-scoped workspace access', () => {
     render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={['/ck/employees']}><ToastProvider>
       <Routes><Route path="/:companyCode" element={<AppShell />}><Route path="employees" element={<EmployeesPage />} /></Route></Routes>
     </ToastProvider></MemoryRouter></QueryClientProvider>)
+    // The fixture dates must be inside the selected fiscal year, including after New Year.
+    await user.selectOptions(await screen.findByLabelText('Fiscal year'),workDate.slice(0,4))
     await user.click(await screen.findByRole('tab', { name: 'Attendance' }))
     await user.click(await screen.findByRole('button',{name:'Record Daily Work'}))
     const form = within(await screen.findByRole('dialog'))

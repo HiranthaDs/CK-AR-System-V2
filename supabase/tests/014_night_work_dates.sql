@@ -4,7 +4,8 @@ declare
   actor uuid := gen_random_uuid();
   staff uuid := gen_random_uuid();
   company uuid;
-  d date := make_date(extract(year from current_date)::int-1,12,31);
+  -- A completed weekday year-end shift, even when the suite runs on January 1.
+  d date := date '2025-12-31';
   monday date := date_trunc('week',d+10)::date;
   config jsonb := '{"day":{"half_day_cutoff":"12:00","half_day":"half_pay","early_out":"missing_hours","ot_enabled":true,"ot_window_minutes":210,"sync_delay_minutes":15,"ot_rate":200},"night":{"half_day_cutoff":"00:00","half_day":"half_pay","early_out":"missing_hours","ot_enabled":true,"ot_window_minutes":150,"sync_delay_minutes":15,"ot_rate":300,"ot_bands":[{"from_minute":60,"to_minute":150,"hourly_rate":400}]}}';
   day_row public.attendance_register;

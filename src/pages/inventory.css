@@ -58,5 +58,108 @@
     max-width: 100%;
   }
 }
-.fulfil-actions {flex-wrap:wrap;max-width:340px;gap:6px}.fulfil-actions .button {white-space:normal}.table-wrap progress {width:95px;max-width:100%;accent-color:#07845f}
-.fulfil-details { color: var(--primary); cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.fulfil-actions {
+  flex-wrap: wrap;
+  max-width: 340px;
+  gap: 6px;
+}
+.fulfil-actions .button {
+  white-space: normal;
+}
+.table-wrap progress {
+  width: 95px;
+  max-width: 100%;
+  accent-color: #07845f;
+}
+
+.packing-breakdown {
+  display: grid;
+  gap: 4px;
+  min-width: 155px;
+  margin-top: 6px;
+}
+.packing-breakdown div {
+  display: flex;
+  height: 6px;
+  background: #cbd5e1;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.packing-breakdown i:first-child {
+  background: #13936c;
+}
+.packing-breakdown i:last-child {
+  background: #d97706;
+}
+
+.stock-filters {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 245px);
+}
+.stock-filters .search-select {
+  max-width: 195px;
+}
+.stock-page nav[aria-label='Stock ownership'] {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.stock-page nav[aria-label='Stock ownership'] .button {
+  width: auto;
+  padding-inline: 10px;
+}
+.stock-metrics {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.stock-metrics .stat-card {
+  padding: 14px;
+  min-width: 0;
+}
+.stock-metrics .stat-card__content strong {
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.stock-threshold,
+.packing-event {
+  display: grid;
+  gap: 8px;
+  padding: 15px;
+  background: #f6f9fe;
+  border: 1px solid #e1e9f5;
+  border-radius: 12px;
+  margin-bottom: 14px;
+  font-size: 13px;
+}
+.stock-threshold .field {
+  max-width: 300px;
+}
+.packing-event p {
+  margin: 0;
+  color: #607492;
+}
+.packing-metrics button[aria-pressed='true'] {
+  border-color: #2657d9;
+  background: #eff5ff;
+}
+@container (max-width: 610px) {
+  .stock-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+  }
+  .stock-metrics .stat-card__icon {
+    display: none;
+  }
+  .stock-page .section-title .stock-filters {
+    width: 100%;
+    grid-template-columns: 1fr;
+  }
+}
+@container (min-width: 1170px) {
+  .stock-metrics {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}

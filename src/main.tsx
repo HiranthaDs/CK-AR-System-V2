@@ -9,7 +9,15 @@ import { ToastProvider } from './components/Toast'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ConfigurationError } from './components/ConfigurationError'
 import { App } from './App'
+import TargetCursor from './components/TargetCursor'
 import './styles.css'
+
+const cursorTargets = [
+  'button', 'a[href]', 'summary', '.cursor-target',
+  'input:is([type="checkbox"], [type="radio"], [type="button"], [type="reset"], [type="submit"])',
+  '[role="button"]', '[role="tab"]', '[role="switch"]', '[role="option"]',
+  '[role="menuitem"]', '[role="menuitemcheckbox"]', '[role="menuitemradio"]',
+].join(', ')
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -35,6 +43,15 @@ const apiConfigurationError = null
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
+      <TargetCursor
+        targetSelector={cursorTargets}
+        targetsOnly
+        hideDefaultCursor={false}
+        dotSize={0}
+        cornerSize={9}
+        thickness={2}
+        padding={3}
+      />
       {configurationError || apiConfigurationError ? (
         <ConfigurationError message={configurationError || apiConfigurationError || 'Configuration is incomplete.'} />
       ) : (

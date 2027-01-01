@@ -1,11 +1,12 @@
+import { SearchSelect as Select } from './SearchSelect'
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
 import { ticketSteps, transitions, type Activity, type Row } from '../lib/machineOperations'
 import type { Employee } from '../types/api'
-import { Dialog } from './Dialog'
+import { Review, TransactionDialog as Dialog } from './TransactionDialog'
 import { RemoteSelect } from './RemoteSelect'
-import { Button, Field, Input, Select } from './UI'
+import { Button, Field, Input } from './UI'
 
 export type Command = {
   row: Row
@@ -76,12 +77,59 @@ export function MachineCommand({
   return (
     <Dialog
       open
+      summary={
+        <Review
+          label={row.name}
+          value={target}
+          rows={[
+            ['Current state', row.state],
+            ['Registry', row.status],
+            ['Open tasks', row.tasks.length],
+            ['Work in progress', working.length],
+          ]}
+          warning={
+            target === 'Decommissioned'
+              ? 'This permanently retires the machine.'
+              : target === 'Maintenance' && !working.length
+                ? 'Start a maintenance ticket first.'
+                : undefined
+          }
+        />
+      }
+      footer={
+        <>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={mutation.isPending}
+            onClick={() => close(false)}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            form="machine-command"
+            disabled={
+              mutation.isPending ||
+              (target === 'Assigned' && !worker) ||
+              (target === 'Maintenance' && !working.length)
+            }
+          >
+            {mutation.isPending
+              ? 'Saving…'
+              : mode === 'Decommission'
+                ? 'Permanently decommission'
+                : 'Save change'}
+          </Button>
+        </>
+      }
       title={mode + ' · ' + row.name}
       description={ticket?.details.title ?? 'Manually reported · Times in Asia/Colombo'}
       closeDisabled={mutation.isPending}
       onClose={() => close(false)}
     >
       <form
+        id="machine-command"
         className="form-grid form-grid--two"
         onSubmit={(e) => {
           e.preventDefault()
@@ -200,20 +248,6 @@ export function MachineCommand({
           <Input type="url" name="document" placeholder="https://" />
         </Field>
         {mutation.error && <p role="alert">{mutation.error.message}</p>}
-        <Button
-          type="submit"
-          disabled={
-            mutation.isPending ||
-            (target === 'Assigned' && !worker) ||
-            (target === 'Maintenance' && !working.length)
-          }
-        >
-          {mutation.isPending
-            ? 'Saving…'
-            : mode === 'Decommission'
-              ? 'Permanently decommission'
-              : 'Save change'}
-        </Button>
       </form>
     </Dialog>
   )

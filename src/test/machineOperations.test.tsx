@@ -120,7 +120,7 @@ describe('machine operations', () => {
   })
 })
 
-it('isolates the five read-only samples from the active company and restores registry data on exit', async () => {
+it('loads the selected registry machine and its history from the active company', async () => {
   const user = userEvent.setup()
   const post = vi.spyOn(api, 'post')
   const list = vi.spyOn(api, 'list').mockImplementation((path) =>
@@ -138,22 +138,11 @@ it('isolates the five read-only samples from the active company and restores reg
     </QueryClientProvider>,
   )
   await screen.findByRole('button', { name: 'Press A' })
-  await user.click(screen.getByText('Preview 5 machines'))
-  expect(screen.getByRole('button', { name: 'Machine List' })).toHaveAttribute('aria-pressed', 'true')
-  expect(screen.queryByText('Add New Machine')).toBeNull()
-  await user.click(screen.getByRole('tab', { name: 'Conversions Machine' }))
-  expect(screen.getAllByRole('row')).toHaveLength(3)
-  await user.click(screen.getByRole('tab', { name: 'Production Machine' }))
-  expect(screen.getAllByRole('row')).toHaveLength(4)
-  await user.click(screen.getByRole('tab', { name: 'All Machines' }))
-  expect(screen.queryByText('Press A')).toBeNull()
-  expect(screen.getAllByRole('row')).toHaveLength(6)
-  await user.click(screen.getByText('Packing Machine 01'))
-  expect(screen.getByRole('dialog')).toHaveTextContent('MC-003')
-  expect(list.mock.calls.some(([path]) => path.includes('machine-postings'))).toBe(false)
+  expect(screen.queryByText('Preview 5 machines')).toBeNull()
+  await user.click(screen.getByRole('button', {name:'Press A'}))
+  expect(await screen.findByRole('dialog')).toHaveTextContent('Press A')
+  expect(list.mock.calls.some(([path,params])=>path==='/machine-postings' && params?.machine_id==='m1')).toBe(true)
   await user.keyboard('{Escape}')
-  await user.click(screen.getByText('Exit sample'))
-  expect(await screen.findByRole('button', { name: 'Press A' })).toBeVisible()
   expect(post).not.toHaveBeenCalled()
 })
 
@@ -179,13 +168,13 @@ it('counts scheduled work on the correct day across month boundaries', async () 
 it('groups machine actions on cards and in the table and hides decommission for non-admins', async () => {
   const user = userEvent.setup()
   const profile = vi.fn()
+  vi.spyOn(api, 'list').mockResolvedValue({items:[breakdown],page:1,pages:1,page_size:100,total:1})
   render(
     <QueryClientProvider client={new QueryClient()}>
       <MachineOperations
         company="CK"
         machines={[machine]}
         services={[]}
-        sample={[breakdown]}
         write
         admin={false}
         profile={profile}
@@ -195,7 +184,7 @@ it('groups machine actions on cards and in the table and hides decommission for 
       </MachineOperations>
     </QueryClientProvider>,
   )
-  await user.click(screen.getByRole('button', { name: 'Machine Board' }))
+  await user.click(await screen.findByRole('button', { name: 'Machine Board' }))
   for (const table of [false, true]) {
     if (table) await user.click(screen.getByText('Table view'))
     expect(screen.queryByText('Change status')).toBeNull()

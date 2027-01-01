@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { ArrowRight, Workflow } from 'lucide-react'
-import { Card, SectionTitle, Select } from './UI'
+import { Card, SectionTitle } from './UI'
 import { quantity } from '../lib/format'
+import { SearchSelect } from './SearchSelect'
 import './factory.css'
 
 type Stock = { rm_id: string; rm_type: string; store: string; qty: number }
@@ -46,11 +47,11 @@ export function MaterialFlow({
         title="Material flow"
         description={
           active
-            ? 'Current stock at each stage. Crushed and dried stock can go directly to production or pellets.'
+            ? 'Current stock at each stage. Crushed or hopper-dried chips can feed the pelletizer. Final production uses hopper-dried chips or loose pellets.'
             : 'Original workflow · Reconcile bulk and legacy chips before switching to staged production.'
         }
         actions={
-          <Select
+          <SearchSelect
             aria-label="Material flow RM type"
             value={rm}
             onChange={(e) => {
@@ -64,7 +65,7 @@ export function MaterialFlow({
                 {name}
               </option>
             ))}
-          </Select>
+          </SearchSelect>
         }
       />
       <div className="flow-route">
@@ -78,12 +79,12 @@ export function MaterialFlow({
       </div>
       <div className="flow-caption">
         <Workflow size={15} />
-        Optional washing route from Crushed
+        Crushed → Hopper dryer directly or via washing and drying
       </div>
       <div className="flow-route">
         {node('Washed', 'Washing')}
         <ArrowRight />
-        {node('Dried', 'Dryer', 'flow-ready')}
+        {node('Dried', 'Dryer → Hopper only')}
         <ArrowRight />
         {node('Hopper dried', 'Hopper dryer', 'flow-ready')}
       </div>
@@ -94,7 +95,8 @@ export function MaterialFlow({
       <div className="flow-route">
         {node('Waste', 'Sorted for sale', 'flow-other')}
         {node('Damaged', 'Recycle via crusher or shredder', 'flow-other')}
-        {node('Pellet', 'Sell directly', 'flow-ready')}
+        {node('Pellet', 'Final production or packing', 'flow-ready')}
+        {node('Packed pellet', 'Ready for sale', 'flow-ready')}
         {rows.some((s) => s.store === 'Legacy chips') &&
           node('Legacy chips', 'Classify before use', 'flow-other')}
       </div>

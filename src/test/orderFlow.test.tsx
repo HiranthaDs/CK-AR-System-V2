@@ -37,7 +37,7 @@ it('accepts an order beyond available stock and sends two unit prices', async ()
       unpacked: 0,
     })),
   })
-  await user.click(screen.getByText('New order'))
+  await user.click(screen.getByText('Create customer order'))
   await user.type(screen.getByLabelText('Customer'), 'Buyer')
   await user.type(screen.getByLabelText('Phone'), '123')
   await user.type(await screen.findByLabelText('Find product 1'), 'A')
@@ -49,6 +49,8 @@ it('accepts an order beyond available stock and sends two unit prices', async ()
   expect(post).not.toHaveBeenCalled()
   await user.selectOptions(screen.getAllByLabelText('Product')[1]!, 'B')
   await user.type(screen.getAllByLabelText('Units')[1]!, '4')
+  expect(screen.getByText(/2,160.00/)).toBeVisible()
+  await user.click(screen.getByRole('checkbox'))
   await user.click(screen.getByText('Confirm order'))
   await waitFor(() =>
     expect(post).toHaveBeenCalledWith(
@@ -103,6 +105,7 @@ it('limits invoice lines to this order and requires explicit unpacked release', 
   await user.type(direct, '10')
   await user.click(screen.getByText('Release & invoice'))
   expect(post).not.toHaveBeenCalled()
+  await user.type(screen.getByLabelText('Unpacked delivery reason'),'Customer collection')
   await user.click(screen.getByRole('checkbox'))
   await user.click(screen.getByText('Release & invoice'))
   await waitFor(() => expect(invoice).toHaveBeenCalledWith('sale1'))
@@ -180,7 +183,7 @@ it('uses the selected saved contact, distinguishes namesakes and clears stale de
       { id: 'b', name: 'Test buyer', phone: '0772', address: 'Shop B' },
     ],
   })
-  await user.click(screen.getByText('New order'))
+  await user.click(screen.getByText('Create customer order'))
   const input = screen.getByLabelText('Customer')
   await user.type(input, 'Test')
   await user.click(await screen.findByRole('option', { name: /0772/ }))
@@ -236,6 +239,7 @@ it('prefills only available units for the current order and supports a smaller r
   expect(screen.getByLabelText('Order product')).toHaveValue('A')
   await user.clear(units)
   await user.type(units, '20')
+  await user.click(screen.getByRole('checkbox'))
   await user.click(screen.getByText('Release & invoice'))
   await waitFor(() =>
     expect(post).toHaveBeenCalledWith(
@@ -314,6 +318,7 @@ it('finds an open order across years and invoices only this shipment through the
   await user.type(qty, '20')
   expect(screen.getByLabelText('Of which unpacked')).toHaveValue(0)
   expect(screen.getByText(/30 left after delivery/)).toBeVisible()
+  await user.click(screen.getByRole('checkbox'))
   await user.click(screen.getByText('Release & invoice'))
   await waitFor(() => expect(invoice).toHaveBeenCalledWith('sale1'))
   expect(post).toHaveBeenCalledTimes(1)
@@ -388,4 +393,35 @@ it('calculates production hours across midnight and rejects equal times', async 
   expect(screen.getByLabelText(/Working hours/)).toHaveValue(7.5)
   fireEvent.change(screen.getByLabelText(/End time/), { target: { value: '22:30' } })
   expect(screen.getByText(/They must differ/)).toBeVisible()
+})
+
+it('keeps installment plans independent from receipts and release invoices',async()=>{
+  const {user,post}=setup(
+    <OrderProfile company="ck" order={baseOrder as CustomerOrder} canWrite invoice={vi.fn()} payment={vi.fn()} initial="Installments"/>,
+    {'/customer-order-shortages':[orderLine]},
+  )
+  await user.click(await screen.findByText('Add installment'))
+  fireEvent.change(await screen.findByLabelText('Due date'),{target:{value:'2027-01-20'}})
+  await user.type(screen.getByLabelText('Planned amount'),'300')
+  await user.click(screen.getByText('Save installment'))
+  expect(post).toHaveBeenCalledTimes(1)
+  expect(post).toHaveBeenCalledWith('/order-installments',{order_id:'order-1',amount:300,due_date:'2027-01-20'},expect.any(String))
+})
+
+it('registers a pending cheque against the selected order without posting an invoice',async()=>{
+  const {user,post}=setup(
+    <OrderProfile company="ck" order={baseOrder as CustomerOrder} canWrite invoice={vi.fn()} payment={vi.fn()} initial="Payments"/>,
+    {'/customer-order-shortages':[orderLine]},
+  )
+  await user.click(await screen.findByText('Receive advance'))
+  await user.selectOptions(screen.getByLabelText('Method'),'cheque')
+  await user.type(screen.getByLabelText('Amount received'),'200')
+  await user.type(screen.getByLabelText('Bank'),'Sample')
+  await user.type(screen.getByLabelText('Cheque number'),'123')
+  fireEvent.change(screen.getByLabelText('Cheque date'),{target:{value:'2027-01-20'}})
+  await user.click(screen.getByRole('button',{name:/Register cheque/}))
+  expect(post).toHaveBeenCalledTimes(1)
+  expect(post).toHaveBeenCalledWith('/customer-funds',expect.objectContaining({
+    order_id:'order-1',action:'receive',method:'cheque',cheque_no:'123',amount:200,
+  }),expect.any(String))
 })

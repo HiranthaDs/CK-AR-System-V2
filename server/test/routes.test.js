@@ -22,6 +22,7 @@ POST /attendance/short-review
 POST /attendance/short-adjust
 GET /factory/crew
 GET /factory/labels
+GET /factory/rate-methods
 GET /factory/stores
 GET /factory/events
 GET /factory/sorting
@@ -30,9 +31,18 @@ GET /factory/qc
 GET /sales-customers
 GET /operation-choices
 GET /order-products
+GET /supplier-payables
+GET /customer-funds
+GET /order-stages
+GET /order-dues
+GET /order-fund-summary
+GET /sales-receipts
 GET /order-deliveries
 POST /factory
 POST /customer-orders
+POST /supplier-settlements
+POST /customer-funds
+POST /order-installments
 POST /order-deliveries
 GET /machine-postings
 GET /production-machine-output
@@ -597,6 +607,8 @@ it('restricts invoice searches to open orders in the selected company without af
     expect.objectContaining({column:'order_no',value:'0001'}),
     expect.objectContaining({column:'status',operator:'in',value:'confirmed,in_progress,ready'}),
   ])}))
+  await load({stage:'partial'})
+  expect(selectPage).toHaveBeenLastCalledWith('order_workspace',expect.objectContaining({companyId:'ar',filters:[{column:'stage',operator:'eq',value:'partial'}]}))
   await load({})
   expect(selectPage).toHaveBeenLastCalledWith('customer_orders',expect.objectContaining({filters:[]}))
 })
@@ -612,6 +624,10 @@ describe('factory posting validation', () => {
     [{ start: '07:00' }, 'end'],
     [{ start: '07:00', end: '07:00' }, 'end'],
     [{ qty: 11 }, 'workers'],
+    [{ method:'Manual',machine:undefined }, 'machine'],
+    [{ method:'Manual',process:'Washing' }, 'machine'],
+    [{ machine:undefined }, 'machine'],
+    [{ output:11 }, 'output'],
     [{ qty: 20, workers: [worker, worker] }, 'workers'],
   ])('rejects invalid batch %j before posting stock or earnings', async (changes, field) => {
     const { route } = matchRoute('POST', '/factory')
@@ -659,7 +675,7 @@ it.each([
   ['direct', [['order_id', 'is', 'null'], ['sale_items.item.stage', 'eq', 'finished']]],
   ['order', [['order_id', 'not.is', 'null']]],
   ['waste', [['sale_items.item.bin.store', 'eq', 'Waste']]],
-  ['pellet', [['sale_items.item.bin.store', 'eq', 'Pellet']]],
+  ['pellet', [['sale_items.item.bin.store', 'in', 'Pellet,Packed pellet']]],
 ])('filters %s invoices before pagination', async (category, expected) => {
   const { route } = matchRoute('GET', '/sales')
   const selectPage = vi.fn().mockResolvedValue({ items: [] })
@@ -685,4 +701,35 @@ it.each([10, 11])('rejects pure RM of %s kg for a 10 kg sorting batch', async (o
   await expect(route.handler({ body, params: {} })).rejects.toMatchObject({
     status: 422, errors: [{ type: 'custom', loc: ['body', 'output'] }],
   })
+})
+
+it.each([
+  ['Crushed','run',false], ['Dried','run',false], ['Dried','Pellet',false],
+  ['Crushed','Hopper Dryer',true], ['Crushed','Pellet',true], ['Hopper dried','Pellet',true],
+  ['Hopper dried','run',true], ['Pellet','run',true], ['Packed pellet','run',false],
+])('validates %s to %s in the active company',async(store,process,accepted)=>{
+  const id='00000000-0000-4000-8000-000000000009'
+  const {route}=matchRoute('POST','/factory')
+  const execute=vi.fn(),selectOne=vi.fn().mockResolvedValue({store})
+  const body={source:id,date:'2026-12-30',qty:10,output:9,overhead:0,machine:id,...(process==='run'
+    ?{action:'run',product:id,crew:[id],hours:2,shift:'Day'}
+    :{action:'process',process,type_id:id,workers:[{employee_id:id,task:process,rate_id:id,quantity_kg:10,rate_per_kg:5}]})}
+  const result=route.handler({body,params:{},principal:{companyId:'ck'},gateway:{selectOne,execute},headers:{'idempotency-key':'factory-test'}})
+  if(accepted)await result
+  else await expect(result).rejects.toMatchObject({status:422})
+  expect(selectOne).toHaveBeenCalledWith('factory_stores',id,expect.objectContaining({companyId:'ck'}))
+  expect(execute).toHaveBeenCalledTimes(accepted?1:0)
+})
+
+it('scopes advance previews to posted invoices for one order in the active company',async()=>{
+  const {route}=matchRoute('GET','/order-dues')
+  const order_id='00000000-0000-4000-8000-000000000010'
+  const selectPage=vi.fn().mockResolvedValue({items:[]})
+  const load=id=>route.handler({principal:{companyId:'ck',permissions:['sales.read']},
+    query:new URLSearchParams({order_id:id}),config:{defaultPageSize:30,maxPageSize:100},gateway:{selectPage}})
+  await load(order_id)
+  expect(selectPage).toHaveBeenCalledWith('sales',expect.objectContaining({companyId:'ck',filters:[
+    {column:'status',operator:'eq',value:'posted'},{column:'order_id',operator:'eq',value:order_id}
+  ]}))
+  await expect(load('invalid')).rejects.toMatchObject({status:422})
 })
