@@ -274,3 +274,46 @@
 .search-results button:is(:hover, :focus-visible) {
   background: #e8f0ff;
 }
+.transaction-review .review-primary {
+  padding: 20px;
+  background: #263f73;
+  box-shadow: 0 4px 10px #203e761c;
+}
+.transaction-review .review-primary strong {
+  font-size: 30px;
+}
+.transaction-review .review-card {
+  padding: 16px;
+  margin: 14px 0 0;
+}
+.transaction-review .review-card h4 {
+  margin: 0 0 10px;
+  font-size: 14px;
+  color: #21334d;
+}
+.transaction-review .review-card > div:last-child {
+  border: 0;
+  padding-bottom: 0;
+}
+.transaction-review .yield-bar {
+  appearance: none;
+  background: #da992d;
+  border: none;
+  border-radius: 20px;
+  overflow: hidden;
+  height: 14px;
+  margin: 0 0 5px;
+}
+.yield-bar::-webkit-progress-bar { background: #da992d; }
+.yield-bar::-webkit-progress-value { background: #15996e; }
+.yield-bar::-moz-progress-bar { background: #15996e; }
+.yield-output::before, .yield-loss::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 8px;
+  border-radius: 3px;
+  background: #15996e;
+}
+.yield-loss::before { background: #da992d; }

@@ -26,6 +26,7 @@ export function TransactionDialog({ summary, children, ...props }: Props) {
 export function Review({
   label,
   value,
+  subtitle,
   rows,
   progress,
   warning,
@@ -33,6 +34,7 @@ export function Review({
 }: {
   label: string
   value: ReactNode
+  subtitle?: ReactNode
   rows: [string, ReactNode][]
   progress?: number | undefined
   warning?: ReactNode
@@ -43,8 +45,9 @@ export function Review({
       <section className="review-primary">
         <small>{label}</small>
         <strong>{value}</strong>
+        {subtitle && <span>{subtitle}</span>}
       </section>
-      <section className="review-card">
+      {rows.length > 0 && <section className="review-card">
         {rows.map(([name, content]) => (
           <div key={name}>
             <span>{name}</span>
@@ -54,7 +57,7 @@ export function Review({
         {progress !== undefined && (
           <progress aria-label={label} max={1} value={Math.min(1, Math.max(0, progress || 0))} />
         )}
-      </section>
+      </section>}
       {warning && <p className="review-warning">{warning}</p>}
       {children}
     </>

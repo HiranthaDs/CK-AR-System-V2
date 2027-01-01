@@ -6623,3 +6623,61 @@ tbody tr:hover {
   border-color: transparent;
   outline: none;
 }
+
+#workspace-heading:empty,
+.page-header[hidden],
+.topbar + main .page-header:has(> .page-header__actions > .row-actions:empty),
+.topbar:has(#workspace-heading h1) .topbar__identity strong {
+  display: none;
+}
+#workspace-heading {
+  flex: 1;
+  min-width: 0;
+}
+#workspace-heading h1,
+#workspace-heading p {
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#workspace-heading h1 {
+  font-size: clamp(16px, 1.5vw, 21px);
+  letter-spacing: -.03em;
+}
+#workspace-heading p {
+  color: var(--muted);
+  font-size: 12px;
+}
+.topbar:has(#workspace-heading h1) + main .page-header {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+@media (max-width: 900px) {
+  #workspace-heading p, #workspace-heading .eyebrow {
+    display: none;
+  }
+  .page-header__actions {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+}
+
+@media screen {
+  .topbar:has(#workspace-heading h1) + .page-content {
+    padding-top: 8px;
+  }
+
+  .topbar:has(#workspace-heading h1) + .page-content
+    .page-stack > .page-header:first-child + .tabs {
+    grid-row: 1;
+  }
+
+  .topbar:has(#workspace-heading h1) + .page-content .page-stack > .page-header:first-child:not([hidden]):has(+ .tabs) {
+    margin-top: -14px;
+  }
+
+  .topbar:has(#workspace-heading h1) + .page-content .page-stack.erp-v2 > .page-header:first-child:not([hidden]):has(+ .tabs) {
+    margin-top: -10px;
+  }
+}

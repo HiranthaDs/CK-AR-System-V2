@@ -84,6 +84,10 @@ const workerSchema = z.object({
   message: 'Enter a positive rate or daily target and pay.',
 })
 
+const colomboTime = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Colombo', hour: '2-digit', minute: '2-digit',
+})
+
 const times = { start_time: z.string().optional(), end_time: z.string().optional() }
 function checkTimes(value: {start_time?: string | undefined;end_time?: string | undefined}, ctx:z.RefinementCtx) {
   if (!!value.start_time !== !!value.end_time || (value.start_time && value.start_time === value.end_time))
@@ -691,8 +695,37 @@ function ConversionDialog({ company, open, record, mutation, onClose }: { compan
     })
   })
   if (addingType) return <ConversionTypeDialog open record={null} onCreated={item=>chooseType(item.id,item)} onClose={()=>setAddingType(false)}/>
+  const input = numberValue(watched.input_kg)
+  const output = numberValue(watched.output_kg)
+  const material = selectedBulk ? input * numberValue(selectedBulk.average_unit_cost) : undefined
+  const total = material === undefined ? undefined : material + labor + numberValue(watched.overhead_cost)
+  const kg = (value: number) => quantity(value, 6) + ' kg'
   return (
-    <Dialog summary={<Review label="Chip output" value={quantity(watched.output_kg,6)+' kg'} rows={[[ 'Input',quantity(watched.input_kg,6)+' kg'],['Waste / gain',quantity(waste,6)+' kg'],['After posting',availableInputKg!=null?quantity(availableInputKg-numberValue(watched.input_kg),6)+' kg':'—'],['Labor allocation',money(labor)],['Overhead',money(watched.overhead_cost)]]} progress={numberValue(watched.output_kg)/numberValue(watched.input_kg)} warning={waste<0?'Review output greater than input.':undefined}/>} open={open} onClose={onClose} title={record ? 'Correct bulk-to-chip conversion' : 'Post bulk-to-chip conversion'} description={record ? 'The original record and its accounting trail remain intact as a reversal; this saves a linked corrected replacement.' : 'Choose saved setup values for fast entry, or select Manual to type one-off data.'} size="wide" closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={onClose} disabled={mutation.isPending}>Cancel</Button><Button icon={Recycle} loading={mutation.isPending} onClick={() => void submit()}>{record ? 'Save correction' : 'Post conversion & earnings'}</Button></>}>
+    <Dialog summary={
+      <Review label="Conversion output" value={kg(output)} subtitle={selectedBulk?.item_name ?? record?.source_item?.name}
+        rows={[]} warning={waste < 0 ? 'Review output greater than input.' : undefined}>
+        <section className="review-card">
+          <h4>Process yield</h4>
+          <progress className="yield-bar" aria-label="Process yield" max={input || 1} value={output} />
+          <div><span className="yield-output">Output</span><b>{kg(output)}</b></div>
+          <div><span className="yield-loss">{waste < 0 ? 'Process gain' : 'Process loss'}</span><b>{kg(Math.abs(waste))}</b></div>
+        </section>
+        <section className="review-card">
+          <h4>Conversion cost estimate</h4>
+          <div><span>Material cost</span><b>{material === undefined ? '—' : money(material)}</b></div>
+          <div><span>Estimated labor</span><b>{money(labor)}</b></div>
+          <div><span>Overhead</span><b>{money(watched.overhead_cost)}</b></div>
+          <div><span>Total estimated cost</span><b>{total === undefined ? '—' : money(total)}</b></div>
+          <div><span>Cost per output kg</span><b>{total !== undefined && output > 0 ? money(total / output) : '—'}</b></div>
+          <div><span>Worker allocation</span><b>{kg(assigned)} / {kg(input)}</b></div>
+        </section>
+        <section className="review-card">
+          <h4>Posting position</h4>
+          <div><span>Source remaining</span><b>{availableInputKg == null ? '—' : kg(availableInputKg - input)}</b></div>
+          <div><span>Destination</span><b>{watched.chip_name || '—'}</b></div>
+        </section>
+      </Review>
+    } open={open} onClose={onClose} title={record ? 'Correct bulk-to-chip conversion' : 'Post bulk-to-chip conversion'} description={record ? 'The original record and its accounting trail remain intact as a reversal; this saves a linked corrected replacement.' : 'Choose saved setup values for fast entry, or select Manual to type one-off data.'} size="wide" closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={onClose} disabled={mutation.isPending}>Cancel</Button><Button icon={Recycle} loading={mutation.isPending} onClick={() => void submit()}>{record ? 'Save correction' : 'Post conversion & earnings'}</Button></>}>
       <form className="form-stack" onSubmit={(event) => void submit(event)}>
         <div className="form-grid form-grid--three">
           <RemoteSelect<InventoryPosition>
@@ -703,8 +736,17 @@ function ConversionDialog({ company, open, record, mutation, onClose }: { compan
             onChange={(value) => form.setValue('source_item_id', value, { shouldValidate: true })}
             onSelectItem={(item) => {
               setSelectedBulk(item)
-              if (!item) return
-              const available = numberValue(item.quantity_on_hand) + (record?.source_item_id === item.item_id ? numberValue(record.input_kg) : 0)
+              if (!item) {
+                form.setValue('input_kg', 0)
+                chooseType('')
+                return
+              }
+              if (record && record.source_item_id === item.item_id) {
+                form.setValue('input_kg', numberValue(record.input_kg), { shouldValidate: true })
+                chooseType(record.conversion_type_id ?? '')
+                return
+              }
+              const available = numberValue(item.quantity_on_hand)
               form.setValue('input_kg', available, { shouldValidate: true })
               const matchingType = conversionTypeForBulkMaterial(types, item.item_name)
               chooseType(matchingType?.id ?? '__manual__')
@@ -729,8 +771,16 @@ function ConversionDialog({ company, open, record, mutation, onClose }: { compan
           <Field label="Chip stock name" required className="field--span-2" error={form.formState.errors.chip_name?.message}><Input {...form.register('chip_name')} readOnly /></Field>
           {!selectedTypeId ? <Field label="Manual conversion type" required error={form.formState.errors.chip_type?.message}><Input value={form.watch('chip_type')} onChange={(event) => { const value = event.target.value; form.setValue('chip_type', value, { shouldValidate: true }); form.setValue('chip_name', autoChipStockNameForConversion(value), { shouldValidate: true }) }} placeholder="Describe this conversion" /></Field> : null}
           <Field label="Output kg" required error={form.formState.errors.output_kg?.message}><Input type="number" min="0.000001" step="0.000001" {...form.register('output_kg')} /></Field>
-          <Field label="Start time (Colombo)"><Input type="time" {...form.register('start_time')} /></Field>
-          <Field label="End time" hint="Earlier end means next day. Leave both blank if unknown." error={form.formState.errors.end_time?.message}><Input type="time" {...form.register('end_time')} /></Field>
+          <Field label="Start time (Colombo)"><Input type="time" {...form.register('start_time')} />
+              <button type="button" onClick={() => {
+                form.setValue('start_time', colomboTime.format(new Date()), { shouldDirty: true, shouldValidate: true })
+              }}>Use current time</button>
+            </Field>
+          <Field label="End time" hint="Earlier end means next day. Leave both blank if unknown." error={form.formState.errors.end_time?.message}><Input type="time" {...form.register('end_time')} />
+              <button type="button" onClick={() => {
+                form.setValue('end_time', colomboTime.format(new Date()), { shouldDirty: true, shouldValidate: true })
+              }}>Use current time</button>
+            </Field>
           <OverheadCostField inputId="conversion-overhead-cost"><Input id="conversion-overhead-cost" type="number" min="0" step="0.01" {...form.register('overhead_cost')} /></OverheadCostField>
           <div className="calculated-field"><span>Waste / gain</span><strong className={waste < 0 ? 'text-danger' : ''}>{quantity(waste)} kg</strong><small>Maximum output: {quantity(numberValue(watched.input_kg) * 1.02)} kg</small></div>
           <div className="calculated-field"><span>Labor allocation</span><small>{sameTask ? quantity(assigned,6)+' / '+quantity(watched.input_kg,6)+' kg assigned' : 'Each task has its own allocation'}</small></div>
@@ -804,8 +854,18 @@ function ProductionDialog({ company, open, record, initialProduct, mutation, onC
         <Field label="Production date" required><Input type="date" {...form.register('production_date')} /></Field>
         <Field label="Shift"><Select {...form.register('shift')}><option value="">Select shift</option><option value="Day">Day shift</option><option value="Night">Night shift</option></Select></Field>
         <MachineSelect company={company} value={form.watch('machine_id')} error={form.formState.errors.machine_id?.message} change={id=>form.setValue('machine_id',id,{shouldValidate:true})}/>
-          <Field label="Start time (Colombo)"><Input type="time" {...form.register('start_time',{onChange:updateHours})} /></Field>
-          <Field label="End time" hint="Earlier end means next day. Leave both blank if unknown." error={form.formState.errors.end_time?.message}><Input type="time" {...form.register('end_time',{onChange:updateHours})} /></Field>
+          <Field label="Start time (Colombo)"><Input type="time" {...form.register('start_time',{onChange:updateHours})} />
+              <button type="button" onClick={() => {
+                form.setValue('start_time', colomboTime.format(new Date()), { shouldDirty: true, shouldValidate: true })
+                updateHours()
+              }}>Use current time</button>
+            </Field>
+          <Field label="End time" hint="Earlier end means next day. Leave both blank if unknown." error={form.formState.errors.end_time?.message}><Input type="time" {...form.register('end_time',{onChange:updateHours})} />
+              <button type="button" onClick={() => {
+                form.setValue('end_time', colomboTime.format(new Date()), { shouldDirty: true, shouldValidate: true })
+                updateHours()
+              }}>Use current time</button>
+            </Field>
         <RemoteSelect<Employee> label="Operator" endpoint="/employees" queryKey="production-operator" query={{ status: 'active' }} value={form.watch('operator_employee_id')} onChange={(value) => form.setValue('operator_employee_id', value, { shouldValidate: true })} optionValue={(employee) => employee.id} optionLabel={(employee) => `${employee.name} · ${employee.employee_no ?? 'No ID'}`} required error={form.formState.errors.operator_employee_id?.message} selectedLabel={record?.operator?.name} />
         <Field label="Working hours" hint="Calculated from times. Adjust for breaks."><Input type="number" min="0" step="0.01" {...form.register('working_hours')} /></Field>
         <OverheadCostField inputId="production-overhead-cost"><Input id="production-overhead-cost" type="number" min="0" step="0.01" {...form.register('overhead_cost')} /></OverheadCostField>
@@ -826,7 +886,8 @@ function ProductionDialog({ company, open, record, initialProduct, mutation, onC
         <Field label="Selling price" required hint="Auto-filled from the selected Product Master record." error={form.formState.errors.selling_price?.message}><Input type="number" min="0.01" step="0.01" {...form.register('selling_price')} readOnly /></Field>
         <h3 className="field--span-3">Materials and output</h3>
         <RemoteSelect<InventoryPosition> label="Converted chip" endpoint="/inventory/chips" queryKey="production-chip" example={record ? undefined : 'ABS Chip • 0 kg available (example only)'}
-          includeOption={item => !!record || item.item_name?.trim().toLowerCase() !== 'auto abs chip' || numberValue(item.quantity_on_hand) !== 0} value={form.watch('chip_item_id')} onChange={(value) => form.setValue('chip_item_id', value, { shouldValidate: true })} onSelectItem={(item) => { setSelectedChip(item); if (item) form.setValue('input_kg', record?.chip_item_id === item.item_id ? numberValue(record.input_kg) : numberValue(item.quantity_on_hand), { shouldValidate: true }) }} optionValue={(item) => item.item_id} optionLabel={(item) => `${item.item_name} • ${quantity(item.quantity_on_hand)} kg available`} required error={form.formState.errors.chip_item_id?.message} selectedLabel={record?.chip_item?.name} />
+          includeOption={item => !!record || item.item_name?.trim().toLowerCase() !== 'auto abs chip' || numberValue(item.quantity_on_hand) !== 0} value={form.watch('chip_item_id')} onChange={(value) => form.setValue('chip_item_id', value, { shouldValidate: true })} onSelectItem={(item) => { setSelectedChip(item)
+            form.setValue('input_kg', !item ? 0 : record?.chip_item_id === item.item_id ? numberValue(record.input_kg) : numberValue(item.quantity_on_hand), { shouldValidate: true }) }} optionValue={(item) => item.item_id} optionLabel={(item) => `${item.item_name} • ${quantity(item.quantity_on_hand)} kg available`} required error={form.formState.errors.chip_item_id?.message} selectedLabel={record?.chip_item?.name} />
         <Field label="Chip input (kg)" required error={form.formState.errors.input_kg?.message} hint={chipAvailable != null ? `${quantity(chipAvailable, 6)} kg available for this entry.` : undefined}><Input type="number" min="0.000001" max={chipAvailable} step="0.000001" {...form.register('input_kg')} /></Field>
         <Field label="Output quantity" required error={form.formState.errors.output_quantity?.message}><Input type="number" min="0.000001" step="0.000001" {...form.register('output_quantity')} /></Field>
         <Field label="Notes" className="field--span-3"><Textarea rows={2} {...form.register('notes')} /></Field>

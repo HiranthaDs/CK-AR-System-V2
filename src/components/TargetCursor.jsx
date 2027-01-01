@@ -8,10 +8,6 @@ const CORNER_ANGLES = [0, 90, 180, 270]
 const QUARTER = Math.PI / 2
 const OVERFLOW_CLIPS = /^(auto|scroll|hidden|clip)$/
 const NATIVE_CURSOR = [
-  'input:not([type="checkbox"], [type="radio"], [type="button"], [type="reset"], [type="submit"])',
-  'select',
-  'textarea',
-  '[contenteditable]:not([contenteditable="false"])',
   ':disabled',
   '[aria-disabled="true"]',
   '[data-disabled]',
@@ -27,6 +23,11 @@ const spring = (state, goal, stiffness, damping, dt) => {
 }
 
 const resolveElement = (value) => (value && 'current' in value ? value.current : value) || null
+
+function isPickerOption(target) {
+  return target instanceof HTMLOptionElement &&
+    CSS.supports('selector(select:open)') && Boolean(target.closest('select:open'))
+}
 
 function clippingAncestors(target) {
   const ancestors = []
@@ -153,13 +154,21 @@ const TargetCursor = ({
 
     const lockOn = (next) => {
       if (next === target) return
+      // The picker lives above document stacking contexts. Lift the same cursor over it.
+      if (root.showPopover && isPickerOption(next)) {
+        root.popover = 'manual'
+        root.showPopover()
+      } else if (root.hasAttribute('popover')) {
+        root.hidePopover()
+        root.removeAttribute('popover')
+      }
       target = next
       if (target) {
         const angle = turn.x
         quarter = Math.round(angle / QUARTER)
         const corner = parseFloat(getComputedStyle(target).borderTopLeftRadius) || 0
         targetRadius = corner
-        ancestors = clippingAncestors(target)
+        ancestors = isPickerOption(target) ? [] : clippingAncestors(target)
         spinSpeed = 0
       } else {
         ancestors = []

@@ -49,3 +49,33 @@
     display: none;
   }
 }
+
+/* Native pickers render above the document cursor overlay. */
+@supports (appearance: base-select) {
+  select:not([multiple], [size]),
+  select:not([multiple], [size])::picker(select) {
+    appearance: base-select;
+  }
+  select:not([multiple], [size])::picker(select) {
+    border: 1px solid #dce4ef;
+    border-radius: 8px;
+    padding: 4px;
+    max-height: 45dvh;
+  }
+  select:not([multiple], [size]) option {
+    position: relative;
+    padding: 8px 12px;
+  }
+  select.select::picker-icon {
+    display: none;
+  }
+}
+
+.target-cursor[popover] {
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}

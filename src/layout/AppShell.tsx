@@ -189,6 +189,7 @@ export function AppShell() {
             aria-controls="primary-navigation"
             aria-expanded={window.matchMedia('(max-width: 900px)').matches ? drawerOpen : !sidebarCollapsed}
           ><Menu /></button>
+          <div id="workspace-heading" />
           <div className="topbar__identity">
             <div>
               <strong>{visibleNavItems.find((item) => (location.pathname + "/").startsWith(`${basePath}${item.to}/`))?.label ?? me.active_company_code + ' SYS'}</strong>

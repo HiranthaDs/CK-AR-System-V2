@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import './transaction.css'
 import { X } from 'lucide-react'
 
 interface DialogProps {
@@ -37,8 +38,35 @@ export function Dialog({
 }: DialogProps) {
   const titleId = useId()
   const descriptionId = useId()
+  const [fields, setFields] = useState({ filled: 0, total: 0 })
   const panelRef = useRef<HTMLDivElement>(null)
 
+  const inspectForm = open && !panelClassName && size !== 'workspace'
+  useEffect(() => {
+    const body = panelRef.current?.querySelector('.dialog__body')
+    if (!inspectForm || !body) return
+    function refresh() {
+      const inputs = body!.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+        'form :is(input, select, textarea):enabled:not([type="hidden"], [type="submit"], [type="button"], [readonly])',
+      )
+      const total = inputs.length
+      const filled = Array.from(inputs).filter(input =>
+        input instanceof HTMLInputElement && ['checkbox', 'radio'].includes(input.type)
+          ? input.checked : Boolean(input.value.trim()),
+      ).length
+      setFields(previous => previous.total === total && previous.filled === filled ? previous : { filled, total })
+    }
+    refresh()
+    const observer = new MutationObserver(refresh)
+    observer.observe(body, { subtree: true, childList: true, attributes: true, attributeFilter: ['value', 'disabled'] })
+    body.addEventListener('input', refresh)
+    return () => {
+      observer.disconnect()
+      body.removeEventListener('input', refresh)
+    }
+  }, [inspectForm])
+
+  const showReview = inspectForm && fields.total > 0
   useEffect(() => {
     if (!open) return
     const previouslyFocused = document.activeElement as HTMLElement | null
@@ -94,7 +122,7 @@ export function Dialog({
       if (event.target === event.currentTarget && !closeDisabled) onClose()
     }}>
       <div
-        className={`dialog dialog--${size} ${panelClassName ?? ""}`}
+        className={`dialog dialog--${showReview ? 'wide transaction' : size} ${panelClassName ?? ""}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -111,7 +139,26 @@ export function Dialog({
             <X size={20} />
           </button>
         </header>
-        <div className="dialog__body">{children}</div>
+        <div className="dialog__body">
+          {inspectForm ? <div className={showReview ? 'transaction-fields' : undefined} style={showReview ? undefined : { display: 'contents' }}>{children}</div> : children}
+          {showReview && (
+            <aside className="transaction-review" aria-label="Transaction summary">
+              <header><h3>Live summary</h3><span>Live preview</span></header>
+              <div aria-live="polite">
+                <section className="review-primary">
+                  <small>Fields filled</small>
+                  <strong>{fields.filled} / {fields.total}</strong>
+                  <span>{title}</span>
+                </section>
+                <section className="review-card">
+                  <h4>Form progress</h4>
+                  <progress aria-label="Fields filled" max={fields.total} value={fields.filled} />
+                  <div><span>Empty fields</span><b>{fields.total - fields.filled}</b></div>
+                </section>
+              </div>
+            </aside>
+          )}
+        </div>
         {footer ? <footer className="dialog__footer">{footer}</footer> : null}
       </div>
     </div>

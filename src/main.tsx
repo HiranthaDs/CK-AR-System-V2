@@ -13,8 +13,11 @@ import TargetCursor from './components/TargetCursor'
 import './styles.css'
 
 const cursorTargets = [
+  'option', 'tbody > tr:has(> td:not([colspan]))',
+  '.stat-card', '.metric', '.product-admin-card', '.line-card', '.review-card', '.review-primary',
   'button', 'a[href]', 'summary', '.cursor-target',
-  'input:is([type="checkbox"], [type="radio"], [type="button"], [type="reset"], [type="submit"])',
+  'input:not([type="hidden"])', 'textarea', 'select',
+  '[contenteditable]:not([contenteditable="false"])', '[role="combobox"]', '[role="textbox"]',
   '[role="button"]', '[role="tab"]', '[role="switch"]', '[role="option"]',
   '[role="menuitem"]', '[role="menuitemcheckbox"]', '[role="menuitemradio"]',
 ].join(', ')

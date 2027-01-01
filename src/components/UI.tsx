@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import {
   AlertTriangle,
   ChevronLeft,
@@ -11,6 +12,8 @@ import {
 } from 'lucide-react'
 import {
   forwardRef,
+  useLayoutEffect,
+  useState,
   useEffect,
   useRef,
   type ButtonHTMLAttributes,
@@ -61,14 +64,25 @@ export function PageHeader({
   description: string
   actions?: ReactNode | undefined
 }) {
+  const header = useRef<HTMLElement>(null)
+  const [slot, setSlot] = useState<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    if (header.current?.closest('#main-content') && !header.current.closest('.dialog')) {
+      setSlot(document.getElementById('workspace-heading'))
+    }
+  }, [])
+
+  const heading = (
+    <div title={description}>
+      {eyebrow && <span className="eyebrow">{eyebrow}</span>}
+      <h1>{title}</h1>
+      <p>{description}</p>
+    </div>
+  )
   return (
-    <header className="page-header">
-      <div>
-        {eyebrow ? <span className="eyebrow">{eyebrow}</span> : null}
-        <h1>{title}</h1>
-        <p>{description}</p>
-      </div>
-      {actions ? <div className="page-header__actions">{actions}</div> : null}
+    <header ref={header} className="page-header" hidden={!!slot && !actions}>
+      {slot ? createPortal(heading, slot) : heading}
+      {actions && <div className="page-header__actions">{actions}</div>}
     </header>
   )
 }
