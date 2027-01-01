@@ -8,7 +8,7 @@ import { FactoryPanel } from '../components/Factory'
 import { InvoiceActionsDialog } from '../components/InvoiceActionsDialog'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useFieldArray, useForm, useWatch } from 'react-hook-form'
+import { useFieldArray, useForm } from 'react-hook-form'
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Banknote, ClipboardList, Download, ExternalLink, FileBarChart, FileText, MessageCircle, Pencil, Plus, Printer, ReceiptText, RotateCcw, ShoppingCart, Trash2, WalletCards } from 'lucide-react'
@@ -51,7 +51,6 @@ type InvoiceTab = keyof typeof invoiceTabs
 
 type SalesTab = 'waste' | 'pellet' | 'shortages' | 'orders' | 'invoices' | 'quotations' | 'outstanding' | 'report'
 const salesTabs: SalesTab[] = ['waste','pellet','orders','shortages', 'invoices', 'quotations', 'outstanding', 'report']
-type OrderBucket = 'all' | 'pending' | 'waiting' | 'partially_released' | 'completed' | 'cancelled'
 
 
 const lineSchema = z.object({
@@ -137,7 +136,6 @@ export function SalesPage() {
   }, { replace: true })
   const [page, setPage] = useState(1)
   const [search, setSearch] = useState('')
-  const [orderBucket, setOrderBucket] = useState<OrderBucket>('all')
   const [newInvoice, setNewInvoice] = useState(false)
   const [saleOpen, setSaleOpen] = useState(false)
   const [editingSale, setEditingSale] = useState<Sale | null>(null)
@@ -187,8 +185,8 @@ export function SalesPage() {
   })
   const numberSearch=/^#?\d+$/.test(search.trim())?search.trim().replace(/^#/,'').padStart(4,'0'):null
   const ordersQuery = useQuery({
-    queryKey: ['customer-orders', me.active_company_id, year, page, search, orderNo, orderBucket],
-    queryFn: ({ signal }) => api.list<CustomerOrder>('/customer-orders', { ...(orderNo||numberSearch?{order_no:orderNo||numberSearch}:dateQuery), ...(orderBucket !== 'all' ? { order_bucket: orderBucket } : {}), page, page_size: pageSize, q: numberSearch?'':search }, signal),
+    queryKey: ['customer-orders', me.active_company_id, year, page, search,orderNo],
+    queryFn: ({ signal }) => api.list<CustomerOrder>('/customer-orders', { ...(orderNo||numberSearch?{order_no:orderNo||numberSearch}:dateQuery), page, page_size: pageSize, q: numberSearch?'':search }, signal),
     enabled: tab === 'orders',
   })
   const ordersCompanyQuery = useQuery({
@@ -320,7 +318,7 @@ export function SalesPage() {
         <StatCard label="Balance" hint="This page" value={money(visibleDue)} icon={WalletCards} tone="amber" />
       </div> : null}
       {tab==='orders'&&orderNo&&<div className="row-actions"><Button variant="secondary" onClick={()=>changeTab('orders')}>Clear order filter · {orderNo} ×</Button></div>}
-      {tab === 'pellet'||tab === 'waste' ? <FactoryPanel key={tab+me.active_company_id} company={me.active_company_id} area={tab} write={canWrite}/> : tab === 'shortages' ? <Shortages company={me.active_company_id} write={canWrite} /> : tab === 'orders' ? <CustomerOrdersList query={ordersQuery} bucket={orderBucket} onBucketChange={(value) => { setOrderBucket(value); setPage(1) }} page={page} setPage={setPage} search={search} setSearch={setSearch} canWrite={canWrite} onOpen={viewOrder} onPrint={(order) => void printOrder(order)} printingOrderId={printingOrderId} /> : tab === 'quotations' ? <QuotationList canWrite={canWrite} query={quotationsQuery} page={page} setPage={setPage} search={search} setSearch={setSearch} editingId={editQuotationMutation.isPending ? editQuotationMutation.variables : undefined} onAdd={() => { setEditingQuotation(null); setQuotationOpen(true) }} onPreview={(quotation) => setQuotationActionId(quotation.id)} onEdit={(quotation) => editQuotationMutation.mutate(quotation.id)} onCancel={setCancelQuotation} /> : <Card className={tab === 'report' ? 'print-area' : undefined}>
+      {tab === 'pellet'||tab === 'waste' ? <FactoryPanel key={tab+me.active_company_id} company={me.active_company_id} area={tab} write={canWrite}/> : tab === 'shortages' ? <Shortages company={me.active_company_id} write={canWrite} /> : tab === 'orders' ? <CustomerOrdersList query={ordersQuery} page={page} setPage={setPage} search={search} setSearch={setSearch} canWrite={canWrite} onOpen={viewOrder} onPrint={(order) => void printOrder(order)} printingOrderId={printingOrderId} /> : tab === 'quotations' ? <QuotationList canWrite={canWrite} query={quotationsQuery} page={page} setPage={setPage} search={search} setSearch={setSearch} editingId={editQuotationMutation.isPending ? editQuotationMutation.variables : undefined} onAdd={() => { setEditingQuotation(null); setQuotationOpen(true) }} onPreview={(quotation) => setQuotationActionId(quotation.id)} onEdit={(quotation) => editQuotationMutation.mutate(quotation.id)} onCancel={setCancelQuotation} /> : <Card className={tab === 'report' ? 'print-area' : undefined}>
         <SectionTitle
           title={tab === 'outstanding' ? 'Outstanding invoices' : tab === 'report' ? 'Sales report' : category}
           description="Search by invoice number. Page totals exclude reversed invoices."
@@ -343,8 +341,8 @@ export function SalesPage() {
         close={() => setNewInvoice(false)}
         direct={() => { setNewInvoice(false); setEditingSale(null); setSaleOpen(true) }}
         invoice={id => { setNewInvoice(false); setInvoiceActionId(id) }} />}
-      <SaleDialog key={me.active_company_id+String(saleOpen)+(editingSale?.id ?? 'new')} open={saleOpen} record={editingSale} mutation={saleMutation} onClose={() => { setSaleOpen(false); setEditingSale(null) }} />
-      <QuotationDialog key={me.active_company_id+String(quotationOpen)+(editingQuotation?.id ?? 'new')} open={quotationOpen} record={editingQuotation} mutation={quotationMutation} onClose={() => { setQuotationOpen(false); setEditingQuotation(null) }} />
+      <SaleDialog key={me.active_company_id+String(saleOpen)} open={saleOpen} record={editingSale} mutation={saleMutation} onClose={() => { setSaleOpen(false); setEditingSale(null) }} />
+      <QuotationDialog key={me.active_company_id+String(quotationOpen)} open={quotationOpen} record={editingQuotation} mutation={quotationMutation} onClose={() => { setQuotationOpen(false); setEditingQuotation(null) }} />
       <QuotationActionsDialog quotationId={quotationActionId} onClose={() => setQuotationActionId(null)} />
       {selectedOrder&&<CustomerOrderDialog canVerify={canVerify} initial={profileSection} company={me.active_company_id} invoice={setInvoiceActionId} payment={setPaymentSale} canWrite={canWrite} key={selectedOrder.id} order={ordersQuery.data?.items.find(o=>o.id===selectedOrder.id)??selectedOrder} mutation={orderStatusMutation} printing={printingOrderId===selectedOrder.id} onPrint={order=>void printOrder(order)} onClose={()=>setSelectedOrder(null)}/>}
       <InvoiceActionsDialog saleId={invoiceActionId} onClose={() => setInvoiceActionId(null)} />
@@ -364,10 +362,8 @@ function orderStatusTone(status: CustomerOrderStatus) {
   return 'neutral' as const
 }
 
-function CustomerOrdersList({ canWrite, query, bucket, onBucketChange, page, setPage, search, setSearch, onOpen, onPrint, printingOrderId }: {
+function CustomerOrdersList({ canWrite, query, page, setPage, search, setSearch, onOpen, onPrint, printingOrderId }: {
   query: ReturnType<typeof useQuery<Page<CustomerOrder>>>
-  bucket: OrderBucket
-  onBucketChange: (value: OrderBucket) => void
   page: number
   setPage: (page: number) => void
   search: string
@@ -381,46 +377,18 @@ function CustomerOrdersList({ canWrite, query, bucket, onBucketChange, page, set
   return <Card>
     <SectionTitle title="Customer orders" description="Open an order to check stock, release products, invoice deliveries and record payments." />
     <InlineNotice tone="success" title="No stock information is shared">Customers see active product details and selling prices only. Confirm availability before moving an order to Confirmed.</InlineNotice>
-    <Tabs value={bucket} onChange={onBucketChange} ariaLabel="Customer order status" items={[
-      { value: 'all', label: 'All orders' },
-      { value: 'pending', label: 'Pending' },
-      { value: 'waiting', label: 'Waiting' },
-      { value: 'partially_released', label: 'Partially released' },
-      { value: 'completed', label: 'Completed' },
-      { value: 'cancelled', label: 'Rejected / cancelled' },
-    ]} />
     <div className="toolbar"><SearchBox value={search} onChange={(value) => { setSearch(value); setPage(1) }} placeholder="Customer name or order number" /></div>
     {query.isLoading ? <LoadingState label="Loading customer orders…" /> : query.isError ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : rows.length ? <>
-      <div className="sales-order-cards">
-        {rows.map((order) => <article key={order.id} className={`sales-order-card${order.source === 'catalogue' && order.status === 'pending' ? ' sales-order-card--new' : ''}`}>
-          <header className="sales-order-card__header">
-            <div><span className="eyebrow">Order #{order.order_no}</span><small>{shortDate(order.order_date ?? order.created_at)} · {titleCase(order.source)}</small></div>
-            <Badge tone={orderStatusTone(order.status)}>{titleCase(order.status)}</Badge>
-          </header>
-          {order.source === 'catalogue' && order.status === 'pending' ? <p className="sales-order-card__new-label">New catalogue order</p> : null}
-          <div className="sales-order-card__customer"><strong>{order.customer_name}</strong><span>{order.customer_phone}{order.customer_email ? ` · ${order.customer_email}` : ''}</span></div>
-          <div className="sales-order-card__items" aria-label="Ordered products">
-            {(order.customer_order_items ?? []).slice(0, 3).map((item) => (
-              <div key={item.id}>
-                <span>{item.product_name}</span>
-                <strong>{quantity(item.quantity, 0)} × {money(item.unit_price)}</strong>
-              </div>
-            ))}
-            {(order.customer_order_items?.length ?? 0) > 3 && (
-              <small>+{order.customer_order_items.length - 3} more product lines</small>
-            )}
-          </div>
-          <div className="sales-order-card__summary"><span><small>Items</small><strong>{order.customer_order_items?.length ?? 0}</strong></span><span><small>Order total</small><strong>{money(order.total_amount)}</strong></span></div>
-          <div className="sales-order-card__actions">
-            <Button size="small" variant="secondary" icon={ClipboardList} onClick={() => onOpen(order)}>View profile</Button>
-            <ActionMenu>
-              {canWrite&&['confirmed','in_progress','ready'].includes(order.status)&&<Button size="small" variant="ghost" icon={ShoppingCart} onClick={() => onOpen(order,'Deliver & invoice')}>Sell available stock</Button>}
-              <Button size="small" variant="ghost" icon={ReceiptText} onClick={() => onOpen(order,'Invoices & payments')}>Invoices & payments</Button>
-              <Button size="small" variant="ghost" icon={Printer} loading={printingOrderId === order.id} disabled={Boolean(printingOrderId && printingOrderId !== order.id)} onClick={() => onPrint(order)}>Print shipping PDF</Button>
-            </ActionMenu>
-          </div>
-        </article>)}
-      </div>
+      <TableWrap><table><thead><tr><th>Order / received</th><th>Customer</th><th className="numeric">Items</th><th className="numeric">Total</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{rows.map((order) => <tr key={order.id} className={order.source === 'catalogue' && order.status === 'pending' ? 'customer-order-row--new' : undefined}>
+        <td><Button variant="ghost" size="small" onClick={()=>onOpen(order)}>{order.order_no}</Button><span className="table-subtext">{shortDate(order.order_date??order.created_at)}</span>{order.source === 'catalogue' && order.status === 'pending' ? <span className="customer-order-new-label">New catalogue order</span> : null}</td>
+        <td><strong>{order.customer_name}</strong><span className="table-subtext">{order.customer_phone}{order.customer_email ? ` · ${order.customer_email}` : ''}</span></td>
+        <td className="numeric">{order.customer_order_items?.length ?? 0}</td>
+        <td className="numeric"><strong>{money(order.total_amount)}</strong></td>
+        <td><Badge tone={orderStatusTone(order.status)}>{titleCase(order.status)}</Badge></td>
+        <td><ActionMenu><Button size="small" variant="ghost" icon={ClipboardList} onClick={() => onOpen(order)}>View profile</Button>
+          {canWrite&&['confirmed','in_progress','ready'].includes(order.status)&&<Button size="small" variant="ghost" icon={ShoppingCart} onClick={()=>onOpen(order,'Deliver & invoice')}>Sell available stock</Button>}
+          <Button size="small" variant="ghost" icon={ReceiptText} onClick={()=>onOpen(order,'Invoices & payments')}>Invoices & payments</Button><Button size="small" variant="ghost" icon={Printer} loading={printingOrderId === order.id} disabled={Boolean(printingOrderId && printingOrderId !== order.id)} onClick={() => onPrint(order)}>Print shipping PDF</Button></ActionMenu></td>
+      </tr>)}</tbody></table></TableWrap>
       <Pagination page={query.data?.page ?? page} pages={query.data?.pages ?? 0} total={query.data?.total ?? 0} onChange={setPage} />
     </> : <EmptyState message="No customer orders match this period and search." />}
   </Card>
@@ -539,8 +507,7 @@ function QuotationDialog({ open, record, mutation, onClose }: {
     },
   })
   const fields = useFieldArray({ control: form.control, name: 'items' })
-  const items = useWatch({ control: form.control, name: 'items' })
-  const customerName = useWatch({ control: form.control, name: 'customer_name' })
+  const items = form.watch('items')
   const total = items.reduce((sum, line) => sum + numberValue(line.quantity) * numberValue(line.unit_price) - numberValue(line.discount), 0)
   const submit = form.handleSubmit((body) => mutation.mutate({
     ...(record ? { id: record.id } : {}),
@@ -553,13 +520,15 @@ function QuotationDialog({ open, record, mutation, onClose }: {
     },
   }))
 
+  useEffect(() => setSelectedItems({}), [open, record?.id])
+
   return <Dialog open={open} title={record ? 'Edit quotation' : 'New quotation'} description="Select a produced item or enter a manual item. Prices, discounts, and totals recalculate immediately." size="wide" onClose={onClose} closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={onClose} disabled={mutation.isPending}>Cancel</Button><Button icon={FileText} loading={mutation.isPending} onClick={() => void submit()}>Save quotation</Button></>}>
     <form className="form-stack" onSubmit={(event) => void submit(event)}>
       <div className="form-grid form-grid--three">
         <Field label="Quotation No." hint="Generated automatically when saved."><Input value={record?.quotation_no ?? 'Automatic · QT-CKP-0001'} readOnly aria-label="Quotation No." /></Field>
         <Field label="Quotation date" required error={form.formState.errors.quotation_date?.message}><Input type="date" {...form.register('quotation_date')} /></Field>
         <Field label="Valid until" required error={form.formState.errors.valid_until?.message}><Input type="date" {...form.register('valid_until')} /></Field>
-        <Field label="Customer name" required error={form.formState.errors.customer_name?.message}><CustomerInput name="customer_name" value={customerName} change={(name,customer)=>{
+        <Field label="Customer name" required error={form.formState.errors.customer_name?.message}><CustomerInput name="customer_name" value={form.watch('customer_name')} change={(name,customer)=>{
  form.setValue('customer_name',name,{shouldValidate:true})
  if(customer||picked.current){form.setValue('customer_phone',customer?.phone??'');form.setValue('customer_email',customer?.email??'');form.setValue('customer_address',customer?.address??'')}
  picked.current=!!customer
@@ -714,18 +683,19 @@ function SaleDialog({ open, record, mutation, onClose }: {
     },
   })
   const fields = useFieldArray({ control: form.control, name: 'items' })
-  const items = useWatch({ control: form.control, name: 'items' })
-  const customerName = useWatch({ control: form.control, name: 'customer_name' })
-  const paymentMethod = useWatch({ control: form.control, name: 'payment_method' })
-  const amountPaid = useWatch({ control: form.control, name: 'amount_paid' })
+  const items = form.watch('items')
   const total = items.reduce((sum, line) => sum + numberValue(line.quantity) * numberValue(line.unit_price) - numberValue(line.discount), 0)
   const requested=new Map<string,number>()
   for(const line of items) if(line.item_id) requested.set(line.item_id,(requested.get(line.item_id)??0)+numberValue(line.quantity))
   const blocked=!record && (stock.isError || stock.isLoading || [...requested].some(([id,n])=>Number(n.toFixed(6))>(ready.get(id)??0)))
-  const credit=['credit','accounts_receivable'].includes(paymentMethod)
+  const credit=['credit','accounts_receivable'].includes(form.watch('payment_method'))
   const submit = form.handleSubmit((body) => {
     if(!blocked) mutation.mutate({ id: record?.id, body: { ...body, invoice_no: record?.invoice_no } })
   })
+
+  useEffect(() => {
+    setSelectedItems({})
+  }, [open, record?.id])
 
   return (
     <Dialog open={open} title={record ? 'Correct invoice' : 'Direct sale · No order'} description="Availability, weighted COGS, and all journal lines are recalculated by the server." size="wide" onClose={onClose} closeDisabled={mutation.isPending} footer={<><Button variant="secondary" onClick={onClose} disabled={mutation.isPending}>Cancel</Button><Button icon={ShoppingCart} disabled={blocked} loading={mutation.isPending} onClick={() => void submit()}>Save invoice</Button></>}>
@@ -733,7 +703,7 @@ function SaleDialog({ open, record, mutation, onClose }: {
         <div className="form-grid form-grid--three">
           <Field label="Invoice number" hint="Generated by month when saved; the sequence resets each new month."><Input value={record?.invoice_no ?? 'Assigned when saved'} readOnly aria-label="Invoice number" /></Field>
           <Field label="Sale date" required error={form.formState.errors.sale_date?.message}><Input type="date" {...form.register('sale_date')} /></Field>
-          <Field label="Customer name" required error={form.formState.errors.customer_name?.message}><CustomerInput name="customer_name" value={customerName} change={(name,customer)=>{
+          <Field label="Customer name" required error={form.formState.errors.customer_name?.message}><CustomerInput name="customer_name" value={form.watch('customer_name')} change={(name,customer)=>{
  form.setValue('customer_name',name,{shouldValidate:true})
  if(customer||picked.current){form.setValue('customer_phone',customer?.phone??'');}
  picked.current=!!customer
@@ -796,7 +766,7 @@ function SaleDialog({ open, record, mutation, onClose }: {
         </div>
         {blocked&&<p role="alert">{stock.isLoading?'Checking packing…':stock.isError?'Cannot check packing. Reopen to retry.':'Quantity exceeds verified packed stock after reservations. Check Packing or reduce quantity.'}</p>}
         {!credit&&total>0&&<Button variant="secondary" type="button" onClick={()=>form.setValue('amount_paid',Number(total.toFixed(2)),{shouldValidate:true})}>Pay in full</Button>}
-        <div className="form-total"><span>Balance due</span><strong>{money(total-numberValue(amountPaid))}</strong></div>
+        <div className="form-total"><span>Balance due</span><strong>{money(total-numberValue(form.watch('amount_paid')))}</strong></div>
         <div className="form-total"><span>Invoice total</span><strong>{money(total)}</strong></div>
       </form>
     </Dialog>

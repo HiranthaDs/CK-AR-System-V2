@@ -615,36 +615,12 @@ const salePayment = z
     id: optional(uuid),
     reference_no: optional(reference),
     sale_id: optional(uuid),
-    installment_id: optional(uuid),
     payment_date: date,
     amount: positiveMoney,
     method: paymentMethod,
     notes: optional(text(1000, 0)),
   })
   .strict()
-
-const saleInstallmentPlan = z
-  .object({
-    installments: z.array(z.object({
-      due_date: date,
-      amount: positiveMoney.refine(
-        (value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-7,
-        'amount must have at most two decimal places',
-      ),
-    }).strict()).min(2).max(36),
-  })
-  .strict()
-  .superRefine((value, ctx) => {
-    for (let index = 1; index < value.installments.length; index += 1) {
-      if (value.installments[index].due_date <= value.installments[index - 1].due_date) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['installments', index, 'due_date'],
-          message: 'Installment due dates must be in ascending order',
-        })
-      }
-    }
-  })
 
 const earning = z
   .object({
@@ -889,7 +865,6 @@ export const schemas = {
   sale,
   quotation,
   salePayment,
-  saleInstallmentPlan,
   payroll: payroll.refine(value => !!value.expected_totals, {
     message: 'Verify payroll before posting', path: ['expected_totals'],
   }),

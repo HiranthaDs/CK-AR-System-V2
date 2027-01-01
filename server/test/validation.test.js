@@ -27,28 +27,6 @@ describe('Node request validation', () => {
     expectValidation(() => parse(schemas.casualWage, { ...wage, daily_rate: 0 }), /Too small/)
   })
 
-  it('validates ordered installment dates and currency precision', () => {
-    const schedule = {
-      installments: [
-        { due_date: '2027-02-01', amount: 150 },
-        { due_date: '2027-03-01', amount: 150 },
-      ],
-    }
-    expect(parse(schemas.saleInstallmentPlan, schedule)).toEqual(schedule)
-    expectValidation(() => parse(schemas.saleInstallmentPlan, {
-      installments: [
-        { due_date: '2027-03-01', amount: 150 },
-        { due_date: '2027-02-01', amount: 150 },
-      ],
-    }), /ascending order/)
-    expectValidation(() => parse(schemas.saleInstallmentPlan, {
-      installments: [
-        { due_date: '2027-02-01', amount: 150.001 },
-        { due_date: '2027-03-01', amount: 149.999 },
-      ],
-    }), /two decimal places/)
-  })
-
   it('accepts independent conversion targets and pay without mixing per-kg rates', () => {
     const worker = { employee_id: ids.employee, task: 'Grinding', daily_target_kg: 100, quantity_kg: 83, daily_pay: 1500 }
     const batch = { machine_id: ids.product, conversion_date: '2026-12-20', source_item_id: ids.item, chip_name: 'ABS Chip', input_kg: 100, output_kg: 90 }
