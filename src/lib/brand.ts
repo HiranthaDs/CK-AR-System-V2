@@ -6,8 +6,8 @@ import { getCompanyPortal } from './companyPortal'
 export function companyBrand(code?: string) {
   const portal = getCompanyPortal(code ?? (typeof window === 'undefined' ? '' : window.location.pathname.split('/')[1]))
   return portal?.companyCode === 'AR'
-    ? { code: 'AR', url: arLogo, ratio: 2079 / 756 }
-    : { code: 'CK', url: logoUrl, ratio: 865 / 513 }
+    ? { code: 'AR', url: arLogo, ratio: 2040 / 540 }
+    : { code: 'CK', url: logoUrl, ratio: 816 / 438 }
 }
 
 export function addBrandLogo(
@@ -18,6 +18,6 @@ export function addBrandLogo(
   const brand = companyBrand(code)
   const width = Math.min(maxWidth, maxHeight * brand.ratio)
   const height = width / brand.ratio
-  document.addImage(brand.url, 'PNG', x, y, width, height, undefined, 'FAST')
+  document.addImage(brand.url, 'PNG', x, y + (maxHeight - height) / 2, width, height, undefined, 'FAST')
   return { width, height }
 }

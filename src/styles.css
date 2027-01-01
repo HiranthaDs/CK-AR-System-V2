@@ -6837,3 +6837,30 @@ tbody tr:hover {
     margin-top: -10px;
   }
 }
+
+img[data-brand] {
+  object-fit: contain;
+  max-width: 100%;
+}
+
+.sidebar__logo,
+.auth-brand__logo {
+  background: white;
+  border-radius: 6px;
+  padding: 4px;
+}
+
+.sidebar__logo[data-brand="AR"] {
+  width: 76px;
+}
+
+.auth-card__brand img[data-brand="AR"] {
+  width: 104px;
+}
+
+@media print {
+  img[data-brand] {
+    padding: 0;
+    background: transparent;
+  }
+}
