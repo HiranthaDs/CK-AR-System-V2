@@ -1,3 +1,4 @@
+import { MasterNavigation } from '../components/MasterNavigation'
 import './erpV2.css'
 import { MaterialStores } from '../components/MaterialStores'
 import { PackingEntry } from '../components/Factory'
@@ -534,6 +535,8 @@ export function InventoryPage({ initial }: { initial?: string | null }) {
   const warning = (r: Row) => amounts(r).some(low)
   const status = (r: Row) => (out(r) ? 'Out of stock' : warning(r) ? 'Low stock' : 'Available')
   const group = (stage: Stage) => rows.filter((r) => r.item.stage === stage)
+  const [pelletCompany, setPelletCompany] = useState('')
+  const pelletOwner = visible.find(c => c.code === pelletCompany) ?? visible[0]
   const change = (next: Tab, stock = '') => {
     setTab(next)
     setFilter(stock)
@@ -682,12 +685,11 @@ export function InventoryPage({ initial }: { initial?: string | null }) {
         />
       ) : tab === 'pellets' && !material ? (
         <>
-          {visible.map((c) => (
-            <section key={c.company_id}>
-              <h3>{c.code}</h3>
-              <PelletStock company={c.company_id} />
-            </section>
-          ))}
+          {visible.length > 1 && (
+            <MasterNavigation secondary label="Pellet stock by company" items={visible.map(c => c.code)}
+              value={pelletOwner?.code ?? ''} onChange={setPelletCompany} />
+          )}
+          {pelletOwner && <PelletStock key={pelletOwner.company_id} company={pelletOwner.company_id} />}
         </>
       ) : error ? (
         <ErrorState error={error} onRetry={refresh} />
@@ -695,6 +697,54 @@ export function InventoryPage({ initial }: { initial?: string | null }) {
         <LoadingState />
       ) : (
         <>
+          {tab !== 'movements' && (
+            <details className="inventory-summary" open>
+              <summary>Stock summary</summary>
+              <div className="stock-metrics">
+                <StatCard
+                  icon={Warehouse}
+                  tone="blue"
+                  label={shared ? 'Visible stock value' : owner.code + ' stock value'}
+                  value={money(rows.reduce((sum, r) => sum + value(r), 0))}
+                  hint={visible.map((c) => c.code).join(' + ')}
+                  onClick={() => change('overview')}
+                />
+                {stages.map((stage, i) => (
+                  <StatCard
+                    key={stage}
+                    icon={[PackageSearch, Scale, Boxes][i]!}
+                    tone={stage === 'bulk' ? 'amber' : stage === 'chip' ? 'purple' : 'green'}
+                    label={labels[stage]}
+                    pressed={tab === stage}
+                    value={
+                      qty(group(stage).reduce((sum, r) => sum + balance(r), 0)) +
+                      (stage === 'finished' ? ' units' : ' kg')
+                    }
+                    hint={group(stage).length + ' items'}
+                    onClick={() => change(stage)}
+                  />
+                ))}
+                <StatCard
+                  icon={AlertTriangle}
+                  label="Low stock"
+                  value={rows.filter(warning).length}
+                  hint="Below company minimum"
+                  tone="amber"
+                  pressed={filter === 'low'}
+                  onClick={() => change('catalogue', 'low')}
+                />
+                <StatCard
+                  icon={PackageX}
+                  label="Out of stock"
+                  value={rows.filter(out).length}
+                  hint={companyLabel}
+                  tone="red"
+                  pressed={filter === 'out'}
+                  onClick={() => change('catalogue', 'out')}
+                />
+              </div>
+            </details>
+          )}
           {material && (
             <MaterialStores
               key={scope + tab}
@@ -963,51 +1013,6 @@ export function InventoryPage({ initial }: { initial?: string | null }) {
                 </>
               )}
             </Card>
-          )}
-          {tab !== 'movements' && (
-            <div className="stock-metrics">
-              <StatCard
-                icon={Warehouse}
-                tone="blue"
-                label={shared ? 'Visible stock value' : owner.code + ' stock value'}
-                value={money(rows.reduce((sum, r) => sum + value(r), 0))}
-                hint={visible.map((c) => c.code).join(' + ')}
-                onClick={() => change('overview')}
-              />
-              {stages.map((stage, i) => (
-                <StatCard
-                  key={stage}
-                  icon={[PackageSearch, Scale, Boxes][i]!}
-                  tone={stage === 'bulk' ? 'amber' : stage === 'chip' ? 'purple' : 'green'}
-                  label={labels[stage]}
-                  pressed={tab === stage}
-                  value={
-                    qty(group(stage).reduce((sum, r) => sum + balance(r), 0)) +
-                    (stage === 'finished' ? ' units' : ' kg')
-                  }
-                  hint={group(stage).length + ' items'}
-                  onClick={() => change(stage)}
-                />
-              ))}
-              <StatCard
-                icon={AlertTriangle}
-                label="Low stock"
-                value={rows.filter(warning).length}
-                hint="Below company minimum"
-                tone="amber"
-                pressed={filter === 'low'}
-                onClick={() => change('catalogue', 'low')}
-              />
-              <StatCard
-                icon={PackageX}
-                label="Out of stock"
-                value={rows.filter(out).length}
-                hint={companyLabel}
-                tone="red"
-                pressed={filter === 'out'}
-                onClick={() => change('catalogue', 'out')}
-              />
-            </div>
           )}
           {choice &&
             choice.company_id === active.company_id &&

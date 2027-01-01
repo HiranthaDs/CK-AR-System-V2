@@ -2,7 +2,7 @@ import { PackingEntry } from './Factory'
 import { useFactory } from '../lib/productionMaster'
 import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Boxes, PackageCheck, AlertTriangle, Clock3, RefreshCw } from 'lucide-react'
+import { Boxes, PackageCheck, PackageOpen, LockKeyhole, CircleCheck, CircleHelp, AlertTriangle, Clock3, RefreshCw } from 'lucide-react'
 import { api, makeRequestId } from '../lib/api'
 import { fetchStaffRows } from '../lib/staffRows'
 import { money, quantity, shortDate, titleCase } from '../lib/format'
@@ -433,14 +433,14 @@ export function Packing({
       <div className="v2-metrics packing-metrics">
         {(
           [
-            ['total', 'All finished units'],
-            ['packed', 'Packed'],
-            ['unpacked', 'Unpacked'],
-            ['reserved', 'Reserved'],
-            ['ready', 'Ready & free'],
-            ['unclassified', 'Unclassified'],
+            ['total', 'All finished units', Boxes],
+            ['packed', 'Packed', PackageCheck],
+            ['unpacked', 'Unpacked', PackageOpen],
+            ['reserved', 'Reserved', LockKeyhole],
+            ['ready', 'Ready & free', CircleCheck],
+            ['unclassified', 'Unclassified', CircleHelp],
           ] as const
-        ).map(([key, label]) => (
+        ).map(([key, label, Icon]) => (
           <button
             key={key}
             aria-pressed={key === view}
@@ -449,7 +449,7 @@ export function Packing({
               setPage(1)
             }}
           >
-            {label}
+            <span><Icon size={16} aria-hidden="true" />{label}</span>
             <strong>{sum(key)}</strong>
           </button>
         ))}

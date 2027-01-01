@@ -33,10 +33,11 @@ export function MachineOutput({
   const path = conversion ? '/conversion-machine-output' : '/production-machine-output'
   const { data, error } = useMaster<AnnualOutput>(company, path, true, year)
   if (error) return <p role="alert">Machine totals unavailable. {error.message}</p>
-  if (!data?.length) return null
+  if (!data) return <p role="status">Loading machine totals…</p>
+  if (!data.length) return <Card>No machine output recorded for {year}.</Card>
   return (
     <Card>
-      <details>
+      <details open>
         <summary style={{ cursor: 'pointer' }}>
           <strong>Input &amp; output by machine · {year}</strong> · {data.length}{' '}
           {data.length === 1 ? 'machine' : 'machines'}

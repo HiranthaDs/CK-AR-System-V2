@@ -46,6 +46,59 @@
   box-sizing: border-box;
 }
 
+body {
+  cursor: default;
+  caret-color: transparent;
+}
+
+input:read-write, textarea:read-write, [contenteditable]:not([contenteditable="false"]) {
+  caret-color: auto;
+}
+
+:where(
+  .stat-card, .metric, .product-admin-card, .line-card, .review-card, .review-primary,
+  .transaction-review [aria-live] > *, .v2-metrics > section, .order-kpis > section,
+  .order-review__summary > section, .payroll-editor__metric, .paysheet-summary-card,
+  .order-summary, .inventory-detail-summary, .employee-log-summary, .ot-entry-summary
+) {
+  cursor: pointer;
+}
+
+:where(
+  button, select, option, summary, a[href], .clickable-row,
+  label[for], label:has(input:enabled, select:enabled, textarea:enabled),
+  [role="button"], [role="tab"], [role="option"], [role="switch"],
+  [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"],
+  [role="checkbox"], [role="radio"], [aria-haspopup]:not([aria-haspopup="false"]),
+  input:is([type="checkbox"], [type="radio"], [type="submit"], [type="reset"],
+    [type="button"], [type="file"], [type="color"], [type="range"])
+) {
+  cursor: pointer;
+}
+
+input:enabled::file-selector-button {
+  cursor: pointer;
+}
+
+input:enabled:not([readonly])::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+}
+
+input[readonly], textarea[readonly] {
+  cursor: default;
+}
+
+:where(input:not([type]), input[type="text"], input[type="search"], input[type="number"],
+  input[type="password"], input[type="email"], input[type="tel"], input[type="url"], textarea):read-write,
+[contenteditable]:not([contenteditable="false"]) {
+  cursor: text;
+}
+
+:where(button, select, option, input, textarea):disabled,
+[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
 html {
   min-width: 320px;
   overflow-x: clip;
@@ -430,69 +483,112 @@ code,
   backdrop-filter: blur(14px);
 }
 
-.topbar__identity {
-  display: flex;
-  align-items: center;
-  gap: 9px;
+.topbar__fallback {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-
-.topbar__identity strong {
-  font:
-    700 0.92rem 'Manrope',
-    sans-serif;
-}
-
-.topbar__identity > div {
-  display: grid;
-  gap: 1px;
-}
-
-.topbar__identity > div > span {
-  color: var(--muted);
-  font-size: 0.68rem;
-}
-
-.fingerprint-nav-status {
-  justify-self: start;
-  margin-top: 3px;
-}
-
-.fingerprint-nav-status .badge {
-  justify-content: flex-start;
-  gap: 5px;
-  white-space: normal;
-}
-
-.fingerprint-nav-status svg {
-  flex-shrink: 0;
-}
-
-.status-dot {
-  width: 7px;
-  height: 7px;
-  background: var(--subtle);
-  border-radius: 999px;
-}
-
-.status-dot--online {
-  background: #24ad79;
-  box-shadow: 0 0 0 4px rgb(36 173 121 / 12%);
-}
-
 .topbar__actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  margin-left: auto;
 }
-
+.topbar__company,
 .order-notifications {
   position: relative;
 }
+.topbar__company {
+  border-left: 1px solid var(--line);
+  padding-left: 14px;
+  margin-left: 6px;
+}
+.topbar__company summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  list-style: none;
+  color: var(--muted);
+}
+.topbar__company summary::-webkit-details-marker {
+  display: none;
+}
+.topbar__company[open] summary > svg {
+  transform: rotate(180deg);
+}
+.topbar__company-name {
+  color: var(--ink);
+  max-width: 145px;
+  font-size: 13px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.topbar__code {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 38px;
+  height: 38px;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border-radius: 11px;
+  font-weight: 800;
+  font-size: 14px;
+}
+.topbar__company summary:hover .topbar__code,
+.topbar__company[open] .topbar__code {
+  box-shadow: inset 0 0 0 1px #b4c9ff;
+}
+.status-dot {
+  position: absolute;
+  bottom: -1px;
+  right: -1px;
+  width: 12px;
+  height: 12px;
+  background: var(--danger);
+  border-radius: 50%;
+  border: 2px solid white;
+}
+.status-dot--online {
+  background: #16aa78;
+}
+.topbar__connections {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 10px);
+  width: min(265px, calc(100vw - 24px));
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding: 16px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow-lg);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.topbar__connections .badge {
+  gap: 6px;
+  white-space: normal;
+}
+.topbar__connections svg {
+  flex: none;
+}
+.topbar__company:has(.fingerprint-nav-status :is(.badge--warning, .badge--danger)) .topbar__code {
+  box-shadow: inset 0 0 0 2px #e99c29;
+}
+.topbar__refresh,
 .order-notifications__trigger {
   position: relative;
   display: grid;
   width: 38px;
   height: 38px;
+  padding: 0;
   place-items: center;
   color: #42506a;
   background: #fff;
@@ -501,9 +597,11 @@ code,
   cursor: pointer;
   list-style: none;
 }
-.order-notifications__trigger::-webkit-details-marker {
-  display: none;
+.topbar__refresh:disabled {
+  cursor: wait;
+  color: var(--primary);
 }
+.topbar__refresh:hover,
 .order-notifications__trigger:hover,
 .order-notifications[open] .order-notifications__trigger {
   color: var(--primary);
@@ -611,19 +709,65 @@ code,
 .year-picker {
   display: flex;
   align-items: center;
+  position: relative;
+  padding-left: 11px;
   gap: 7px;
+  height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: 12px;
   font-weight: 600;
 }
-
 .year-picker select {
-  height: 34px;
+  align-items: center;
+  height: 100%;
+  padding: 0 8px 0 0;
+  background: transparent;
   color: var(--ink);
-  background: var(--surface-soft);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  outline: none;
+  border: 0;
+  font-size: 13px;
+  font-weight: 750;
+}
+.year-picker:focus-within {
+  outline: 2px solid var(--primary);
+}
+.topbar__connections .topbar__mobile-refresh {
+  display: none;
+}
+@media (max-width: 480px) {
+  .topbar__actions .topbar__refresh {
+    display: none;
+  }
+  .topbar__connections .topbar__mobile-refresh {
+    display: inline-flex;
+  }
+  .topbar #workspace-heading h1 {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+    line-height: 1.2;
+    font-size: 14px;
+  }
+  .topbar .order-notifications__trigger > span {
+    right: -4px;
+  }
+}
+@media (max-width: 1180px) {
+  .topbar__company-name, .year-picker > span {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .topbar__actions details {
+    position: static;
+  }
+  .topbar__actions :is(.order-notifications__panel, .topbar__connections) {
+    top: calc(100% + 4px);
+    right: 12px;
+  }
 }
 
 .page-content {
@@ -4622,10 +4766,22 @@ tbody tr:hover {
     gap: 10px;
     padding: 8px 13px;
   }
-  .topbar__actions .badge,
-  .topbar__actions .button,
-  .year-picker > span {
+  .topbar__actions {
+    gap: 5px;
+  }
+  .topbar__company {
+    padding-left: 0;
+    border: 0;
+    margin: 0;
+  }
+  .year-picker > svg, .topbar__company summary > svg {
     display: none;
+  }
+  .year-picker {
+    padding-left: 6px;
+  }
+  .year-picker select {
+    padding-right: 3px;
   }
   .page-content {
     padding: 19px 16px 142px;
@@ -6627,7 +6783,7 @@ tbody tr:hover {
 #workspace-heading:empty,
 .page-header[hidden],
 .topbar + main .page-header:has(> .page-header__actions > .row-actions:empty),
-.topbar:has(#workspace-heading h1) .topbar__identity strong {
+#workspace-heading:not(:empty) + .topbar__fallback {
   display: none;
 }
 #workspace-heading {

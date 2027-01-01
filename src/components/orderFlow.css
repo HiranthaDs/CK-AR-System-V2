@@ -242,3 +242,16 @@
   #new-customer-order > .form-grid > .order-wide-field {grid-column:1/-1}
   #new-customer-order .input {min-width:0;max-width:100%;padding-inline:8px}
 }
+
+@media screen {
+  .order-overview .table-wrap {
+    max-height: 48dvh;
+    overflow: auto;
+  }
+  .order-overview .table-wrap thead {
+    position: sticky;
+    top: 0;
+    background: #f4f7fb;
+    z-index: 1;
+  }
+}

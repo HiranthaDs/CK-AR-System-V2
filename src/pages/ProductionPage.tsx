@@ -199,7 +199,11 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
   const [active, setActive] = useState('')
   const [tab, setTab] = useState<ProductionTab>(initial==='sorting'?'purchases':initial==='plans'||initial==='stores'||initial==='qc'||initial==='runs'||initial==='conversions'||initial==='purchases'?initial:initial==='machines'?'products':'dashboard')
   const [launch,setLaunch]=useState<{stage:string;source:string;rm:string}>()
+  const processViews = ['Operations', 'Posted records', 'Machine totals'] as const
+  const [selectedView, setSelectedView] = useState<typeof processViews[number]>()
+  const processView = selectedView ?? (staged === false ? 'Posted records' : 'Operations')
   function changeSection(value: ProductionTab) {
+    setSelectedView(undefined)
     setLaunch(undefined)
     setTab(value)
     setPage(1)
@@ -480,13 +484,20 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
       {(tab==='stores'||tab==='qc')&&<FactoryPanel company={company} key={company+tab} canPack={inventory} canSell={permissions.includes('sales.write')||permissions.includes('system.admin')} area={tab} launch={launch} write={production}/>}
       {(tab==='runs'||tab==='conversions')&&factory.isError&&<ErrorState error={factory.error} onRetry={()=>void factory.refetch()}/>}
       {(tab==='runs'||tab==='conversions')&&staged===false&&permissions.includes('system.admin')&&<small>Using the original workflow. Configure staged production under Master → RM types.</small>}
-      {(tab==='runs'||tab==='conversions')&&<FactoryPanel canProcess={inventory} company={company} key={company+tab} launch={launch} area={tab==='runs'?'run':'process'} write={tab==='runs'?production:inventory} initialProduct={productionProduct}/>}
+      {(tab === 'runs' || tab === 'conversions') && (
+        <MasterNavigation secondary label={tab === 'runs' ? 'Production views' : 'Conversion views'}
+          items={processViews} value={processView} onChange={(view) => {
+            setLaunch(undefined)
+            setSelectedView(view)
+          }} />
+      )}
+      {(tab==='runs'||tab==='conversions')&&processView === 'Operations' && <FactoryPanel canProcess={inventory} company={company} key={company+tab} launch={launch} area={tab==='runs'?'run':'process'} write={tab==='runs'?production:inventory} initialProduct={productionProduct}/>}
       {tab === 'purchases' && bulkTab==='Purchases' ? <PurchaseList canWrite={inventory} query={purchasesQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openPurchase()} onAddRate={() => openBulkRate()} onEdit={openPurchase} onInvoice={(record) => setInvoicePurchaseId(record.id)} onReverse={(record) => setReverseTarget({ type: 'rm-purchases', id: record.id, reference: record.invoice_no ?? record.reference_no ?? record.id })} /> : null}
       {tab === 'products' && master === 'Bulk RM rates' ? <BulkRateList canWrite={inventory} query={bulkRatesQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openBulkRate()} onEdit={openBulkRate} onDeactivate={setDeactivatingBulkRate} /> : null}
-      {(tab === 'conversions' || tab === 'runs') && <MachineOutput company={company} year={year} conversion={tab === 'conversions'} />}
-      {tab === 'conversions' ? <ConversionList canWrite={inventory&&staged===false} canSetRates={rates} query={conversionsQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openConversion()} onAddType={() => setConversionTypeOpen(true)} onAddRate={() => openRate()} onEdit={openConversion} onReverse={(record) => setReverseTarget({ type: 'conversions', id: record.id, reference: record.reference_no ?? record.id })} /> : null}
+      {(tab === 'conversions' || tab === 'runs') && processView === 'Machine totals' && <MachineOutput company={company} year={year} conversion={tab === 'conversions'} />}
+      {tab === 'conversions' && processView === 'Posted records' ? <ConversionList canWrite={inventory&&staged===false} canSetRates={rates} query={conversionsQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openConversion()} onAddType={() => setConversionTypeOpen(true)} onAddRate={() => openRate()} onEdit={openConversion} onReverse={(record) => setReverseTarget({ type: 'conversions', id: record.id, reference: record.reference_no ?? record.id })} /> : null}
       {tab === 'products' && master === 'Rate master' ? <RateList canWrite={rates} query={ratesQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openRate()} onEdit={openRate} onReverse={(record) => setReverseTarget({ type: 'piecework-rates', id: record.id, reference: record.work_type ?? record.id })} /> : null}
-      {tab === 'runs' ? <RunList canWrite={production&&staged===false} query={runsQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openRun()} onEdit={openRun} onReverse={(record) => setReverseTarget({ type: 'production', id: record.id, reference: record.reference_no ?? record.id })} /> : null}
+      {tab === 'runs' && processView === 'Posted records' ? <RunList canWrite={production&&staged===false} query={runsQuery} search={search} setSearch={setSearch} page={page} setPage={setPage} onAdd={() => openRun()} onEdit={openRun} onReverse={(record) => setReverseTarget({ type: 'production', id: record.id, reference: record.reference_no ?? record.id })} /> : null}
 
       <BulkRmPurchaseDialog company={company} key={company+String(purchaseOpen)} open={purchaseOpen} record={editingPurchase} mutation={purchaseMutation} onClose={() => { setPurchaseOpen(false); setEditingPurchase(null) }} />
       {bulkRateOpen && <BulkRmRateDialog key={company + (editingBulkRate?.id ?? 'new')} open record={editingBulkRate} onClose={() => { setBulkRateOpen(false); setEditingBulkRate(null) }} />}

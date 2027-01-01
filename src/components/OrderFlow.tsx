@@ -1,3 +1,4 @@
+import { MasterNavigation } from './MasterNavigation'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Change, type Product as PackingProduct, type Line as Progress } from './Fulfilment'
@@ -762,6 +763,8 @@ export function OrderProfile({
   confirm,
   busy,
 }: Props) {
+  const paymentSections = ['Advances & cheques', 'Invoice receipts'] as const
+  const [paymentSection, setPaymentSection] = useState<typeof paymentSections[number]>('Advances & cheques')
   const [section, show] = useState<ProfileSection>(initial === 'Deliver & invoice' ? 'Overview' : initial)
   const [release, setRelease] = useState<'all' | 'partial' | undefined>(
     initial === 'Deliver & invoice' ? 'all' : undefined,
@@ -844,7 +847,7 @@ export function OrderProfile({
     <section className="order-panel">
       <h3>Order activity</h3>
       <div className="order-timeline">
-        {activity.map((a, i) => (
+        {(summary ? activity.slice(0, 5) : activity).map((a, i) => (
           <div className="order-flow__bill" key={i}>
             <span>
               <strong>{a.label}</strong>
@@ -854,6 +857,11 @@ export function OrderProfile({
           </div>
         ))}
       </div>
+      {summary && activity.length > 5 && (
+        <Button size="small" variant="secondary" onClick={() => show('Activity')}>
+          View all activity ({activity.length})
+        </Button>
+      )}
     </section>
   )
   return (
@@ -927,7 +935,11 @@ export function OrderProfile({
         ))}
       </nav>
       {section === 'Order details' && details}
-      {section === 'Payments' && <CustomerFunds company={company} order={order} write={canWrite} />}
+      {section === 'Payments' && (
+        <MasterNavigation secondary label="Order payment views" items={paymentSections}
+          value={paymentSection} onChange={setPaymentSection} />
+      )}
+      {section === 'Payments' && paymentSection === 'Advances & cheques' && <CustomerFunds company={company} order={order} write={canWrite} />}
       {section === 'Installments' && <Installments order={order} write={canWrite} />}
       {section === 'Activity' && timeline}
       {summary && (
@@ -1161,7 +1173,7 @@ export function OrderProfile({
           }}
         />
       )}
-      {(section === 'Invoices & payments' || section === 'Payments' || section === 'Releases') && (
+      {(section === 'Invoices & payments' || (section === 'Payments' && paymentSection === 'Invoice receipts') || section === 'Releases') && (
         <section className="order-panel">
           <h3>
             {section === 'Releases'

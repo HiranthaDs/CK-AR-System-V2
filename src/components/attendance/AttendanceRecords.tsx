@@ -675,6 +675,7 @@ function RecordList({
                     return (
                       <tr
                         key={row.id}
+                        className="clickable-row"
                         onClick={(e) => {
                           if (!(e.target as HTMLElement).closest('button,input')) setDetailId(row.id)
                         }}

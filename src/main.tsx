@@ -15,6 +15,9 @@ import './styles.css'
 const cursorTargets = [
   'option', 'tbody > tr:has(> td:not([colspan]))',
   '.stat-card', '.metric', '.product-admin-card', '.line-card', '.review-card', '.review-primary',
+  '.transaction-review [aria-live] > *', '.v2-metrics > section', '.order-kpis > section',
+  '.order-review__summary > section', '.payroll-editor__metric', '.paysheet-summary-card',
+  '.order-summary', '.inventory-detail-summary', '.employee-log-summary', '.ot-entry-summary',
   'button', 'a[href]', 'summary', '.cursor-target',
   'input:not([type="hidden"])', 'textarea', 'select',
   '[contenteditable]:not([contenteditable="false"])', '[role="combobox"]', '[role="textbox"]',

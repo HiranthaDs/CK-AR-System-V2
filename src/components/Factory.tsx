@@ -1898,31 +1898,31 @@ export function RateMethods({ company, rates }: { company: string; rates: Piecew
   if (methods.error) return <ErrorState error={methods.error} />
   return (
     <Card>
-      <SectionTitle
-        title="Approved processing rates"
-        description="Enable each method separately for this company. Effective dates and worker eligibility still apply."
-      />
-      {rows.map((r) => (
-        <div key={r.id} className="toolbar">
-          <strong>
-            {r.conversion_type?.name} · {r.work_type} · {money(r.rate_per_kg)}/kg ·{' '}
-            {shortDate(r.effective_from)}
-          </strong>
-          {['Manual', 'Machine'].map((method) => (
-            <label key={method}>
-              <input
-                type="checkbox"
-                disabled={!methods.data || post.isPending}
-                checked={!!methods.data?.some((m) => m.rate_id === r.id && m.method === method && m.enabled)}
-                onChange={(e) =>
-                  post.mutate({ action: 'rate_method', rate_id: r.id, method, enabled: e.target.checked })
-                }
-              />{' '}
-              {method}
-            </label>
-          ))}
-        </div>
-      ))}
+      <details open={rows.length <= 4}>
+        <summary>Approved processing rates ({rows.length})</summary>
+        <p>Enable each method separately for this company. Effective dates and worker eligibility still apply.</p>
+        {rows.map((r) => (
+          <div key={r.id} className="toolbar">
+            <strong>
+              {r.conversion_type?.name} · {r.work_type} · {money(r.rate_per_kg)}/kg ·{' '}
+              {shortDate(r.effective_from)}
+            </strong>
+            {['Manual', 'Machine'].map((method) => (
+              <label key={method}>
+                <input
+                  type="checkbox"
+                  disabled={!methods.data || post.isPending}
+                  checked={!!methods.data?.some((m) => m.rate_id === r.id && m.method === method && m.enabled)}
+                  onChange={(e) =>
+                    post.mutate({ action: 'rate_method', rate_id: r.id, method, enabled: e.target.checked })
+                  }
+                />{' '}
+                {method}
+              </label>
+            ))}
+          </div>
+        ))}
+      </details>
       {post.error && <ErrorState error={post.error} />}
     </Card>
   )

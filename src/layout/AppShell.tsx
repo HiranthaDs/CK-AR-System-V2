@@ -1,7 +1,9 @@
-import { Suspense, useEffect, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import { useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Bell,
+  CalendarDays,
+  ChevronDown,
   ClipboardList,
   LogOut,
   Menu,
@@ -58,6 +60,28 @@ export function AppShell() {
   const portal = getCompanyPortal(useParams().companyCode)
   const online = useOnline()
   const fetching = useIsFetching()
+  const toolsRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    function closePanel(event: Event) {
+      const panel = toolsRef.current?.querySelector<HTMLDetailsElement>('details[open]')
+      if (!panel) return
+      if (event instanceof KeyboardEvent) {
+        if (event.key !== 'Escape') return
+        panel.querySelector('summary')?.focus()
+      } else if (event.target instanceof Node && panel.contains(event.target)) {
+        return
+      }
+      panel.open = false
+    }
+    document.addEventListener('pointerdown', closePanel)
+    document.addEventListener('focusin', closePanel)
+    document.addEventListener('keydown', closePanel)
+    return () => {
+      document.removeEventListener('pointerdown', closePanel)
+      document.removeEventListener('focusin', closePanel)
+      document.removeEventListener('keydown', closePanel)
+    }
+  }, [])
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const yearKey = `fiscal-year:${auth.session?.user.id}:${portal?.companyId}`
@@ -190,16 +214,23 @@ export function AppShell() {
             aria-expanded={window.matchMedia('(max-width: 900px)').matches ? drawerOpen : !sidebarCollapsed}
           ><Menu /></button>
           <div id="workspace-heading" />
-          <div className="topbar__identity">
-            <div>
-              <strong>{visibleNavItems.find((item) => (location.pathname + "/").startsWith(`${basePath}${item.to}/`))?.label ?? me.active_company_code + ' SYS'}</strong>
-              <span>{me.active_company_name}</span>
-              {me.is_super_admin && <FingerprintConnectionStatus company={me.active_company_id} compact online={online} />}
-            </div>
-            <span className={`status-dot ${online ? 'status-dot--online' : ''}`} aria-hidden="true" />
-          </div>
-          <div className="topbar__actions">
-            {canReadSales ? <details className="order-notifications">
+          <strong className="topbar__fallback">
+            {visibleNavItems.find((item) => (location.pathname + "/").startsWith(`${basePath}${item.to}/`))?.label ?? me.active_company_code + ' SYS'}
+          </strong>
+          <div className="topbar__actions" ref={toolsRef}>
+            <label className="year-picker" title="Fiscal year">
+              <CalendarDays size={16} aria-hidden="true" />
+              <span>Fiscal year</span>
+              <select aria-label="Fiscal year" value={year} onChange={(event) => setYear(Number(event.target.value))}>
+                {fiscalYearOptions(year).map((option) => <option key={option}>{option}</option>)}
+              </select>
+            </label>
+            <button type="button" className="topbar__refresh" title="Refresh" aria-label="Refresh"
+              disabled={Boolean(fetching)} aria-busy={Boolean(fetching)}
+              onClick={() => void queryClient.invalidateQueries()}>
+              <RefreshCw size={17} className={fetching ? 'spin' : undefined} aria-hidden="true" />
+            </button>
+            {canReadSales ? <details name="topbar-panel" className="order-notifications">
               <summary className="order-notifications__trigger" aria-label={pendingOrderCount ? `${pendingOrderCount} pending order notifications` : 'No pending order notifications'} title="Customer order notifications">
                 <Bell size={20} aria-hidden="true" />
                 {pendingOrderCount > 0 ? <span>{pendingOrderCount > 99 ? '99+' : pendingOrderCount}</span> : null}
@@ -212,11 +243,28 @@ export function AppShell() {
                 <NavLink className="order-notifications__footer" to={`${basePath}/sales?tab=orders`} onClick={(event) => event.currentTarget.closest('details')?.removeAttribute('open')}><ClipboardList size={16} /> View all customer orders</NavLink>
               </div>
             </details> : null}
-            <label className="year-picker"><span>Fiscal year</span><select value={year} onChange={(event) => setYear(Number(event.target.value))}>
-              {fiscalYearOptions(year).map((option) => <option key={option}>{option}</option>)}
-            </select></label>
-            <Badge tone={online ? 'success' : 'danger'}>{online ? 'Live API' : 'Offline'}</Badge>
-            <Button variant="secondary" size="small" icon={RefreshCw} loading={Boolean(fetching)} onClick={() => void queryClient.invalidateQueries()}>Refresh</Button>
+            <details name="topbar-panel" className="topbar__company">
+              <summary aria-label={`${me.active_company_name} · ${online ? 'Live API' : 'Offline'} · Connection details`}>
+                <span className="topbar__code" aria-hidden="true">
+                  {me.active_company_code}
+                  <span className={online ? 'status-dot status-dot--online' : 'status-dot'} />
+                </span>
+                <span className="topbar__company-name">{me.active_company_name}</span>
+                <ChevronDown size={15} aria-hidden="true" />
+              </summary>
+              <div className="topbar__connections">
+                <strong>{me.active_company_name}</strong>
+                <Badge tone={online ? 'success' : 'danger'}>
+                  {online ? <Wifi size={14} /> : <WifiOff size={14} />}
+                  {online ? 'Live API' : 'Offline'}
+                </Badge>
+                {me.is_super_admin && <FingerprintConnectionStatus company={me.active_company_id} compact online={online} />}
+                <Button className="topbar__mobile-refresh" variant="secondary" size="small" icon={RefreshCw}
+                  loading={Boolean(fetching)} onClick={() => void queryClient.invalidateQueries()}>
+                  Refresh
+                </Button>
+              </div>
+            </details>
           </div>
         </header>
 
