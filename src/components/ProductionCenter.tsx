@@ -24,6 +24,7 @@ import {
   ClipboardCheck,
   Truck,
   ArrowRight,
+  ArrowDown,
   type LucideIcon,
 } from 'lucide-react'
 import { useMaster } from '../lib/productionMaster'
@@ -155,6 +156,7 @@ export function ProductionCenter({
         disabled={!allowed(target)}
         onClick={() => launch(target, source)}
       >
+        <ArrowRight aria-hidden="true" className="pc-link" size={18} />
         <span className="pc-name">
           <i>
             <Icon size={17} />
@@ -391,7 +393,7 @@ export function ProductionCenter({
               {node('Pellet inventory', 'Pellet', 'Use or pack', 'pellets', Cog, 'purple')}
               {node('Final product manufacturing', '', 'Record run', 'run', Factory, 'blue', output)}
             </div>
-            <div className="pc-arrow">↓</div>
+            <div className="pc-arrow"><ArrowDown size={18} /></div>
             <div className="pc-row">
               {node('Quality control', '', 'Inspect', 'qc', ClipboardCheck, 'amber', pending)}
               {node('Approved loose', '', 'Pack', 'packing', Package, 'teal', loose)}

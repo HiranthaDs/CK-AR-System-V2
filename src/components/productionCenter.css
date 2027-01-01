@@ -66,7 +66,7 @@
 .pc button:enabled:hover {
   background: #f2f6ff;
   box-shadow: 0 2px 8px #1a418410;
-  outline: 1px solid #b8caf6;
+
 }
 .pc small,
 .pc .pc-route span {
@@ -78,7 +78,7 @@
 .pc section,
 .pc-kpis button {
   background: white;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: 13px;
   box-shadow: 0 2px 6px #182e5605;
   min-width: 0;
@@ -163,7 +163,7 @@
   padding: 9px 10px;
   background: white;
   border-radius: 8px;
-  border: 1px solid var(--line);
+  border: 0;
   font: inherit;
   color: inherit;
 }
@@ -212,7 +212,7 @@
   flex-direction: column;
   align-items: stretch;
   gap: 4px;
-  border: 1px solid color-mix(in srgb, var(--solid) 22%, white);
+  border: 0;
   border-radius: 13px;
   padding: 12px;
   overflow-wrap: anywhere;
@@ -292,10 +292,13 @@
   border-color: #ffffff42;
 }
 .pc-body :is(.pc-node, .pc-route):enabled:is(:hover, :focus-visible) {
-  outline: 2px solid var(--solid);
-  outline-offset: 2px;
+
   box-shadow: 0 5px 14px #1c32541a;
   background-color: var(--tint);
+}
+.pc-body :is(.pc-node, .pc-route):focus-visible {
+  outline: 2px solid var(--solid);
+  outline-offset: 2px;
 }
 .pc-body .pc-route:enabled:is(:hover, :focus-visible) {
   background: var(--solid);
@@ -303,13 +306,40 @@
 .pc-body button:disabled {
   opacity: 0.65;
 }
-.pc-node + .pc-node:before {
-  content: '→';
+.pc-body .pc-row {
+  gap: 22px;
+}
+.pc-link {
   position: absolute;
-  left: -16px;
-  top: 42%;
-  color: #91a4bf;
-  font-size: 16px;
+  left: -20px;
+  top: calc(50% - 9px);
+  color: #6682ac;
+  pointer-events: none;
+}
+.pc-node:first-child .pc-link {
+  display: none;
+}
+.pc-body .pc-node {
+  padding: 10px;
+  gap: 2px;
+}
+.pc-body .pc-node strong {
+  margin: 0;
+  font-size: 18px;
+}
+.pc-body .pc-name i {
+  width: 25px;
+  height: 25px;
+}
+.pc-body .pc-node > small {
+  margin-bottom: 3px;
+}
+.pc-body .pc-node b {
+  padding-top: 5px;
+}
+.pc-body .pc-route {
+  padding: 11px;
+  gap: 3px;
 }
 .pc-machines > b {
   font-weight: 650;
@@ -337,7 +367,9 @@
   text-align: center;
   color: #728bb2;
   font-size: 17px;
-  line-height: 34px;
+  display: grid;
+  place-items: center;
+  height: 24px;
 }
 .pc .pc-task {
   align-items: center;
@@ -417,8 +449,16 @@
   .pc-body > .pc-row:nth-last-child(2) {
     grid-template-columns: 1fr;
   }
-  .pc-node + .pc-node:before {
-    display: none;
+  .pc-body .pc-row {
+    gap: 18px;
+  }
+  .pc-body .pc-row:not(.pc-choices) {
+    grid-template-columns: 1fr;
+  }
+  .pc-body .pc-node + .pc-node .pc-link {
+    top: -18px;
+    left: calc(50% - 9px);
+    transform: rotate(90deg);
   }
   .pc-body {
     padding: 10px;
@@ -462,7 +502,7 @@
   margin-top: 16px;
   background: #fff6f7;
   color: #a73547;
-  border: 1px dashed #f1bfca;
+  border: 0;
   border-radius: 10px;
 }
 .pc-rework button {
@@ -478,7 +518,7 @@
 }
 
 @container (max-width:640px) {
-  .pc-body .pc-row:has(> :nth-child(3):last-child) .pc-node {
+  .pc-body .pc-row .pc-node {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
