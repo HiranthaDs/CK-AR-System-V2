@@ -211,3 +211,156 @@
 .inventory-summary[open] > summary {
   margin-bottom: 8px;
 }
+
+.ckBoard {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  display: grid;
+  grid-template-rows: 7vh 12vh 56vh 18vh;
+  gap: 1.4vh;
+  padding: 1.4vh 1vw;
+  overflow: auto;
+  background: var(--ash-background, #eaf1fa);
+  color: #102747;
+  font: 600 min(1.16vw, 2.1vh)/1.15 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  overscroll-behavior: contain;
+}
+.ckBoard * { box-sizing: border-box; }
+.ckBoard svg { width: 1.25em; height: 1.25em; vertical-align: middle; }
+.ckTop, .ckTitle, .ckBottom, .ckList, .ckMetrics {
+  display: flex;
+  align-items: center;
+  gap: .65vw;
+}
+.ckTop {
+  background: #10294b;
+  color: #fff;
+  border-radius: .8vw;
+  padding: 0 1vw;
+  font-size: .92em;
+}
+.ckTop strong, .ckTop b { font-size: 1.6em; }
+.ckTop strong { padding-right: 1vw; border-right: 1px solid #637691; }
+.ckTop b { margin-right: auto; }
+.ckTop span { background: #105344; color: #91ffd4; padding: .35em .75em; border-radius: 2em; }
+.ckTop .delayed { color: #ffe4ae; background: #914400; }
+.ckTop button {
+  display: grid;
+  place-items: center;
+  border-radius: .5vw;
+  background: #294666;
+  color: white;
+  padding: 0;
+  width: 2.3em;
+  height: 2.3em;
+  font: inherit;
+  border: 1px solid #496582;
+  cursor: pointer;
+}
+.ckTop button:hover, .ckTop button:focus-visible { background: #1264db; }
+.ckBoard .quantity_on_hand { --ink: #124db7; --tint: #edf4ff; }
+.ckBoard .packed { --ink: #007345; --tint: #d9f8e8; }
+.ckBoard .unpacked { --ink: #a54400; --tint: #ffedcf; }
+.ckBoard .reserved { --ink: #733abb; --tint: #f5efff; }
+.ckBoard .ready { --ink: #006d80; --tint: #def7fa; }
+.ckMetrics, .ckBottom { align-items: stretch; }
+.ckMetrics > div {
+  flex: 1;
+  border-radius: .8vw;
+  padding: 1.45vh 1vw;
+  background: linear-gradient(115deg, var(--ink), color-mix(in srgb, var(--ink), white 14%));
+  color: white;
+}
+.ckMetrics strong { display: block; font-size: 2em; margin-top: .6vh; }
+.ckMetrics small { font-size: .55em; }
+.ckPanel {
+  background: white;
+  border-radius: .85vw;
+  box-shadow: 0 2px 6px #21457916;
+  overflow: auto;
+  flex: 2;
+}
+.ckTitle { padding: 0 1vw; height: 5.5vh; font-size: 1.1em; }
+.ckTitle svg { color: #1763d6; }
+.ckTitle small { margin-left: auto; font-size: .8em; color: #526888; }
+.ckRotation {
+  display: flex;
+  align-items: center;
+  gap: .7vw;
+  margin: 0 .45vw;
+  padding-left: 1vw;
+  border-left: 1px solid #496582;
+  color: #dbeaff;
+  white-space: nowrap;
+}
+.ckRotation input[type="range"] {
+  width: 10vw;
+  height: 3.5vh;
+  padding: 0;
+  margin: 0;
+  accent-color: #64d7ff;
+  cursor: pointer;
+}
+.ckRotation output {
+  font-weight: 700;
+  width: 3.3em;
+  padding: .25em 0;
+  text-align: center;
+  color: #a8edff;
+  background: #20466a;
+  border-radius: .4em;
+}
+.ckBoard table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  min-width: 0;
+}
+.ckBoard :is(td, th) {
+  height: 5.6vh;
+  padding: 0 .65vw;
+  text-align: right;
+  border-top: 1px solid #ccdaeb;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--ink, #142e51);
+  background: var(--tint, white);
+  font: 750 1.22em/1.05 system-ui;
+  font-variant-numeric: tabular-nums;
+}
+.ckBoard th { height: 5vh; font-size: .93em; background: #edf2fa; }
+.ckBoard tr > :first-child { width: 30%; text-align: left; padding-left: 1vw; }
+.ckBoard td:first-child { font-size: 1em; }
+.ckBoard td small, .ckList small { display: block; color: #516683; font-size: .78em; font-weight: 550; }
+.ckBoard td:is(.packed,.unpacked) { font-size: 1.38em; }
+.ckBoard p { text-align: center; }
+.ckList { padding: .5vh 1vw; align-items: stretch; }
+.ckList > div { flex: 1; overflow-wrap: anywhere; }
+.ckList > div + div { padding-left: .85vw; border-left: 1px solid #d2dfed; }
+.ckList b { display: block; font-size: 1.26em; margin-top: .5vh; }
+.ckGaps { flex: 1; }
+.ckGaps :is(b, svg) { color: #c41b42; }
+
+.ckViews {
+  display: flex;
+  gap: .35vw;
+}
+.ckViews button {
+  display: flex;
+  align-items: center;
+  gap: .45vw;
+  border: 0;
+  border-radius: .45vw;
+  padding: .65vh .8vw;
+  background: #edf4ff;
+  color: #174577;
+  font: inherit;
+  font-size: .9em;
+  cursor: pointer;
+}
+.ckViews button[aria-pressed="true"] { background: #145bcc; color: white; }
+.ckViews button svg { color: inherit; }
+.ckBoard .ckRM tr > :first-child { width: 21%; }
+.ckBoard .ckRM td.quantity_on_hand { font-size: 1.38em; }

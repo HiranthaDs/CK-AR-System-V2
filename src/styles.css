@@ -490,6 +490,43 @@ code,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+@media screen {
+  :root:has(.background-switch[aria-checked="true"]) {
+    --ash-background: #c5cbd3;
+    --canvas: var(--ash-background);
+  }
+}
+
+.background-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 8px;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.background-switch:hover { background: var(--surface-soft); }
+.background-switch::after {
+  content: '';
+  width: 32px;
+  height: 18px;
+  border-radius: 10px;
+  background: radial-gradient(circle at 9px center, white 6px, transparent 7px) #65718a;
+}
+.background-switch[aria-checked="true"]::after {
+  background: radial-gradient(circle at 23px center, white 6px, transparent 7px) var(--primary);
+}
+@media (max-width: 680px) {
+  .background-switch { padding: 0 2px; }
+  .background-switch span { display: none; }
+}
+
 .topbar__actions {
   display: flex;
   align-items: center;

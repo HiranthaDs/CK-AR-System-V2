@@ -1,11 +1,13 @@
 import { MasterNavigation } from '../components/MasterNavigation'
 import './erpV2.css'
 import { MaterialStores } from '../components/MaterialStores'
-import { PackingEntry } from '../components/Factory'
+import { PackingEntry, type Store } from '../components/Factory'
 import { type FactoryLabel, useMaster } from '../lib/productionMaster'
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query'
-import { Fragment, useState, useId } from 'react'
+import { createPortal } from 'react-dom'
+import { Fragment, useMemo, useCallback, useRef, useEffect, useState, useId } from 'react'
 import {
+  Bookmark, CheckCircle, ChevronLeft, ChevronRight, Maximize, Minimize, Package, PackageOpen, Pause, Play, X, Monitor,
   AlertTriangle,
   Boxes,
   ClipboardList,
@@ -17,7 +19,7 @@ import {
   LayoutDashboard,
   RefreshCw,
 } from 'lucide-react'
-import { Packing, Change, type Product } from '../components/Fulfilment'
+import { Packing, Change, type Line, type Product } from '../components/Fulfilment'
 import { TransactionDialog, Review } from '../components/TransactionDialog'
 import { SearchSelect } from '../components/SearchSelect'
 import { api } from '../lib/api'
@@ -504,6 +506,7 @@ export function InventoryPage({ initial }: { initial?: string | null }) {
       ? initial
       : 'overview',
   )
+  const [monitor, setMonitor] = useState(false)
   const [filter, setFilter] = useState('')
   const [category, setCategory] = useState('')
   const [productType, setProductType] = useState('')
@@ -520,14 +523,14 @@ export function InventoryPage({ initial }: { initial?: string | null }) {
     (tab === 'overview' || tab === 'chip' || tab === 'bulk' || tab === 'pellets') &&
     !filter &&
     !search
-  const showStock = tab !== 'packing' && tab !== 'movements' && (tab !== 'pellets' || material)
+  const showStock = monitor || tab !== 'packing' && tab !== 'movements' && (tab !== 'pellets' || material)
   const queries = useQueries({
     queries: (showStock ? visible : []).map((c) => ({
       queryKey: ['inventory', 'watch', c.company_id],
       queryFn: ({ signal }: { signal: AbortSignal }) => all<Stock>('/inventory/watch', c.company_id, signal),
       staleTime: 30000,
       refetchOnMount: true,
-      refetchInterval: 60000,
+      refetchInterval: monitor ? 30000 : 60000,
     })),
   })
   const byId = new Map<string, Row>()
@@ -631,6 +634,11 @@ export function InventoryPage({ initial }: { initial?: string | null }) {
   ])
   return (
     <div className="page-stack stock-page erp-v2">
+      {monitor && createPortal(
+        <StockBoard company={owner.code} rows={queries[0]?.data ?? []}
+          companyId={owner.company_id} sales={allowed(owner, 'sales.read')}
+          updated={queries[0]?.dataUpdatedAt ?? 0} failed={!!queries[0]?.isError}
+          close={() => setMonitor(false)} />, document.body)}
       <PageHeader
         title="Inventory"
         description={
@@ -638,6 +646,7 @@ export function InventoryPage({ initial }: { initial?: string | null }) {
         }
         actions={
           <nav aria-label="Stock ownership" className="row-actions">
+            {!shared && <Button size="small" onClick={() => setMonitor(true)}><Monitor size={16} /> Live Stock Monitor</Button>}
             {[...companies, { company_id: 'shared', code: 'Shared warehouse' }].map((c) => (
               <Button
                 key={c.company_id}
@@ -1079,5 +1088,295 @@ function PelletStock({ company }: { company: string }) {
           ))
         : 'No pellets in stock.'}
     </Card>
+  )
+}
+
+const metrics = [
+  ['quantity_on_hand', 'Total stock', Boxes],
+  ['packed', 'Packed', Package],
+  ['unpacked', 'Unpacked', PackageOpen],
+  ['reserved', 'Reserved', Bookmark],
+  ['ready', 'Ready to dispatch', CheckCircle],
+] as const
+
+function rotate<T>(items: T[], size: number, tick: number) {
+  const count = Math.max(1, Math.ceil(items.length / size))
+  const index = ((tick % count) + count) % count
+  return { visible: items.slice(index * size, (index + 1) * size), label: `${index + 1} / ${count}` }
+}
+
+const rmColumns = [
+  ['total', 'Total RM', 'quantity_on_hand'],
+  ['bulk', 'Bulk RM', 'ready'],
+  ['processing', 'In process', 'reserved'],
+  ['pellet', 'Loose pellet', 'unpacked'],
+  ['packed', 'Packed pellet', 'packed'],
+  ['damaged', 'Damaged', ''],
+  ['waste', 'Waste', ''],
+] as const
+
+function rmBalances(stores: Store[]) {
+  const empty = { total: 0, bulk: 0, processing: 0, pellet: 0, packed: 0, damaged: 0, waste: 0 }
+  const totals = { ...empty }
+  const groups = new Map<string, typeof empty & { id: string; name: string }>()
+  const stages = new Map<string, keyof typeof empty>([
+    ['Bulk RM', 'bulk'], ['Pellet', 'pellet'], ['Packed pellet', 'packed'],
+    ['Damaged', 'damaged'], ['Waste', 'waste'],
+  ])
+  for (const row of stores) {
+    const id = row.rm_id || row.id
+    const balance = groups.get(id) ?? { ...empty, id, name: row.rm_type || row.name }
+    const stage = stages.get(row.store) ?? 'processing'
+    const amount = n(row.qty)
+    balance[stage] += amount
+    totals[stage] += amount
+    if (stage !== 'damaged' && stage !== 'waste') {
+      balance.total += amount
+      totals.total += amount
+    }
+    groups.set(id, balance)
+  }
+  const types = Array.from(groups.values()).sort((a, b) => a.name.localeCompare(b.name))
+  return { types, totals }
+}
+
+const rotationKey = 'inventory.monitor.secondsPerPage'
+const minSeconds = 3
+const maxSeconds = 60
+
+function savedRotationSeconds() {
+  try {
+    const seconds = Number(localStorage.getItem(rotationKey))
+    if (Number.isInteger(seconds) && seconds >= minSeconds && seconds <= maxSeconds) return seconds
+  } catch {
+    // Browser storage may be disabled on a shared display.
+  }
+  return 15
+}
+
+function RotationControl({ paused, advance }: { paused: boolean; advance: () => void }) {
+  const slider = useRef<HTMLInputElement>(null)
+  const [seconds, setSeconds] = useState(savedRotationSeconds)
+  const [preview, setPreview] = useState(seconds)
+
+  useEffect(() => {
+    const input = slider.current!
+    // Native change commits once at the end of a drag, unlike React onChange.
+    function commit() {
+      setSeconds(input.valueAsNumber)
+      try {
+        localStorage.setItem(rotationKey, input.value)
+      } catch {
+        // Keep the selected interval for this session.
+      }
+    }
+    input.addEventListener('change', commit)
+    return () => input.removeEventListener('change', commit)
+  }, [])
+
+  useEffect(() => {
+    if (paused) return
+    const timer = window.setInterval(advance, seconds * 1000)
+    return () => window.clearInterval(timer)
+  }, [advance, paused, seconds])
+
+  return (
+    <label className="ckRotation" title="Seconds per page">
+      Page speed
+      <input
+        ref={slider}
+        type="range"
+        min={minSeconds}
+        max={maxSeconds}
+        value={preview}
+        aria-valuetext={preview + ' seconds per page'}
+        onChange={event => setPreview(event.currentTarget.valueAsNumber)}
+      />
+      <output>{preview}s</output>
+    </label>
+  )
+}
+
+function StockBoard({ company, companyId, sales, rows, updated, failed, close }: {
+  company: string
+  companyId: string
+  sales: boolean
+  rows: Stock[]
+  updated: number
+  failed: boolean
+  close: () => void
+}) {
+  const board = useRef<HTMLDivElement>(null)
+  const [showRM, setShowRM] = useState(false)
+  const [tick, setTick] = useState(0)
+  const advance = useCallback(() => setTick(value => value + 1), [])
+  const [paused, setPaused] = useState(false)
+  const [fullscreen, setFullscreen] = useState(false)
+  const [warning, setWarning] = useState('')
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const root = document.getElementById('root')
+    if (root) root.inert = true
+    const sync = () => setFullscreen(document.fullscreenElement === board.current)
+    document.addEventListener('fullscreenchange', sync)
+    const timer = window.setInterval(() => setNow(Date.now()), 5000)
+    return () => {
+      if (root) root.inert = false
+      document.removeEventListener('fullscreenchange', sync)
+      window.clearInterval(timer)
+    }
+  }, [])
+  async function toggleFullscreen() {
+    try {
+      setWarning('')
+      if (fullscreen) await document.exitFullscreen()
+      else await board.current?.requestFullscreen()
+    } catch {
+      setWarning('Use F11 for fullscreen')
+    }
+  }
+
+  const [stores, orders] = useQueries({
+    queries: [
+      {
+        queryKey: ['inventory', 'pellets', companyId],
+        queryFn: ({ signal }) => all<Store>('/factory/stores', companyId, signal),
+        refetchInterval: 30000,
+      },
+      {
+        queryKey: ['inventory', 'monitor-orders', companyId],
+        queryFn: ({ signal }) => all<Line>('/customer-order-shortages', companyId, signal),
+        enabled: sales,
+        refetchInterval: 30000,
+      },
+    ],
+  })
+  const goods = rows.filter(row => row.stage === 'finished' && (row.is_active || n(row.quantity_on_hand)))
+  const units = [...new Set(goods.map(row => row.unit))]
+  const pages = units.flatMap(unit => {
+    const items = goods.filter(row => row.unit === unit)
+    const size = 8
+    return Array.from({ length: Math.ceil(items.length / size) }, (_, index) => ({
+      unit, items, visible: items.slice(index * size, (index + 1) * size),
+    }))
+  })
+  const count = pages.length || 1
+  const index = ((tick % count) + count) % count
+  const { unit, items, visible } = pages[index] ?? { unit: '', items: [], visible: [] }
+  const rm = useMemo(() => rmBalances(stores.data ?? []), [stores.data])
+  const rmPage = rotate(rm.types, 8, tick)
+  const materials = rotate((stores.data ?? []).filter(row => n(row.qty) > 0), sales ? 4 : 6, tick)
+  const gaps = rotate((orders.data ?? []).filter(row =>
+    row.shortage > 0 && row.outstanding > 0 && !['cancelled', 'completed'].includes(row.status)
+  ), 2, tick)
+  const last = Math.min(updated, stores.dataUpdatedAt, sales ? orders.dataUpdatedAt : Infinity)
+  const stale = failed || stores.isError || (sales && orders.isError) || (last > 0 && now - last > 90000)
+  const hasUnclassified = items.some(row => n(row.unclassified) !== 0)
+  const buttons = [
+    ['Previous page', ChevronLeft, () => setTick(value => value - 1)],
+    [paused ? 'Resume rotation' : 'Pause rotation', paused ? Play : Pause, () => setPaused(!paused)],
+    ['Next page', ChevronRight, advance],
+  ] as const
+
+  return (
+    <div className="ckBoard" ref={board} role="dialog" aria-modal="true" aria-label="Live Stock Monitor">
+      <div className="ckTop">
+        <strong>{company}</strong>
+        <b>Live Stock Monitor</b>
+        <span className={stale ? 'delayed' : ''}>{stale ? 'Update delayed' : last ? '● LIVE' : 'Loading…'}</span>
+        {warning || (last > 0 && 'Updated ' + new Date(last).toLocaleTimeString())}
+        <RotationControl paused={paused} advance={advance} />
+        {buttons.map(([label, Icon, action]) => (
+          <button key={label} title={label} aria-label={label} onClick={action}><Icon /></button>
+        ))}
+        <button title={fullscreen ? 'Exit fullscreen' : 'Fullscreen'} onClick={() => void toggleFullscreen()}>
+          {fullscreen ? <Minimize /> : <Maximize />}
+        </button>
+        <button title="Close monitor" onClick={close}><X /></button>
+      </div>
+      <div className="ckMetrics">
+        {showRM ? rmColumns.slice(0, 5).map(([field, label, color]) => (
+          <div key={field} className={color}>
+            <Warehouse /> {label}
+            <strong>{stores.data ? qty(rm.totals[field]) : '—'} <small>kg</small></strong>
+          </div>
+        )) : metrics.map(([field, label, Icon]) => (
+          <div key={field} className={field}>
+            <Icon /> {label}
+            <strong>{!items.length || items.some(row => row[field] == null) ? '—' :
+              qty(items.reduce((sum, row) => sum + n(row[field]), 0))} <small>{unit}</small></strong>
+          </div>
+        ))}
+      </div>
+      <div className="ckPanel ckGoods">
+        <div className="ckTitle">
+          <div className="ckViews" role="group" aria-label="Stock view">
+            <button aria-pressed={!showRM} onClick={() => { setShowRM(false); setTick(0) }}>
+              <Boxes /> Finished goods
+            </button>
+            <button aria-pressed={showRM} onClick={() => { setShowRM(true); setTick(0) }}>
+              <Warehouse /> RM Types
+            </button>
+          </div>
+          {showRM ? rm.types.length + ' types · kg' : unit}
+          <small>{paused ? 'Paused' : 'Auto'} · {showRM ? rmPage.label : (index + 1) + ' / ' + count}</small>
+        </div>
+        {showRM ? (
+          <>
+            <table className="ckRM">
+              <thead><tr><th>RM type</th>
+                {rmColumns.map(([field, label, color]) => <th key={field} className={color}>{label}</th>)}
+              </tr></thead>
+              <tbody>{rmPage.visible.map(row => (
+                <tr key={row.id}>
+                  <td>{row.name}</td>
+                  {rmColumns.map(([field, , color]) => <td key={field} className={color}>{qty(row[field])}</td>)}
+                </tr>
+              ))}</tbody>
+            </table>
+            {!rm.types.length && <p>{stores.isError ? 'Stores unavailable' : stores.data ? 'No RM balances' : 'Loading…'}</p>}
+          </>
+        ) : (
+          <>
+            <table>
+              <thead><tr><th>Material / product</th>
+                {metrics.map(([field, label]) => <th key={field} className={field}>{label}</th>)}
+                {hasUnclassified && <th>Unclassified</th>}
+              </tr></thead>
+              <tbody>{visible.map(row => (
+                <tr key={row.item_id}>
+                  <td>{row.item_name}<small>{[row.product_type, row.sku].filter(Boolean).join(' · ')}</small></td>
+                  {metrics.map(([field]) => <td key={field} className={field}>
+                    {row[field] == null ? '—' : qty(row[field])}
+                  </td>)}
+                  {hasUnclassified && <td>{row.unclassified == null ? '—' : qty(row.unclassified)}</td>}
+                </tr>
+              ))}</tbody>
+            </table>
+            {!items.length && <p>{failed ? 'Stock unavailable' : updated ? 'No finished goods' : 'Loading stock…'}</p>}
+          </>
+        )}
+      </div>
+      <div className="ckBottom">
+        <div className="ckPanel">
+          <div className="ckTitle"><Warehouse /> Material stores & waste · kg <small>{materials.label}</small></div>
+          <div className="ckList">
+            {materials.visible.map(row => <div key={row.id}>
+              <small>{row.store}</small>{row.name || row.rm_type}<b>{qty(row.qty)} kg</b>
+            </div>)}
+            {!materials.visible.length && (stores.isError ? 'Stores unavailable' : stores.data ? 'No positive balances' : 'Loading…')}
+          </div>
+        </div>
+        {sales && <div className="ckPanel ckGaps">
+          <div className="ckTitle"><AlertTriangle /> Order shortages <small>{gaps.label}</small></div>
+          <div className="ckList">
+            {gaps.visible.map(row => <div key={row.id}>
+              <small>{row.order_no}</small>{row.product_name}<b>{qty(row.shortage)} {goods.find(item => item.item_id === row.item_id)?.unit}</b>
+            </div>)}
+            {!gaps.visible.length && (orders.isError ? 'Orders unavailable' : orders.data ? 'No shortages' : 'Loading…')}
+          </div>
+        </div>}
+      </div>
+    </div>
   )
 }

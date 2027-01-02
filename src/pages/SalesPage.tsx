@@ -251,6 +251,7 @@ export function SalesPage() {
   const [quotationActionId, setQuotationActionId] = useState<string | null>(null)
   const [cancelQuotation, setCancelQuotation] = useState<Quotation | null>(null)
   const [stage, setStage] = useState('all')
+  const [allOrderYears, setAllOrderYears] = useState(true)
   const profileNo = searchParams.get('profile')
   const section = searchParams.get('section')
   const profileSection =
@@ -335,11 +336,12 @@ export function SalesPage() {
   })
   const numberSearch = /^#?\d+$/.test(searchTerm) ? searchTerm.replace(/^#/, '').padStart(4, '0') : null
   const orderFilters = {
-    ...(orderNo || numberSearch ? { order_no: orderNo || numberSearch } : dateQuery),
+    ...(allOrderYears ? {} : dateQuery),
+    ...(orderNo || numberSearch ? { order_no: orderNo || numberSearch } : {}),
     q: numberSearch ? '' : searchTerm,
   }
   const ordersQuery = useQuery({
-    queryKey: ['customer-orders', me.active_company_id, year, page, searchTerm, orderNo, stage],
+    queryKey: ['customer-orders', me.active_company_id, orderFilters, page, stage],
     queryFn: ({ signal }) =>
       api.list<CustomerOrder>(
         '/customer-orders',
@@ -638,6 +640,8 @@ export function SalesPage() {
           ) : tab === 'orders' ? (
             <CustomerOrdersList
               filters={orderFilters}
+              year={year}
+              setAllYears={setAllOrderYears}
               company={me.active_company_id}
               stage={stage}
               setStage={setStage}
@@ -895,6 +899,8 @@ async function orderPosition(filters: ApiQuery, ids: string[], signal: AbortSign
 
 function CustomerOrdersList({
   filters,
+  year,
+  setAllYears,
   company,
   stage,
   setStage,
@@ -909,6 +915,8 @@ function CustomerOrdersList({
   printingOrderId,
 }: {
   filters: ApiQuery
+  year: number
+  setAllYears: (value: boolean) => void
   company: string
   stage: string
   setStage: (stage: string) => void
@@ -988,6 +996,17 @@ function CustomerOrdersList({
           }}
           placeholder="Customer name or order number"
         />
+        <select
+          aria-label="Order period"
+          value={filters.from_date ? 'year' : 'all'}
+          onChange={event => {
+            setAllYears(event.target.value === 'all')
+            setPage(1)
+          }}
+        >
+          <option value="all">All years</option>
+          <option value="year">Fiscal year {year}</option>
+        </select>
         <small>{query.data?.total ?? '—'} orders</small>
       </div>
       {query.isLoading ? (

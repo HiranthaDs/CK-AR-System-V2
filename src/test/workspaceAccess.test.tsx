@@ -125,6 +125,15 @@ it('filters the order cards on the server and shows delivery progress independen
   expect(get).toHaveBeenCalledWith('/order-position', expect.objectContaining({order_id:['a']}), expect.any(AbortSignal))
   expect(list.mock.calls.filter(([path]) => path === '/order-stages')).toHaveLength(0)
   expect(list).toHaveBeenCalledWith('/customer-orders',expect.objectContaining({stage:'partial',page:1}),expect.anything())
+  const period = screen.getByRole('combobox', { name: 'Order period' })
+  expect(period).toHaveValue('all')
+  const orderCalls = () => list.mock.calls.filter(([path]) => path === '/customer-orders')
+  expect(orderCalls().at(-1)?.[1]).not.toHaveProperty('from_date')
+  await user.selectOptions(period, 'year')
+  expect(orderCalls().at(-1)?.[1]).toMatchObject({
+    stage: 'partial', page: 1, from_date: '2026-01-01', to_date: '2026-12-31',
+  })
+  await user.selectOptions(period, 'all')
   await user.click(screen.getByText('View order →'))
   expect(await screen.findByRole('heading',{name:/Order Profile/})).toBeVisible()
   expect(screen.queryByRole('dialog')).toBeNull()

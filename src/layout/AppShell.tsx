@@ -25,6 +25,34 @@ import { currentFiscalYear, fiscalYearOptions } from '../lib/fiscalYear'
 import { money, shortDate } from '../lib/format'
 import { canUseNavigation, navItems } from './navigation'
 
+const ashKey = 'erp.ashBackground'
+
+function BackgroundSwitch() {
+  const [ash, setAsh] = useState(() => {
+    try {
+      return (localStorage.getItem(ashKey) ?? localStorage.getItem('inventory.monitor.ashBackground')) !== 'off'
+    } catch {
+      return true
+    }
+  })
+
+  function toggle() {
+    setAsh(!ash)
+    try {
+      localStorage.setItem(ashKey, ash ? 'off' : 'on')
+    } catch {
+      // Keep the selection in memory when storage is disabled.
+    }
+  }
+
+  return (
+    <button className="background-switch" role="switch" aria-checked={ash} aria-label="Ash background"
+      title="Ash background" onClick={toggle}>
+      <span>Ash</span>
+    </button>
+  )
+}
+
 export interface AppOutletContext {
   me: Me
   basePath: string
@@ -220,6 +248,7 @@ export function AppShell() {
             {visibleNavItems.find((item) => (location.pathname + "/").startsWith(`${basePath}${item.to}/`))?.label ?? me.active_company_code + ' SYS'}
           </strong>
           <div className="topbar__actions" ref={toolsRef}>
+            <BackgroundSwitch />
             <label className="year-picker" title="Fiscal year">
               <CalendarDays size={16} aria-hidden="true" />
               <span>Fiscal year</span>
