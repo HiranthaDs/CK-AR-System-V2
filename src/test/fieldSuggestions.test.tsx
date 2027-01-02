@@ -27,8 +27,11 @@ describe('saved field suggestions', () => {
       <label>Job role <SavedSuggestionInput fieldKey="job_role" presets={['Manager']} /></label>
     </QueryClientProvider>)
     const input = screen.getByRole('combobox', { name: 'Job role' })
-    const datalist = document.getElementById(input.getAttribute('list') || '')
-    await waitFor(() => expect(datalist?.querySelector('option[value="Packing helper"]')).toBeInTheDocument())
+    await userEvent.click(input)
+    expect(await screen.findByRole('option', { name: 'Packing helper' })).toBeInTheDocument()
+    await userEvent.keyboard('pack{Enter}')
+    expect(input).toHaveValue('Packing helper')
+    await userEvent.clear(input)
     expect(list).toHaveBeenCalledWith('/field-suggestions', expect.objectContaining({ field: 'job_role' }), expect.anything())
     await userEvent.type(input, 'New job role')
     expect(input).toHaveValue('New job role')
@@ -53,7 +56,6 @@ it('removes a saved custom suggestion without offering removal of a normalized p
   vi.spyOn(api, 'list').mockImplementation(() => Promise.resolve({
     items: [...rows], page: 1, pages: 1, page_size: 100, total: rows.length,
   }))
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
   const post = vi.spyOn(api, 'post').mockImplementation(() => {
     rows.pop()
     return Promise.resolve({})
@@ -61,13 +63,14 @@ it('removes a saved custom suggestion without offering removal of a normalized p
   render(<QueryClientProvider client={new QueryClient()}>
     <SavedSuggestionInput fieldKey="job_role" presets={['Manager']} />
   </QueryClientProvider>)
-  await userEvent.click(await screen.findByText('Manage saved options'))
-  expect(screen.queryByText(/Remove Manager/i)).toBeNull()
-  const remove = screen.getByText('Remove Packing helper')
+  await userEvent.click(screen.getByRole('button', { name: 'Choose or add Job role' }))
+  const remove = await screen.findByRole('button', { name: 'Remove Packing helper' })
+  expect(screen.queryByRole('button', { name: 'Remove Manager' })).toBeNull()
   await userEvent.click(remove)
-  expect(confirm).toHaveBeenCalled()
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(post).not.toHaveBeenCalled()
   await userEvent.click(remove)
+  await userEvent.click(screen.getByRole('button', { name: 'Remove' }))
   expect(post).toHaveBeenCalledWith('/field-suggestions/remove', { source: 'saved', id: 'b' })
   await waitFor(() => expect(remove).not.toBeInTheDocument())
 })

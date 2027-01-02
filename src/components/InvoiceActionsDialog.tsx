@@ -140,6 +140,7 @@ export function InvoiceActionsDialog({ saleId, onClose }: { saleId: string | nul
               ['Paid', money(sale.paid_amount)],
               ['Balance', money(sale.balance_due)],
             ]}
+            progressLabel="Invoice paid"
             progress={numberValue(sale.paid_amount) / (numberValue(sale.total_amount) || 1)}
             warning={sale.status === 'reversed' ? 'Invoice reversed' : undefined}
           />

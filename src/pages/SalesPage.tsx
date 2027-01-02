@@ -1,3 +1,4 @@
+import { SummaryProgress } from '../components/SummaryProgress'
 import { SearchSelect as Select } from '../components/SearchSelect'
 import { ReceiptDownload } from '../components/ReceiptDownload'
 import { fetchStaffRows } from '../lib/staffRows'
@@ -1771,15 +1772,15 @@ function QuotationDialog({
                 })
               }
             >
-              Add item
+              Add line
             </Button>
           }
         />
         <div className="line-card-list">
           {fields.fields.map((field, index) => {
             const line = items[index]
-            const selected = selectedItems[field.id]
-            const savedLine = record?.quotation_items[index]
+            const selected = line?.item_id ? selectedItems[field.id] : undefined
+            const savedLine = line?.item_id ? record?.quotation_items.find(item => item.item_id === line.item_id) : undefined
             const lineTotal =
               numberValue(line?.quantity) * numberValue(line?.unit_price) - numberValue(line?.discount)
             return (
@@ -1791,10 +1792,14 @@ function QuotationDialog({
                       const manual = event.target.value === 'manual'
                       form.setValue(`items.${index}.manual`, manual, { shouldValidate: true })
                       form.setValue(`items.${index}.item_id`, '', { shouldValidate: true })
-                      form.setValue(`items.${index}.product_name`, '', { shouldValidate: true })
-                      form.setValue(`items.${index}.product_type`, '', { shouldValidate: true })
-                      form.setValue(`items.${index}.unit_price`, 0, { shouldValidate: true })
-                      form.setValue(`items.${index}.discount`, 0, { shouldValidate: true })
+                      const name = selected?.item_name ?? savedLine?.product_name ?? ''
+                      const type = selected?.product_type ?? savedLine?.product_type ?? ''
+                      form.setValue(`items.${index}.product_name`, manual ? name : '', { shouldValidate: true })
+                      form.setValue(`items.${index}.product_type`, manual ? type : '', { shouldValidate: true })
+                      if (!manual) {
+                        form.setValue(`items.${index}.unit_price`, 0, { shouldValidate: true })
+                        form.setValue(`items.${index}.discount`, 0, { shouldValidate: true })
+                      }
                     }}
                   >
                     <option value="catalog">Select produced product</option>
@@ -1803,7 +1808,8 @@ function QuotationDialog({
                 </Field>
                 {!line?.manual ? (
                   <RemoteSelect<InventoryPosition>
-                    label={`Select product ${index + 1}`}
+                    label={`Product ${index + 1}`}
+                    searchPlaceholder="Search by name, SKU or type"
                     endpoint="/inventory/finished"
                     queryKey="quotation-product-position"
                     query={{ produced_only: true }}
@@ -1818,7 +1824,7 @@ function QuotationDialog({
                         else delete next[field.id]
                         return next
                       })
-                      form.setValue(`items.${index}.quantity`, item ? 1 : 0, { shouldValidate: true })
+                      if (!numberValue(line?.quantity)) form.setValue(`items.${index}.quantity`, 1, { shouldValidate: true })
                       form.setValue(`items.${index}.unit_price`, item ? suggestedUnitPrice(item) : 0, {
                         shouldValidate: true,
                       })
@@ -1826,7 +1832,7 @@ function QuotationDialog({
                     }}
                     optionValue={(item) => item.item_id}
                     optionLabel={(item) =>
-                      `${item.item_name} · ${item.product_type || 'No type'} · ${money(item.selling_price)} · ${quantity(item.quantity_on_hand)} available`
+                      `${item.item_name} · ${item.sku || 'No SKU'} · ${item.product_type || 'No type'} · ${money(item.selling_price)} · ${quantity(item.quantity_on_hand)} available`
                     }
                     required
                     error={form.formState.errors.items?.[index]?.item_id?.message}
@@ -2412,7 +2418,7 @@ function SaleDialog({
                     <div>
                       Remaining <b>{quantity(available - n)}</b>
                     </div>
-                    <progress aria-label="Stock used" max={available || 1} value={n} />
+                    <SummaryProgress label="Stock used" max={available} value={n} />
                   </>
                 )}
               </section>
@@ -2517,7 +2523,6 @@ function SaleDialog({
           {fields.fields.map((field, index) => {
             const line = items[index]
             const selectedItem = selectedItems[field.id]
-            const currentRecordLine = record ? saleLines(record)[index] : undefined
             const originalLine = record
               ? saleLines(record).find((item) => item.item_id === line?.item_id)
               : undefined
@@ -2530,6 +2535,7 @@ function SaleDialog({
               <Card className="line-card line-card--sale" key={field.id}>
                 <RemoteSelect<InventoryPosition>
                   label={`Item ${index + 1}`}
+                  searchPlaceholder="Search by name, SKU or type"
                   endpoint="/inventory/finished"
                   queryKey="sale-finished-item-position"
                   query={{ produced_only: true, available_only: true }}
@@ -2546,7 +2552,7 @@ function SaleDialog({
                       }
                       return { ...current, [field.id]: item }
                     })
-                    form.setValue(`items.${index}.quantity`, item ? 1 : 0, { shouldValidate: true })
+                    if (!numberValue(line?.quantity)) form.setValue(`items.${index}.quantity`, 1, { shouldValidate: true })
                     form.setValue(`items.${index}.unit_price`, item ? suggestedUnitPrice(item) : 0, {
                       shouldValidate: true,
                     })
@@ -2559,8 +2565,8 @@ function SaleDialog({
                   required
                   error={form.formState.errors.items?.[index]?.item_id?.message}
                   selectedLabel={
-                    currentRecordLine
-                      ? `${saleLineName(currentRecordLine)} · current invoice item`
+                    originalLine
+                      ? `${saleLineName(originalLine)} · current invoice item`
                       : undefined
                   }
                 />

@@ -1,4 +1,3 @@
-import { ConfirmDialog } from './TransactionDialog'
 import { SearchSelect as Select } from './SearchSelect'
 import { ProductionSuggestion } from './ProductionSuggestion'
 import { useState } from 'react'
@@ -7,6 +6,8 @@ import { Pencil, Plus } from 'lucide-react'
 import { api } from '../lib/api'
 import { useMaster } from '../lib/productionMaster'
 import { Button, Card, Field, Input } from './UI'
+
+export const processingGroups = ['Washing', 'Dryer', 'Hopper Dryer']
 
 const labels = {
   product_category:'Product category', product_type:'Product type', size:'Size (inches)',
@@ -90,9 +91,6 @@ type ChoiceProps = {
 export function MasterChoice({field, parent='', value, change, company, error}: ChoiceProps) {
   const options=useOptions(company)
   const cache=useQueryClient()
-  const [manual,setManual]=useState(false)
-  const [remove,setRemove] = useState('')
-  const [removeError, setRemoveError] = useState('')
   const label=labels[field]
   const all=options.data?.filter(o=>o.field===field && keyOf(o.parent)===keyOf(parent)) ?? []
   const entries=all.filter(o=>o.active && (field!=='machine_category'||['production','conversions'].includes(keyOf(o.label))))
@@ -109,12 +107,6 @@ export function MasterChoice({field, parent='', value, change, company, error}: 
       await cache.invalidateQueries({queryKey:['master',company,path]})
     }
   }
-  async function removeLocation(location: string) {
-    setRemove('')
-    setRemoveError('')
-    try { await removeOption(location)?.(); change('') }
-    catch (error) { setRemoveError(error instanceof Error ? error.message : 'Could not remove location.') }
-  }
   const create=async (next:string)=>{
     if(dependency && !parentOption) throw new Error('Choose an active category first.')
     if(all.some(o=>!o.active && keyOf(o.label)===keyOf(next)))
@@ -127,30 +119,16 @@ export function MasterChoice({field, parent='', value, change, company, error}: 
     await cache.invalidateQueries({queryKey:['master',company,path]})
     return result.label
   }
-  if(field==='machine_category'||field==='location'){
-    return <div className="mo-choice">
-      <Field label={label} required error={error??options.error?.message}>
-        <Select required disabled={options.isLoading} value={manual?'__manual__':match?.label??value}
-          onChange={event=>{
-            const typing=event.target.value==='__manual__'
-            setManual(typing)
-            change(typing?'':event.target.value)
-          }}>
-          <option value="">Select {label.toLowerCase()}</option>
-          {!manual&&value&&!match&&<option>{value}</option>}
-          {entries.map(o=><option key={o.id}>{o.label}</option>)}
-          {field==='location'&&<option value="__manual__">Manual</option>}
-        </Select>
-      </Field>
-      {field === 'location' && !manual && match && removeOption(match.label) && (
-        <Button type="button" variant="ghost" size="small" onClick={() => setRemove(match.label)}>Remove {match.label}</Button>
-      )}
-      <ConfirmDialog open={!!remove} title="Remove location?" message={'Remove '+remove+' from locations? Existing records keep their values.'} confirmLabel="Remove" destructive onCancel={()=>setRemove('')} onConfirm={()=>void removeLocation(remove)}/>
-      {removeError && <small role="alert">{removeError}</small>}
-      {manual&&<Field label="Enter location" required>
-        <Input required maxLength={100} value={value} onChange={e=>change(e.target.value)}/>
-      </Field>}
-    </div>
+  if(field==='machine_category'){
+    const groups = entries.map(row => row.label)
+    if (groups.some(name => keyOf(name) === 'conversions')) groups.push(...processingGroups)
+    if (value && !match && !groups.includes(value)) groups.unshift(value)
+    return <Field label={label} required error={error??options.error?.message}>
+      <Select required disabled={options.isLoading} value={match?.label??value} onChange={event=>change(event.target.value)}>
+        <option value="">Select machine category</option>
+        {groups.map(name => <option key={name}>{name}</option>)}
+      </Select>
+    </Field>
   }
   return <ProductionSuggestion label={label} required={field!=='model'} numeric={field==='size'}
     choices={entries.map(o=>o.label)} value={match?.label??value} change={change} error={error??options.error?.message}

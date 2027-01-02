@@ -175,6 +175,7 @@ function PaymentDialog({
               ['Current balance', money(balance)],
               ...(canWrite ? ([[titleCase(method), money(amount)]] as [string, string][]) : []),
             ]}
+            progressLabel="Invoice paid"
             progress={
               (numberValue(sale.paid_amount) + (canWrite ? numberValue(amount) : 0)) /
               (numberValue(sale.total_amount) || 1)

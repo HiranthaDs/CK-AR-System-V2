@@ -49,29 +49,3 @@
     padding: 12px;
   }
 }
-.prod-options {
-  max-height: 38dvh;
-  overflow: auto;
-  display: grid;
-  gap: 5px;
-}
-.prod-options > div {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.prod-options [role='option'] {
-  flex: 1;
-  text-align: left;
-  border-radius: 8px;
-  padding: 12px;
-  border: 1px solid #dce6f1;
-  background: #fff;
-  color: #24395e;
-  cursor: pointer;
-}
-.prod-options [role='option']:hover,
-.prod-options [aria-selected='true'] {
-  background: #edf4ff;
-  color: #2050c3;
-}

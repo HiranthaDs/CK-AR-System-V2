@@ -103,10 +103,74 @@
   text-align: right;
   color: #23344d;
 }
-.transaction-review progress {
+.transaction-review .summary-progress {
+  --meter: #3164dc;
+  --meter-end: #5096fa;
+  --track: #e9eef7;
+  --badge: #edf3ff;
+  --ink: #2453b6;
+  min-width: 0;
+}
+.review-card > * + .summary-progress { margin-top: 14px; }
+.transaction-review .summary-progress h4 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 650;
+  color: #334563;
+}
+.summary-progress h4 span {
+  font-weight: 700;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  background: var(--badge);
+  padding: 3px 9px;
+  border-radius: 20px;
+}
+.summary-progress:is([data-tone="full"], [data-yield="true"]) {
+  --meter: #098366;
+  --meter-end: #1cb58c;
+  --badge: #e0f7ee;
+  --ink: #076850;
+}
+.summary-progress[data-yield="true"][data-tone="partial"] { --track: #da992d; }
+.summary-progress[data-tone="over"] {
+  --meter: #c43744;
+  --meter-end: #ef6862;
+  --badge: #ffebeb;
+  --ink: #ae2736;
+}
+.transaction-review .summary-progress progress,
+.transaction-review .prod-ratio progress {
+  display: block;
+  appearance: none;
   width: 100%;
-  accent-color: #15996e;
-  margin-top: 10px;
+  height: 10px;
+  margin: 0;
+  border: 0;
+  border-radius: 99px;
+  overflow: hidden;
+  background: var(--track, #e9eef7);
+  --fill: linear-gradient(90deg, var(--meter, #3164dc), var(--meter-end, #5096fa));
+}
+.transaction-review progress::-webkit-progress-bar { background: transparent; }
+.transaction-review progress::-webkit-progress-value {
+  background: var(--fill);
+  border-radius: 99px;
+}
+.transaction-review progress::-moz-progress-bar {
+  background: var(--fill);
+  border-radius: 99px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .transaction-review progress::-webkit-progress-value { transition: width 240ms ease-out; }
+}
+@media (forced-colors: active) {
+  .transaction-review .summary-progress progress, .transaction-review .prod-ratio progress { appearance: auto; }
 }
 .review-warning,
 .transaction-confirm {
@@ -133,21 +197,34 @@
   flex-wrap: wrap;
   gap: 8px;
 }
-.search-select {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 34px;
-  gap: 4px;
+.search-select, .entry-input {
+  display: block;
+  position: relative;
   min-width: 0;
 }
-.search-select > button {
+.search-select > .select, .entry-input:not(.entry-input--custom) > .input {
+  width: 100%;
+  min-width: 0;
+  padding-left: 35px;
+}
+.search-select > button, .entry-expand, .entry-input > svg {
+  position: absolute;
+  inset: 50% auto auto 0;
+  transform: translateY(-50%);
+  height: 100%;
+  width: 34px;
   display: grid;
   place-items: center;
-  background: #f4f7fb;
-  border: 1px solid #dae3ef;
+  background: transparent;
+  color: #667b98;
+  border: 0;
   border-radius: 7px;
-  color: #294879;
   cursor: pointer;
 }
+.entry-input > svg { width: 16px; height: 16px; left: 11px; pointer-events: none; }
+.entry-expand { right: 0; left: auto; width: 38px; }
+.entry-expand:hover { background: #eaf1ff; color: #1749aa; }
+.entry-input--custom > .input { width: 100%; padding-right: 38px; }
 @container (max-width:600px) {
   .transaction-fields .form-grid,
   .transaction-fields .quotation-manual-fields {
@@ -243,37 +320,6 @@
     grid-column: 1;
   }
 }
-.search-results {
-  display: grid;
-  grid-column: 1/-1;
-  max-height: 220px;
-  overflow: auto;
-  gap: 4px;
-  background: #fff;
-  border: 1px solid #dde6f2;
-  border-radius: 8px;
-  padding: 6px;
-}
-.search-results input {
-  position: sticky;
-  top: 0;
-}
-.search-results button {
-  font: inherit;
-  font-size: 13px;
-  text-align: left;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  color: #203e76;
-  background: white;
-  border: 0;
-  border-radius: 5px;
-  padding: 8px;
-  cursor: pointer;
-}
-.search-results button:is(:hover, :focus-visible) {
-  background: #e8f0ff;
-}
 .transaction-review .review-primary {
   padding: 20px;
   background: #263f73;
@@ -295,18 +341,6 @@
   border: 0;
   padding-bottom: 0;
 }
-.transaction-review .yield-bar {
-  appearance: none;
-  background: #da992d;
-  border: none;
-  border-radius: 20px;
-  overflow: hidden;
-  height: 14px;
-  margin: 0 0 5px;
-}
-.yield-bar::-webkit-progress-bar { background: #da992d; }
-.yield-bar::-webkit-progress-value { background: #15996e; }
-.yield-bar::-moz-progress-bar { background: #15996e; }
 .yield-output::before, .yield-loss::before {
   content: '';
   display: inline-block;
@@ -317,3 +351,12 @@
   background: #15996e;
 }
 .yield-loss::before { background: #da992d; }
+
+@media (max-width: 600px) {
+  .transaction-fields .purchase-lines-heading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .purchase-lines-heading > button { width: 100%; }
+}

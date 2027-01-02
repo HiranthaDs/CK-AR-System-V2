@@ -1,10 +1,11 @@
+import { SavedSuggestionInput } from './SavedSuggestionInput'
 import { SearchSelect as Select } from './SearchSelect'
 import { useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Archive, CalendarDays, CircleCheck, Component, Pencil, Plus, TriangleAlert, Wrench } from 'lucide-react'
 import { api } from '../lib/api'
 import { localIsoDate, quantity, shortDate } from '../lib/format'
-import { useMaster } from '../lib/productionMaster'
+import { useMaster, useProductionShift } from '../lib/productionMaster'
 import type { Machine } from '../lib/machineOperations'
 import { ProductPicker } from './MachineMaster'
 import { eligible, keyOf, useOptions } from './ProductionOptions'
@@ -96,7 +97,10 @@ function useSave(company: string, close: () => void) {
           ? result.first_code + ' – ' + result.code
           : result.code,
       )
-      await cache.invalidateQueries({ queryKey: ['master', company] })
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: ['master', company] }),
+        cache.invalidateQueries({ queryKey: ['field-suggestions', company, 'mold_location'] }),
+      ])
     },
     onError: (error) => {
       toast.error('Changes not saved', error.message)
@@ -228,22 +232,15 @@ function MoldDialog({
           </Select>
         </Field>
         <Field label="Location" required>
-          <Input
+          <SavedSuggestionInput fieldKey="mold_location"
+            presets={['Block A', 'Block B', 'Block C', 'Block D', 'Block E']}
             name="location"
             required
             pattern=".*\S.*"
             maxLength={120}
-            list="mold-places"
             defaultValue={record?.location ?? ''}
           />
         </Field>
-        <datalist id="mold-places">
-          {[
-            ...new Set(['Block A', 'Block B', 'Block C', 'Block D', 'Block E', ...data.tools.map((x) => x.location)]),
-          ].map((x) => (
-            <option key={x} value={x} />
-          ))}
-        </datalist>
         <Field label="Notes">
           <Textarea name="notes" maxLength={2000} rows={2} defaultValue={record?.notes ?? ''} />
         </Field>
@@ -413,8 +410,12 @@ function PlanDialog({
   const [product, setProduct] = useState(record?.product_id ?? '')
   const [mold, setMold] = useState(record?.mold_id ?? '')
   const day = localIsoDate().startsWith(year + '-') ? localIsoDate() : year + '-01-01'
-  const [start, setStart] = useState(record ? localTime(record.starts_at) : day + 'T08:00')
-  const [end, setEnd] = useState(record ? localTime(record.ends_at) : day + 'T17:00')
+  const shift = useProductionShift(company, !record)
+  const endDay = shift.end > shift.start ? day : new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10)
+  const [chosenStart, setStart] = useState(record ? localTime(record.starts_at) : undefined)
+  const [chosenEnd, setEnd] = useState(record ? localTime(record.ends_at) : undefined)
+  const start = chosenStart ?? day + 'T' + shift.start
+  const end = chosenEnd ?? endDay + 'T' + shift.end
   const save = useSave(company, close)
   const current = data.available.find((m) => m.id === machine)
   const needsMold = injection(current)
@@ -428,13 +429,18 @@ function PlanDialog({
   )
   const busy = overlaps.some((p) => p.machine_id === machine)
   const reserved = new Set(overlaps.map((p) => p.mold_id))
-  const choices = data.tools.filter(
+  const activeTools = data.tools.filter(
     (m) =>
       m.status === 'Active' &&
       data.labels.get(m.product_id)?.is_active &&
-      (!product || m.product_id === product) &&
       (!start || m.acquired_on <= start.slice(0, 10)),
   )
+  const choices = activeTools.filter(m => !product || m.product_id === product)
+  function availableMold(machineId: string, productId: string) {
+    if (!productId || !injection(data.available.find(m => m.id === machineId)) || invalid || !start || !end) return ''
+    const available = activeTools.filter(m => m.product_id === productId && !reserved.has(m.id))
+    return available.length === 1 ? available[0]!.id : ''
+  }
   const selected = choices.find((m) => m.id === mold)
   const valid =
     !invalid &&
@@ -512,7 +518,7 @@ function PlanDialog({
             value={current?.id ?? ''}
             onChange={(e) => {
               setMachine(e.target.value)
-              setMold('')
+              setMold(availableMold(e.target.value, product))
             }}
           >
             <option value="">Select machine</option>
@@ -570,7 +576,7 @@ function PlanDialog({
           id={product}
           select={(p) => {
             setProduct(p?.id ?? '')
-            setMold('')
+            setMold(availableMold(machine, p?.id ?? ''))
           }}
         />
         <Field label="Notes">

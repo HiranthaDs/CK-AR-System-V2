@@ -50,6 +50,8 @@ describe('production conversions', () => {
       id: conversionId,
       reference_no: 'CNV-000010',
       conversion_date: '2026-11-20',
+      start_time: '10:15:00',
+      end_time: '12:30:00',
       conversion_type_id: absTypeId,
       source_item_id: bulkId,
       output_item_id: chipId,
@@ -79,7 +81,7 @@ describe('production conversions', () => {
       bulk_item_count: 1, chip_item_count: 1, bulk_value: 0, chip_value: 0, recent_daily: [],
     })
     vi.spyOn(api, 'list').mockImplementation((path) => {
-      const items = path === '/production-options' ? [
+      const items = path === '/shift-settings' ? [{ day_start: '07:30:00', day_end: '17:00:00' }] : path === '/production-options' ? [
         {field:'machine_category', label:'Conversions', active:true},
         {field:'machine_type', parent:'Conversions', label:'Grinder Machine', active:true, conversion:true},
       ] : path === '/machines' ? [
@@ -134,6 +136,8 @@ describe('production conversions', () => {
 
     await user.click(screen.getByRole('button', { name: 'New conversion' }))
     let dialog = screen.getByRole('dialog', { name: 'Post bulk-to-chip conversion' })
+    await waitFor(() => expect(within(dialog).getByLabelText(/Start time/)).toHaveValue('07:30'))
+    expect(within(dialog).getByLabelText(/End time/)).toHaveValue('17:00')
     const grid = dialog.querySelector('.form-grid--three')
     const firstFiveLabels = Array.from(grid?.children ?? []).slice(0, 5).map((child) => child.querySelector('.field__label')?.textContent?.replace(/\s*\*\s*$/, '').trim())
     expect(firstFiveLabels).toEqual(['Bulk material', 'Conversion type', 'Machine', 'Conversion date', 'Input kg'])
@@ -151,6 +155,12 @@ describe('production conversions', () => {
     await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Conversion type' }), hipsTypeId)
     expect(within(dialog).getByRole('textbox', { name: 'Chip stock name' })).toHaveValue('HIPS Chip')
     await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Conversion type' }), absTypeId)
+    const task = within(dialog).getByLabelText('Task 1')
+    await user.clear(task)
+    await user.type(task, 'grind')
+    await user.click(await screen.findByRole('option', { name: /Grinding.*kg/ }))
+    expect(within(dialog).getByLabelText('Worker rate 1')).toHaveValue(10)
+    expect(within(dialog).getByLabelText('Rate source 1')).toHaveValue(rateId)
     await user.click(within(dialog).getByRole('combobox', { name: 'Worker 1' }))
     await user.click(await screen.findByRole('option', { name: /Production Worker.*EMP-001/ }))
     await user.clear(within(dialog).getByRole('spinbutton', { name: 'Input kg' }))
@@ -167,6 +177,8 @@ describe('production conversions', () => {
     await user.click(screen.getByRole('button', { name: 'Actions' }))
     await user.click(screen.getByRole('button', { name: 'Edit' }))
     dialog = screen.getByRole('dialog', { name: 'Correct bulk-to-chip conversion' })
+    expect(within(dialog).getByLabelText(/Start time/)).toHaveValue('10:15')
+    expect(within(dialog).getByLabelText(/End time/)).toHaveValue('12:30')
     expect(within(dialog).getByRole('combobox', { name: 'Conversion type' })).toHaveValue(absTypeId)
     expect(within(dialog).getByRole('textbox', { name: 'Chip stock name' })).toHaveValue('ABS')
     expect(within(dialog).getByRole('spinbutton', { name: 'Input kg' })).toHaveValue(90)

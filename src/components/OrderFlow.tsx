@@ -1,3 +1,6 @@
+import { SummaryProgress } from './SummaryProgress'
+import { BANK_NAMES } from '../lib/fieldSuggestions'
+import { SavedSuggestionInput } from './SavedSuggestionInput'
 import { MasterNavigation } from './MasterNavigation'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -20,7 +23,6 @@ import {
   Input,
   LoadingState,
   Pagination,
-  Select,
   TableWrap,
   Textarea,
 } from './UI'
@@ -49,7 +51,7 @@ type Delivery = {
   unpacked: number
 }
 type Result = { order_no?: string; invoice?: { id: string; invoice_no?: string } }
-const blank = () => ({ search: '', item_id: '', qty: '', price: '', unpacked: '0' })
+const blank = () => ({ item_id: '', qty: '', price: '', unpacked: '0' })
 const packed = (p: Progress) => Number(p.ready) + Number(p.reserved)
 
 function useOrderFunds(company: string, order: CustomerOrder) {
@@ -100,6 +102,7 @@ function useOrderPost(path: string, done: (r: Result) => void) {
       await Promise.all(
         [
           'fulfilment',
+          'field-suggestions',
           'customer-orders',
           'master',
           'inventory',
@@ -374,15 +377,8 @@ function OrderForm({ company, close }: { company: string; close: () => void }) {
               <section key={i} className="order-flow__line">
                 <strong>Product {i + 1}</strong>
                 <div>
-                  <Input
-                    type="search"
-                    placeholder="Find product or SKU"
-                    aria-label={`Find product ${i + 1}`}
-                    value={line.search}
-                    onChange={(e) => update({ search: e.target.value })}
-                  />
                   <Field label="Product">
-                    <Select
+                    <SearchSelect
                       required
                       value={line.item_id}
                       onChange={(e) =>
@@ -394,22 +390,19 @@ function OrderForm({ company, close }: { company: string; close: () => void }) {
                         })
                       }
                     >
-                      <option value="">Choose product</option>
+                      <option value="">Find product or SKU</option>
                       {products.data
                         .filter(
                           (p) =>
                             p.id === line.item_id ||
-                            (!lines.some((l) => l.item_id === p.id) &&
-                              (p.name + ' ' + p.sku)
-                                .toLowerCase()
-                                .includes(line.search.trim().toLowerCase())),
+                            !lines.some(l => l.item_id === p.id),
                         )
                         .map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.name} · {p.sku}
                           </option>
                         ))}
-                    </Select>
+                    </SearchSelect>
                   </Field>
                 </div>
                 <Field label="Units">
@@ -1310,11 +1303,7 @@ function DeliveryForm({
             <span>Units to deliver</span>
             <b>{quantity(units)}</b>
           </div>
-          <progress
-            aria-label="Release against eligible outstanding units"
-            value={units}
-            max={remaining || 1}
-          />
+          <SummaryProgress label="Outstanding units to release" value={units} max={remaining} />
           <div>
             <span>Packed</span>
             <b>−{quantity(units - loose)}</b>
@@ -1533,7 +1522,7 @@ function DeliveryForm({
           {Number(paid) > 0 && method === 'cheque' && (
             <>
               <Field label="Bank">
-                <Input name="bank" required maxLength={100} />
+                <SavedSuggestionInput fieldKey="cheque_bank" presets={BANK_NAMES} required name="bank" maxLength={100} />
               </Field>
               <Field label="Cheque number">
                 <Input name="cheque_no" required maxLength={80} />

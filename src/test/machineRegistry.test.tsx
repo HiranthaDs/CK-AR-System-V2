@@ -62,7 +62,7 @@ it('restricts each posting dropdown even if an option grants both operations', a
   ])
   selectors.forEach((el) => expect(el).toBeRequired())
 })
-it('resets dependent choices, numbers by type and only accepts manual location after Manual', async () => {
+it('resets dependent choices, numbers by type and saves a new location through the picker', async () => {
   const post = vi.spyOn(api, 'post').mockResolvedValue({})
   const user = setup(<Machines company="CK" admin write />)
   await user.click(await screen.findByText('Add New Machine'))
@@ -96,9 +96,12 @@ it('resets dependent choices, numbers by type and only accepts manual location a
   await user.selectOptions(select('Status'), 'Inactive')
   expect(preview).toHaveTextContent('Unavailable for new work')
   await user.selectOptions(select('Status'), 'Active')
-  expect(form.queryByLabelText('Enter location')).toBeNull()
-  await user.selectOptions(select('Location'), '__manual__')
-  await user.type(form.getByLabelText('Enter location', { exact: false }), 'Workshop')
+  post.mockResolvedValueOnce({ label: 'Workshop' })
+  await user.click(form.getByRole('button', { name: 'Location' }))
+  await user.type(screen.getByLabelText('New Location'), 'Workshop')
+  await user.click(screen.getByRole('button', { name: 'Save & use' }))
+  await waitFor(() => expect(form.getByRole('button', { name: 'Location' })).toHaveTextContent('Workshop'))
+  expect(post).toHaveBeenCalledWith('/production-options', expect.objectContaining({ field: 'location', label: 'Workshop' }))
   await user.click(form.getByText('Save Machine'))
   await waitFor(() =>
     expect(post).toHaveBeenCalledWith(
@@ -154,7 +157,7 @@ it('keeps categories fixed and saves new types under the chosen category',async(
   const user = setup(<Machines company="CK" admin write />)
   await user.click(await screen.findByText('Add New Machine'))
   const category = screen.getByRole('combobox',{name:'Machine category'})
-  expect(within(category).getAllByRole('option').map(o=>o.textContent)).toEqual(['Select machine category','Production','Conversions'])
+  expect(within(category).getAllByRole('option').map(o=>o.textContent)).toEqual(['Select machine category','Production','Conversions','Washing','Dryer','Hopper Dryer'])
   await user.selectOptions(category,'Conversions')
   const trigger=screen.getByRole('button',{name:'Machine type'})
   await user.click(trigger)
@@ -196,4 +199,44 @@ it('validates the profile date range before export and opens the existing status
   expect(profile.getByLabelText('To')).toHaveValue('')
   await user.click(await profile.findByRole('button',{name:'Change status'}))
   expect(await screen.findByRole('combobox',{name:'Next status'})).toBeInTheDocument()
+})
+
+it.each(['Washing', 'Dryer', 'Hopper Dryer'])('registers %s under the correct conversion type', async group => {
+  const user = setup(<Machines company="CK" admin write />)
+  const post = vi.spyOn(api, 'post').mockResolvedValue({})
+  await user.click(await screen.findByRole('tab', { name: group }))
+  await user.click(screen.getByText('Add New Machine'))
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByRole('combobox', { name: 'Machine category' })).toHaveValue(group)
+  expect(dialog.getByLabelText(/Machine type/)).toHaveValue(group + ' Machine')
+  expect(dialog.getByLabelText(/Machine name/)).toHaveValue(group + ' Machine 01')
+  await user.click(dialog.getByRole('button', { name: 'Location' }))
+  await user.click(within(screen.getByRole('dialog', { name: 'Location' })).getByRole('option', { name: 'Block A' }))
+  await user.click(dialog.getByText('Save Machine'))
+  await waitFor(() => expect(post).toHaveBeenCalledWith('/machines', expect.objectContaining({
+    category: 'Conversions', kind: group + ' Machine', location: 'Block A',
+  })))
+  expect(post).toHaveBeenCalledWith('/production-options', expect.objectContaining({
+    parent: 'Conversions', label: group + ' Machine', conversion: true,
+  }))
+})
+
+it('keeps washers, dryers and hopper dryers separate when posting work', async () => {
+  const stages = ['Washing', 'Dryer', 'Hopper Dryer']
+  const units = stages.map(stage => ({
+    ...machines[2], id: stage, name: stage + ' 01', kind: stage + ' Machine',
+  }))
+  vi.spyOn(api, 'list').mockImplementation(path => {
+    const items = path === '/machines' ? units : [...options, ...units.map(unit => ({
+      field: 'machine_type', parent: 'Conversions', label: unit.kind, conversion: true, active: true,
+    }))]
+    return Promise.resolve({ items, page: 1, pages: 1, page_size: 100, total: items.length })
+  })
+  render(<QueryClientProvider client={new QueryClient()}>
+    {stages.map(stage => <MachineSelect key={stage} company="CK" conversion process={stage} value="" change={vi.fn()} />)}
+  </QueryClientProvider>)
+  await screen.findByText('Washing 01 - Block A')
+  screen.getAllByRole<HTMLSelectElement>('combobox').forEach((select, index) => {
+    expect(Array.from(select.options, option => option.value)).toEqual(['', stages[index]])
+  })
 })

@@ -15,7 +15,7 @@ import { clockRange, runningAt, type WorkInterval } from '../lib/workInterval'
 import { money } from '../lib/format'
 import { useMaster } from '../lib/productionMaster'
 import { flowLabel } from './MachineOutput'
-import { MasterChoice, useOptions, eligible, keyOf } from './ProductionOptions'
+import { MasterChoice, processingGroups, useOptions, eligible, keyOf } from './ProductionOptions'
 import { supabase } from '../lib/supabase'
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -81,6 +81,15 @@ function MachinePhoto({ machine }: { machine: Machine }) {
 function choices(values: string[]) {
   return [...new Set(values.filter(Boolean))].sort().map((value) => <option key={value}>{value}</option>)
 }
+// These operations use the Conversions registry and its existing posting permissions.
+function machineGroup(category: string, kind: string) {
+  if (keyOf(category) !== 'conversions') return category
+  if (/hopper/i.test(kind)) return 'Hopper Dryer'
+  if (/dryer/i.test(kind)) return 'Dryer'
+  if (/wash/i.test(kind)) return 'Washing'
+  return category
+}
+
 export function MachineSelect({
   company,
   conversion = false,
@@ -133,7 +142,7 @@ export function MachineSelect({
       hint={
         empty
           ? 'No eligible machines. Start idle machines or check Master → Machines for ' +
-            (conversion ? 'active Conversions machines.' : 'active Production injection molding machines.')
+            (process && processingGroups.includes(process) ? 'an active ' + process + ' machine.' : conversion ? 'active Conversions machines.' : 'active Production injection molding machines.')
           : undefined
       }
     >
@@ -168,10 +177,31 @@ export function ProductPicker({
   }, [unavailable, select])
   const [category, setCategory] = useState('')
   const [kind, setKind] = useState('')
-  const group = products.filter((p) => p.product_category === (current?.product_category || category))
-  const matches = group.filter((p) => p.product_type === (current?.product_type || kind))
+  // A direct product pick fills both fields. Only explicit filters narrow the list.
+  const group = !current && category ? products.filter(p => p.product_category === category) : products
+  const matches = !current && kind ? group.filter(p => p.product_type === kind) : group
+  function choose(product?: InventoryItem) {
+    setCategory('')
+    setKind('')
+    select(product)
+  }
   return (
     <>
+      <Field label="Final product name" required className="product-direct" error={error}>
+        <Select
+          required
+          disabled={!matches.length}
+          value={current?.id || ''}
+          onChange={(e) => choose(matches.find(p => p.id === e.target.value))}
+        >
+          <option value="">Find by name or SKU</option>
+          {matches.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}{p.sku ? ' · ' + p.sku : ''} • LKR {Number(p.selling_price).toFixed(2)}
+            </option>
+          ))}
+        </Select>
+      </Field>
       <Field
         label="Product category"
         required
@@ -184,8 +214,12 @@ export function ProductPicker({
           required
           value={current?.product_category || category}
           onChange={(e) => {
-            setCategory(e.target.value)
-            setKind('')
+            const next = e.target.value
+            const filtered = products.filter(p => p.product_category === next)
+            if (next && filtered.length === 1) return choose(filtered[0])
+            const types = new Set(filtered.map(p => p.product_type))
+            setCategory(next)
+            setKind(types.size === 1 ? filtered[0]?.product_type ?? '' : '')
             select()
           }}
         >
@@ -199,28 +233,16 @@ export function ProductPicker({
           disabled={!group.length}
           value={current?.product_type || kind}
           onChange={(e) => {
-            setCategory(current?.product_category || category)
+            const types = group.filter(p => p.product_type === e.target.value)
+            if (e.target.value && types.length === 1) return choose(types[0])
+            const categories = new Set(types.map(p => p.product_category))
+            setCategory((!current && category) || (categories.size === 1 ? types[0]?.product_category ?? '' : ''))
             setKind(e.target.value)
             select()
           }}
         >
           <option value="">Select type</option>
           {choices(group.map((p) => p.product_type || ''))}
-        </Select>
-      </Field>
-      <Field label="Final product name" required error={error}>
-        <Select
-          required
-          disabled={!matches.length}
-          value={current?.id || ''}
-          onChange={(e) => select(matches.find((p) => p.id === e.target.value))}
-        >
-          <option value="">Select product</option>
-          {matches.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name} • LKR {Number(p.selling_price).toFixed(2)}
-            </option>
-          ))}
         </Select>
       </Field>
     </>
@@ -254,6 +276,8 @@ export function Machines({ company, write, admin }: MachineAccess) {
   const e = dialog?.e
   const mode = dialog?.mode
   const [group, setGroup] = useState('')
+  const dedicated = processingGroups.includes(group)
+  const registryGroup = dedicated ? 'Conversions' : group
   const [kind, setKind] = useState('')
   const [model, setModel] = useState('')
   const [location, setLocation] = useState('')
@@ -286,8 +310,9 @@ export function Machines({ company, write, admin }: MachineAccess) {
     })
     setCustomName(!!m)
     setTypedName(m?.name || '')
-    setGroup(m?.category || '')
-    setKind(m?.kind || '')
+    const initial = m ? machineGroup(m.category, m.kind) : category
+    setGroup(initial)
+    setKind(m?.kind ?? (processingGroups.includes(initial) ? initial + ' Machine' : ''))
     setModel(m?.model || '')
     setLocation(m?.location || '')
     setStatus(e?.status || 'Open')
@@ -322,22 +347,24 @@ export function Machines({ company, write, admin }: MachineAccess) {
       )
         throw new Error('Completion must be on or after the start.')
       if (mode === 'Machine') {
-        if (
-          ['production', 'conversions'].includes(keyOf(group)) &&
-          options.data &&
-          (m?.kind !== kind || m?.category !== group) &&
-          !options.data.some(
-            (o) =>
-              o.field === 'machine_type' &&
-              o.active &&
-              keyOf(o.parent) === keyOf(group) &&
-              keyOf(o.label) === keyOf(kind),
-          )
-        )
-          throw new Error('Select a machine type or use Save & use to add one.')
         if ([group, kind, location].some((v) => !v.trim() || v === '_'))
           throw new Error('Complete the category, type and location fields.')
         if (typeof body.name !== 'string' || !body.name.trim()) throw new Error('Enter a machine name.')
+        if (m?.kind !== kind || m?.category !== registryGroup) {
+          if (!options.data) throw new Error('Machine options unavailable. Please retry.')
+          const type = options.data.find(o => o.field === 'machine_type' &&
+            keyOf(o.parent) === keyOf(registryGroup) && keyOf(o.label) === keyOf(kind))
+          if (!type && dedicated && kind === group + ' Machine') {
+            // Companies without staged production may not yet have the standard type.
+            await api.post('/production-options', {
+              field: 'machine_type', parent: registryGroup, label: kind, active: true,
+              production: false, conversion: true,
+            })
+            await cache.invalidateQueries({ queryKey: ['master', company, '/production-options'] })
+          } else if (!type?.active || (dedicated && !type.conversion)) {
+            throw new Error('Choose an active machine type or check its permissions in Master Settings.')
+          }
+        }
         const file = data.get('photo')
         delete body.photo
         let image_url = m?.image_url || ''
@@ -359,7 +386,7 @@ export function Machines({ company, write, admin }: MachineAccess) {
           image_url,
           name: customName || m ? body.name : '',
           machine_id: m?.id,
-          category: group.trim().replace(/\s+/g, ' '),
+          category: registryGroup.trim().replace(/\s+/g, ' '),
           kind: kind.trim().replace(/\s+/g, ' '),
           location: location.trim().replace(/\s+/g, ' '),
           model,
@@ -389,7 +416,7 @@ export function Machines({ company, write, admin }: MachineAccess) {
   const machineById = new Map(rows.map((row) => [row.id, row]))
   const filtered = rows.filter(
     (row) =>
-      (!category || keyOf(row.category) === keyOf(category)) &&
+      (!category || keyOf(row.category) === keyOf(category) || machineGroup(row.category, row.kind) === category) &&
       fields.every((key) => !filters[key] || filters[key] === row[key]) &&
       [row.name, row.id, machineRef(row.id), row.model, row.kind]
         .join(' ')
@@ -460,6 +487,7 @@ export function Machines({ company, write, admin }: MachineAccess) {
                   { value: '', label: 'All Machines' },
                   { value: 'Production', label: 'Production Machine' },
                   { value: 'Conversions', label: 'Conversions Machine' },
+                  ...processingGroups.map(value => ({ value, label: value })),
                 ]}
               />
               <div className="toolbar">
@@ -523,7 +551,7 @@ export function Machines({ company, write, admin }: MachineAccess) {
                                 </div>
                               </td>
                               <td data-label="Category / location">
-                                {row.category}
+                                {machineGroup(row.category, row.kind)}
                                 <span className="table-subtext">{row.location}</span>
                               </td>
                               <td data-label="Registry">{row.status}</td>
@@ -754,13 +782,16 @@ export function Machines({ company, write, admin }: MachineAccess) {
                           : registryStatus !== 'Active' ||
                               (m?.operational_state && m.operational_state !== 'Operational')
                             ? 'Unavailable for new work'
-                            : eligible(options.data, group, kind, false)
+                            : eligible(options.data, registryGroup, kind, false)
                               ? 'Eligible for production runs'
-                              : eligible(options.data, group, kind, true)
-                                ? 'Eligible for conversions'
-                                : 'Maintenance only',
+                              : eligible(options.data, registryGroup, kind, true)
+                                ? dedicated ? 'Eligible for ' + group : 'Eligible for conversions'
+                                : dedicated && !options.data.some(o => o.field === 'machine_type' && keyOf(o.parent) === 'conversions' && keyOf(o.label) === keyOf(kind))
+                                  ? 'Machine type added on save'
+                                  : 'Maintenance only',
                       ],
                     ]}
+                    progressLabel="Setup progress"
                     progress={
                       [group, kind, location, customName ? typedName : suggestedName].filter(Boolean).length /
                       4
@@ -889,23 +920,29 @@ export function Machines({ company, write, admin }: MachineAccess) {
                       company={company}
                       field="machine_category"
                       value={group}
-                      change={(v) => {
-                        setGroup(v)
-                        if (!m) setCustomName(false)
-                        setKind('')
-                      }}
-                    />
-                    <MasterChoice
-                      key={group}
-                      company={company}
-                      field="machine_type"
-                      parent={group}
-                      value={kind}
-                      change={(v) => {
-                        setKind(v)
+                      change={next => {
+                        setGroup(next)
+                        setKind(processingGroups.includes(next) ? next + ' Machine' : '')
                         if (!m) setCustomName(false)
                       }}
                     />
+                    {dedicated ? (
+                      <Field label="Machine type" required hint="Registered under Conversions">
+                        <Input readOnly value={kind} />
+                      </Field>
+                    ) : (
+                      <MasterChoice
+                        key={group}
+                        company={company}
+                        field="machine_type"
+                        parent={group}
+                        value={kind}
+                        change={(v) => {
+                          setKind(v)
+                          if (!m) setCustomName(false)
+                        }}
+                      />
+                    )}
                     <div className="mo-choice">
                       <Field label="Machine name" required hint="Automatic numbering is confirmed on save.">
                         <Input
@@ -1193,7 +1230,7 @@ function History({ company, machine, events }: { company: string; machine: Machi
               {machineRef(machine.id)} · {machine.kind} · {machine.location}
             </p>
             <small>
-              {[machine.status, machine.category, machine.model, machine.capacity, machine.notes]
+              {[machine.status, machineGroup(machine.category, machine.kind), machine.model, machine.capacity, machine.notes]
                 .filter(Boolean)
                 .join(' · ')}
             </small>

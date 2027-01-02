@@ -1,3 +1,4 @@
+import { SearchSelect } from '../SearchSelect'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { BriefcaseBusiness, Download, Plus, ReceiptText, WalletCards } from 'lucide-react'
@@ -72,6 +73,11 @@ export function ManpowerAgencies({ company, today, canManage, canPay }: { compan
   const selectedShifts = visibleUnbilled.filter(row => shiftIds.includes(row.id))
   const activeInvoices = allInvoices.filter(row => row.status === 'posted')
   const agencyInvoices = allInvoices.filter(row => row.agency_id === activeAgency?.id)
+  const assignedAgency = agencyRows.find(row => row.id === assignment?.agency_id)
+  function changeAssignment(employee_id: string, agency_id: string) {
+    const saved = assignments.find(row => row.id === employee_id && row.agency_id === agency_id)
+    setAssignment({ employee_id, agency_id, daily_rate: saved?.daily_rate == null ? '' : String(saved.daily_rate) })
+  }
   const agencyWorkers = assignments.filter(row => row.agency_id === activeAgency?.id)
   const workerName = (id: string) => directory.find(row => row.id === id)?.name ?? 'Worker'
   const currentHistory = history && allInvoices.find(row => row.id === history.id)
@@ -154,11 +160,11 @@ export function ManpowerAgencies({ company, today, canManage, canPay }: { compan
     </Dialog>}
     {assignment && <Dialog open title="Agency worker assignment" onClose={() => setAssignment(null)} closeDisabled={mutate.isPending}>
       <form className="form-stack" onSubmit={event => { event.preventDefault(); mutate.mutate({ path: '/manpower-workers', body: { employee_id: assignment.employee_id, agency_id: assignment.agency_id || null, daily_rate: assignment.daily_rate ? Number(assignment.daily_rate) : null } }) }}>
-        <Field label="Worker" required><select className="input" required value={assignment.employee_id} onChange={event => setAssignment({ ...assignment, employee_id: event.target.value })}>
+        <Field label="Worker" required><SearchSelect required value={assignment.employee_id} onChange={event => changeAssignment(event.target.value, assignment.agency_id)}>
           <option value="">Select Manpower worker</option>{directory.filter(row => row.id === assignment.employee_id || (row.status === 'active' && row.employment_type?.trim().toLowerCase() === 'manpower')).map(row => <option key={row.id} value={row.id}>{row.name} · {row.employee_no || '—'}</option>)}
-        </select></Field>
-        <Field label="Agency"><select className="input" value={assignment.agency_id} onChange={event => setAssignment({ ...assignment, agency_id: event.target.value })}><option value="">Individual payment (unassign)</option>{agencyRows.filter(row => row.status === 'active' || row.id === assignment.agency_id).map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
-        {assignment.agency_id && <Field label="Worker-specific daily rate" hint="Leave blank to use the agency rate."><Input type="number" min="0.01" max="100000000" step="0.01" value={assignment.daily_rate} onChange={event => setAssignment({ ...assignment, daily_rate: event.target.value })} /></Field>}
+        </SearchSelect></Field>
+        <Field label="Agency"><SearchSelect value={assignment.agency_id} onChange={event => changeAssignment(assignment.employee_id, event.target.value)}><option value="">Individual payment (unassign)</option>{agencyRows.filter(row => row.status === 'active' || row.id === assignment.agency_id).map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</SearchSelect></Field>
+        {assignment.agency_id && <Field label="Worker-specific daily rate" hint="Leave blank to use the agency rate."><Input placeholder={assignedAgency ? money(assignedAgency.default_daily_rate) : undefined} type="number" min="0.01" max="100000000" step="0.01" value={assignment.daily_rate} onChange={event => setAssignment({ ...assignment, daily_rate: event.target.value })} /></Field>}
         <Button type="submit" loading={mutate.isPending} disabled={!assignment.employee_id}>Save assignment</Button>
       </form>
     </Dialog>}

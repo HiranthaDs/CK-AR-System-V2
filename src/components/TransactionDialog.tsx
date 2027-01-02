@@ -1,3 +1,4 @@
+import { SummaryProgress } from './SummaryProgress'
 import { createPortal } from 'react-dom'
 import type { ComponentProps, ReactNode } from 'react'
 import { AlertTriangle } from 'lucide-react'
@@ -29,6 +30,7 @@ export function Review({
   subtitle,
   rows,
   progress,
+  progressLabel,
   warning,
   children,
 }: {
@@ -36,6 +38,7 @@ export function Review({
   value: ReactNode
   subtitle?: ReactNode
   rows: [string, ReactNode][]
+  progressLabel?: string
   progress?: number | undefined
   warning?: ReactNode
   children?: ReactNode
@@ -55,7 +58,7 @@ export function Review({
           </div>
         ))}
         {progress !== undefined && (
-          <progress aria-label={label} max={1} value={Math.min(1, Math.max(0, progress || 0))} />
+          <SummaryProgress label={progressLabel ?? label} value={progress} />
         )}
       </section>}
       {warning && <p className="review-warning">{warning}</p>}

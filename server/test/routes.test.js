@@ -331,6 +331,19 @@ describe('System attendance', () => {
   })
 })
 
+it('returns only the four shift times requested by production forms', async () => {
+  const { route } = matchRoute('GET', '/shift-settings')
+  const selectPage = vi.fn().mockResolvedValue({ items: [] })
+  const principal = { companyId: 'ck', permissions: ['employees.read'] }
+  await route.handler({
+    principal, query: new URLSearchParams({ fields: 'production' }),
+    config: { defaultPageSize: 100, maxPageSize: 100 }, gateway: { selectPage },
+  })
+  expect(selectPage).toHaveBeenCalledWith('company_shift_settings', expect.objectContaining({
+    companyId: 'ck', select: 'day_start,day_end,night_start,night_end',
+  }))
+})
+
 it('limits Daily Work pay projections to roles with pay access', async () => {
   const { route } = matchRoute('GET','/daily-work')
   const selectPage = vi.fn().mockResolvedValue({ items: [] })

@@ -188,7 +188,11 @@ function filters(values, { dateColumn, searchColumn, includeStatus = true, dateI
   if (includeStatus && values.status) result.push(f('status', 'eq', values.status))
   if (values.q && searchColumn) {
     const term = values.q.replace(/[*%]/g, '')
-    if (term) result.push(f(searchColumn, 'ilike', `*${term}*`))
+    if (term && Array.isArray(searchColumn)) {
+      // Only route-defined columns enter the predicate. Quote the search text as a PostgREST literal.
+      const pattern = JSON.stringify(`*${term}*`)
+      result.push(f('or', 'anyMatch', searchColumn.map(column => `${column}.ilike.${pattern}`).join(',')))
+    } else if (term) result.push(f(searchColumn, 'ilike', `*${term}*`))
   }
   if (dateColumn && values.fromDate) result.push(f(dateColumn, 'gte', values.fromDate))
   if (dateColumn && values.toDate)
@@ -276,6 +280,9 @@ function canReadEmployeePay(ctx) {
 }
 
 function staffProjection(ctx, source, select) {
+  if (source === 'company_shift_settings' && ctx.query.get('fields') === 'production') {
+    return 'day_start,day_end,night_start,night_end'
+  }
   if (source === 'overtime_work_view' && !canReadEmployeePay(ctx) &&
     !ctx.principal.permissions.includes('attendance.supervise') && !ctx.principal.permissions.includes('reports.read')) {
     return 'id,employee_id,employee_name,employee_no,work_date,reference_no,hours,notes,revision,status,replaces_id,created_at,updated_at,claimed_payroll_id,claimed_payroll_reference'
@@ -1407,13 +1414,14 @@ const listSpecs = [
       includeStatus: false,
     },
   ],
-  ['GET', '/field-suggestions', ['employees.read', 'employees.write', 'employees.manage', 'production.read', 'production.write', 'inventory.read', 'inventory.write', 'sales.read'], {
+  ['GET', '/field-suggestions', ['employees.read', 'employees.write', 'employees.manage', 'production.read', 'production.write', 'inventory.read', 'inventory.write', 'sales.read', 'sales.write'], {
     any: true,
     source: 'company_field_suggestions',
     select: 'id,field_key,context_key,value',
     allowed: ['value', 'created_at'], defaultOrder: 'value', searchColumn: 'value', includeStatus: false,
     extra: (ctx) => {
-      const field = parse(z.enum(['job_role','department','bank_name','bank_branch','machine','bulk_rm_type','product_category','conversion_work_type']), ctx.query.get('field'))
+      const field = parse(z.enum(['job_role','department','bank_name','bank_branch','machine','bulk_rm_type','product_category','conversion_work_type',
+        'catalog_colours','catalog_material','catalog_dimensions','catalog_packaging','mold_location','cheque_bank']), ctx.query.get('field'))
       const context = (ctx.query.get('context') || '').trim().replace(/\s+/g, ' ').toLowerCase()
       if (context.length > 160) throw new ApiError(422, 'Suggestion context is too long')
       return [f('field_key', 'eq', field), f('context_key', 'eq', field === 'bank_branch' ? context : '')]
@@ -1428,7 +1436,7 @@ const listSpecs = [
       allowed: ['employee_no', 'name', 'joined_date', 'created_at'],
       defaultOrder: 'name',
       dateColumn: 'joined_date',
-      searchColumn: 'name',
+      searchColumn: ['name', 'employee_no'],
     },
   ],
   [
@@ -2059,7 +2067,7 @@ const mutations = [
   ['POST','/production-plans',['production.write'],z.union([z.strictObject(planFields),z.strictObject({...planFields,...existingBooking})])
     .refine(p=>Date.parse(p.starts_at)<Date.parse(p.ends_at), 'End time must follow start time'),'plan.save','body',200],
   ['POST','/production-plans/cancel',['production.write'],z.strictObject(existingBooking),'plan.cancel','body',200],
-  ['POST', '/field-suggestions/remove', ['employees.write', 'employees.manage', 'production.write', 'inventory.write', 'system.admin'],
+  ['POST', '/field-suggestions/remove', ['sales.write', 'employees.write', 'employees.manage', 'production.write', 'inventory.write', 'system.admin'],
     z.strictObject({ source: z.enum(['factory', 'saved']), id: z.uuid() }), 'suggestion.remove', 'body', 200, true],
   ['POST','/factory',['production.write','inventory.write','sales.write','system.admin'],factoryEntry,'factory.post','body',200,true],
   ['POST','/customer-orders',['sales.write'],z.strictObject({
@@ -2545,7 +2553,7 @@ function inventoryStageSpec(stage) {
     allowed: ['item_name', 'quantity_on_hand', 'inventory_value', 'last_movement_at'],
     defaultOrder: 'item_name',
     dateColumn: null,
-    searchColumn: 'item_name',
+    searchColumn: ['item_name', 'sku', 'product_type'],
     includeStatus: false,
     extra: (ctx) => [
       f('stage', 'eq', stage),

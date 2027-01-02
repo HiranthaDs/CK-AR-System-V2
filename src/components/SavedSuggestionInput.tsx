@@ -1,6 +1,6 @@
-import { forwardRef, useId, useState, type InputHTMLAttributes } from 'react'
+import { forwardRef, type InputHTMLAttributes } from 'react'
 import { useSavedFieldOptions, type SavedField } from '../lib/fieldSuggestions'
-import { Input } from './UI'
+import { SuggestionInput } from './SuggestionInput'
 
 interface SavedSuggestionInputProps extends InputHTMLAttributes<HTMLInputElement> {
   fieldKey: SavedField
@@ -9,35 +9,39 @@ interface SavedSuggestionInputProps extends InputHTMLAttributes<HTMLInputElement
   presets?: readonly string[]
 }
 
-/** A free-text input with previously saved values available as browser suggestions. */
+const labels: Record<SavedField, string> = {
+  job_role: 'Job role',
+  department: 'Department',
+  bank_name: 'Bank',
+  bank_branch: 'Branch',
+  cheque_bank: 'Bank',
+  mold_location: 'Location',
+  catalog_material: 'Material',
+  catalog_colours: 'Available colours',
+  catalog_dimensions: 'Dimensions',
+  catalog_packaging: 'Packaging',
+  product_category: 'Product category',
+  machine: 'Machine',
+  conversion_work_type: 'Work type',
+  bulk_rm_type: 'Bulk RM type',
+}
+
+/** Offer inline suggestions and the full custom-value picker on the same form input. */
 export const SavedSuggestionInput = forwardRef<HTMLInputElement, SavedSuggestionInputProps>(
   function SavedSuggestionInput({ fieldKey, enabled = true, contextKey = '', presets = [], ...props }, ref) {
-    const listId = useId()
-    const [busy, setBusy] = useState(false)
-    const [error, setError] = useState('')
-    const { options, removeOption } = useSavedFieldOptions(fieldKey, { enabled, context: contextKey, presets })
-    const custom = options.filter(value => removeOption(value))
-    async function removeSaved(value: string) {
-      if (!window.confirm('Remove “' + value + '” from saved options? Existing records will keep their values.')) return
-      setBusy(true)
-      setError('')
-      try { await removeOption(value)?.() }
-      catch (e) { setError(e instanceof Error ? e.message : 'Could not remove option.') }
-      finally { setBusy(false) }
-    }
-    return <>
-      <Input placeholder="Type or choose saved value" {...props} ref={ref} list={listId} autoComplete="off" />
-      <datalist id={listId}>
-        {options.map(value => <option key={value} value={value} />)}
-      </datalist>
-      {custom.length > 0 && !props.disabled && !props.readOnly && <details>
-        <summary>Manage saved options</summary>
-        {custom.map(value => <div key={value} className="popup-select__row">
-          <button type="button" disabled={busy} className="button button--ghost button--small"
-            onClick={() => void removeSaved(value)}>Remove {value}</button>
-        </div>)}
-        {error && <small role="alert">{error}</small>}
-      </details>}
-    </>
+    const { options, removeOption } = useSavedFieldOptions(fieldKey, {
+      enabled,
+      context: contextKey,
+      presets,
+    })
+    return (
+      <SuggestionInput
+        {...props}
+        ref={ref}
+        options={options}
+        customLabel={labels[fieldKey]}
+        removeOption={removeOption}
+      />
+    )
   },
 )

@@ -142,6 +142,17 @@ describe('Node request validation', () => {
     }), /only once/)
   })
 
+  it('allows a bill price without a rate master and rejects ambiguous or duplicate lines', () => {
+    const line = { material_type: 'Blue resin', quantity_kg: 3, rate_per_kg: 12 }
+    const purchase = { purchase_date: '2026-11-19', payment_method: 'credit', items: [line] }
+    expect(parse(schemas.rmPurchase, purchase).items).toEqual([line])
+    for (const invalid of [{ ...line, bulk_rm_rate_id: ids.item }, { ...line, material_type: undefined }])
+      expectValidation(() => parse(schemas.rmPurchase, { ...purchase, items: [invalid] }), /Choose a material/)
+    expectValidation(() => parse(schemas.rmPurchase, {
+      ...purchase, items: [line, { ...line, material_type: 'BLUE   resin' }],
+    }), /only once/)
+  })
+
   it('validates effective Bulk RM rates and HTTPS company invoice branding', () => {
     expect(parse(schemas.bulkRmRate, {
       material_type: 'ABS', rate_per_kg: 310.5, effective_from: '2026-11-01', status: 'active',

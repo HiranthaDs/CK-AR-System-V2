@@ -1,6 +1,6 @@
 import { ToastProvider } from '../components/Toast'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { FactoryPanel } from '../components/Factory'
@@ -94,4 +94,51 @@ it('fills the selected balance and requires a positive pure weight below the edi
   expect(pure).toHaveValue(null)
   await user.selectOptions(source, '')
   expect(input).toHaveValue(null)
+})
+
+it('shows the selected Shredder source balance separately from bulk and other stock', async () => {
+  const user = userEvent.setup()
+  const client = new QueryClient()
+  const stock = [
+    { id: 'bulk', store: 'Bulk RM', rm_id: 'hips', rm_type: 'HIPS', qty: 10000 },
+    { id: 'pure', store: 'Pure', rm_id: 'hips', rm_type: 'HIPS', qty: 9699.999998 },
+    { id: 'abs', store: 'Pure', rm_id: 'abs', rm_type: 'ABS', qty: 5500 },
+    { id: 'damage', store: 'Damaged', detail: 'Shredder', rm_id: 'hips', rm_type: 'HIPS', qty: 5 },
+    { id: 'shredded', store: 'Shredded', rm_id: 'hips', rm_type: 'HIPS', qty: 100 },
+  ]
+  vi.spyOn(api, 'list').mockImplementation((path) => {
+    const items = path === '/factory/stores' ? stock : path === '/factory/labels' ? [{ kind: 'Workflow' }] : []
+    return Promise.resolve({ items, page: 1, pages: 1, page_size: 100, total: items.length })
+  })
+  render(<QueryClientProvider client={client}><ToastProvider>
+    <FactoryPanel company="ck" area="process" write launch={{ stage: 'Shredder', source: 'Pure', rm: '' }} />
+  </ToastProvider></QueryClientProvider>)
+
+  const form = within(await screen.findByRole('dialog', { name: 'Record conversion' }))
+  expect(form.getByLabelText(/Start time/)).toHaveValue('08:30')
+  expect(form.getByLabelText(/End time/)).toHaveValue('17:30')
+  const source = form.getByRole('combobox', { name: /Source store/ })
+  const input = form.getByRole('spinbutton', { name: /Input · kg/ })
+  expect(within(source).queryByText(/kg|Bulk RM/)).not.toBeInTheDocument()
+  await user.selectOptions(source, 'pure')
+  const balance = form.getByText('Available Pure').parentElement
+  expect(balance).toHaveTextContent('9,699.999998 kg')
+  expect(input).toHaveAttribute('max', '9699.999998')
+  client.setQueryData(['master', 'ck', '/factory/stores'], stock.map(row =>
+    row.id === 'pure' ? { ...row, qty: 9600 } : row,
+  ))
+  expect(await form.findByText('9,600 kg', { selector: 'strong' })).toBeVisible()
+  expect(input).toHaveAttribute('max', '9600')
+  await user.selectOptions(source, 'abs')
+  expect(balance).toHaveTextContent('5,500 kg')
+  await user.selectOptions(source, 'damage')
+  expect(balance).toHaveTextContent('Available Damaged')
+  expect(balance).toHaveTextContent('5 kg')
+  expect(input).toHaveAttribute('max', '5')
+  await user.selectOptions(source, '')
+  expect(balance).toHaveTextContent('—')
+  expect(input).not.toHaveAttribute('max')
+  await user.selectOptions(form.getByRole('combobox', { name: 'Process' }), 'Crusher')
+  expect(balance).not.toBeInTheDocument()
+  expect(source).toHaveTextContent('Shredded · HIPS · 100 kg')
 })

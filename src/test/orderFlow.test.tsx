@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { NewInvoice, NewOrder, OrderProfile } from '../components/OrderFlow'
-import { FactoryPanel } from '../components/Factory'
+import { FactoryForm, FactoryPanel } from '../components/Factory'
 import { api } from '../lib/api'
 import type { CustomerOrder } from '../types/api'
 
@@ -40,9 +40,13 @@ it('accepts an order beyond available stock and sends two unit prices', async ()
   await user.click(screen.getByText('Create customer order'))
   await user.type(screen.getByLabelText('Customer'), 'Buyer')
   await user.type(screen.getByLabelText('Phone'), '123')
-  await user.type(await screen.findByLabelText('Find product 1'), 'A')
-  expect(screen.queryByRole('option', {name:'B · B'})).toBeNull()
-  await user.selectOptions(await screen.findByLabelText('Product'), 'A')
+  const product = await screen.findByLabelText('Product')
+  product.focus()
+  await user.keyboard('A')
+  expect(screen.getByRole('listbox')).not.toHaveTextContent('B · B')
+  await user.keyboard('{Enter}')
+  expect(product).toHaveValue('A')
+  expect(screen.getByLabelText('Unit price (LKR)')).toHaveValue(40)
   await user.type(screen.getByLabelText('Units'), '50')
   expect(screen.getByText(/20 beyond/)).toBeInTheDocument()
   await user.click(screen.getByText('Add product'))
@@ -130,10 +134,40 @@ it('sorts bulk stock by RM type and calculates garbage before posting', async ()
   expect(screen.getByRole('spinbutton', { name: /Input · kg/ })).toHaveValue(500)
   await user.type(screen.getByRole('spinbutton', { name: /Pure · kg/ }), '400')
   await user.click(screen.getByText(/Add waste/))
-  await user.selectOptions(screen.getByLabelText('Waste category'), 'iron')
+  await user.click(screen.getByRole('button', { name: 'Waste category' }))
+  await user.click(screen.getByRole('option', { name: 'Metal' }))
   await user.type(screen.getByLabelText('Waste kg'), '90')
   expect(screen.getByText(/Auto garbage · 10 kg/)).toBeInTheDocument()
   expect(post).not.toHaveBeenCalled()
+})
+
+it('saves and selects a waste category inside sorting without posting the sort', async () => {
+  const labels = [{ kind: 'Workflow', id: 'workflow', name: 'Staged' }]
+  const { user, post } = setup(<FactoryPanel company="ck" area="sort" write />, {
+    '/factory/labels': labels,
+    '/factory/stores': [{ id: 'bulk', store: 'Bulk RM', qty: 500, rm_type: 'ABS' }],
+  })
+  post.mockImplementationOnce(() => {
+    labels.push({ kind: 'Waste', id: 'new-id', name: 'Soft plastic' })
+    return Promise.resolve({ id: 'new-id' })
+  })
+  await user.click(await screen.findByText('Sort bulk RM', { selector: 'button' }))
+  await user.selectOptions(screen.getByLabelText(/Source store/), 'bulk')
+  await user.click(screen.getByText('Add waste'))
+  await user.type(screen.getByLabelText('Waste kg'), '20')
+  const picker = screen.getByRole('button', { name: 'Waste category' })
+  await user.click(picker)
+  await user.type(screen.getByLabelText('New Waste category'), 'Soft   plastic')
+  await user.click(screen.getByRole('button', { name: 'Save & use' }))
+  await waitFor(() => expect(picker).toHaveTextContent('Soft plastic'))
+  expect(screen.getByLabelText('Waste kg')).toHaveValue(20)
+  expect(post).toHaveBeenCalledWith('/factory', { action: 'label', kind: 'Waste', name: 'Soft plastic' }, expect.any(String))
+  await user.click(screen.getByText('Add waste'))
+  await user.click(screen.getAllByRole('button', { name: 'Waste category' })[1]!)
+  await user.type(screen.getByLabelText('New Waste category'), 'soft PLASTIC')
+  await user.click(screen.getByRole('button', { name: 'Save & use' }))
+  expect(await screen.findByText(/already used in another waste row/)).toBeVisible()
+  expect(post).toHaveBeenCalledTimes(1)
 })
 
 it('shows documented progress and one invoice per shipment even with several products', async () => {
@@ -386,8 +420,16 @@ it('requires a physical count before releasing an unverified order item', async 
 it('calculates production hours across midnight and rejects equal times', async () => {
   const { user } = setup(<FactoryPanel company="ck" area="run" write />, {
     '/factory/labels': [{ kind: 'Workflow' }],
+    '/shift-settings': [{ day_start: '07:15:00', day_end: '16:45:00', night_start: '16:45:00', night_end: '07:15:00' }],
   })
   await user.click(await screen.findByRole('button', { name: 'Record production run' }))
+  await waitFor(() => expect(screen.getByLabelText(/Start time/)).toHaveValue('07:15'))
+  expect(screen.getByLabelText(/End time/)).toHaveValue('16:45')
+  expect(screen.getByLabelText(/Working hours/)).toHaveValue(9.5)
+  await user.selectOptions(screen.getByLabelText('Shift'), 'Night')
+  expect(screen.getByLabelText(/Start time/)).toHaveValue('16:45')
+  expect(screen.getByLabelText(/End time/)).toHaveValue('07:15')
+  expect(screen.getByLabelText(/Working hours/)).toHaveValue(14.5)
   fireEvent.change(screen.getByLabelText(/Start time/), { target: { value: '22:30' } })
   fireEvent.change(screen.getByLabelText(/End time/), { target: { value: '06:00' } })
   expect(screen.getByLabelText(/Working hours/)).toHaveValue(7.5)
@@ -424,4 +466,21 @@ it('registers a pending cheque against the selected order without posting an inv
   expect(post).toHaveBeenCalledWith('/customer-funds',expect.objectContaining({
     order_id:'order-1',action:'receive',method:'cheque',cheque_no:'123',amount:200,
   }),expect.any(String))
+})
+
+it('uses the inspected product ID for QC sale pricing and clears overrides when the run changes', async () => {
+  const { user } = setup(<FactoryForm action="qc" company="ck" selected="a" canSell
+    labels={[]} stock={[]} initialProduct={null} close={vi.fn()}
+    inspections={['a', 'b'].map(id => ({ id, product_id: 'p-' + id, product: 'Same name', reference_no: id,
+      production_date: '2027-01-01', produced: 10, pending: 10, passed: 0, damaged: 0 }))} />, {
+    '/order-products': [{ id: 'p-a', selling_price: 35 }, { id: 'p-b', selling_price: 80 }],
+  })
+  await user.selectOptions(screen.getByLabelText('Approved units'), 'sale')
+  const price = screen.getByLabelText(/Unit price/)
+  await waitFor(() => expect(price).toHaveValue(35))
+  await user.clear(price)
+  await user.type(price, '41')
+  expect(price).toHaveValue(41)
+  await user.selectOptions(screen.getByLabelText(/Run · product/), 'b')
+  expect(price).toHaveValue(80)
 })

@@ -1,3 +1,4 @@
+import { SummaryProgress } from './SummaryProgress'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import './transaction.css'
 import { X } from 'lucide-react'
@@ -60,9 +61,11 @@ export function Dialog({
     const observer = new MutationObserver(refresh)
     observer.observe(body, { subtree: true, childList: true, attributes: true, attributeFilter: ['value', 'disabled'] })
     body.addEventListener('input', refresh)
+    body.addEventListener('change', refresh)
     return () => {
       observer.disconnect()
       body.removeEventListener('input', refresh)
+      body.removeEventListener('change', refresh)
     }
   }, [inspectForm])
 
@@ -72,7 +75,7 @@ export function Dialog({
     const previouslyFocused = document.activeElement as HTMLElement | null
     const panel = panelRef.current
     const focusables = panel ? Array.from(panel.querySelectorAll<HTMLElement>(focusableSelector)) : []
-    ;(focusables[0] ?? panel)?.focus()
+    ;(panel?.querySelector<HTMLElement>('[data-initial-focus]') ?? focusables[0] ?? panel)?.focus()
 
     if (panel) dialogs.add(panel)
     document.body.classList.add('dialog-open')
@@ -151,8 +154,7 @@ export function Dialog({
                   <span>{title}</span>
                 </section>
                 <section className="review-card">
-                  <h4>Form progress</h4>
-                  <progress aria-label="Fields filled" max={fields.total} value={fields.filled} />
+                  <SummaryProgress label="Form progress" max={fields.total} value={fields.filled} />
                   <div><span>Empty fields</span><b>{fields.total - fields.filled}</b></div>
                 </section>
               </div>

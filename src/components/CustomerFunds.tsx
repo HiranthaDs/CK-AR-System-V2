@@ -1,3 +1,5 @@
+import { BANK_NAMES } from '../lib/fieldSuggestions'
+import { SavedSuggestionInput } from './SavedSuggestionInput'
 import { SearchSelect as Select } from './SearchSelect'
 import { ReceiptDownload } from './ReceiptDownload'
 import { useId, useState } from 'react'
@@ -39,6 +41,7 @@ function useSave(path: string, done: () => void) {
       done()
       await Promise.all(
         [
+          'field-suggestions',
           'customer-orders',
           'fulfilment',
           'sales',
@@ -127,6 +130,7 @@ export function Installments({ order, write }: { order: CustomerOrder; write: bo
               ['Scheduled', money(scheduled)],
               ['New installment', money(amount || 0)],
             ]}
+            progressLabel="Order value scheduled"
             progress={(scheduled + Number(amount)) / total}
             warning={
               Number(amount) > remaining
@@ -338,6 +342,7 @@ export function CustomerFunds({
                 ['Pending clearance', money(pending)],
                 ['Available to receive', order && !dues.data ? 'Checking…' : money(limit)],
               ]}
+              progressLabel="Available balance used"
               progress={limit > 0 ? Number(amount) / limit : 0}
               warning={
                 hasDebt
@@ -434,7 +439,7 @@ export function CustomerFunds({
             {method === 'cheque' && (
               <>
                 <Field label="Bank">
-                  <Input required name="bank" maxLength={100} />
+                  <SavedSuggestionInput fieldKey="cheque_bank" presets={BANK_NAMES} required name="bank" maxLength={100} />
                 </Field>
                 <Field label="Cheque number">
                   <Input required name="cheque_no" maxLength={80} />

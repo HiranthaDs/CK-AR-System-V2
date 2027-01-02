@@ -1,3 +1,4 @@
+import { SavedSuggestionInput } from './SavedSuggestionInput'
 import { SearchSelect as Select } from './SearchSelect'
 import { ActionMenu } from './ActionMenu'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -297,10 +298,10 @@ export function ProductDialog({
               <input type="checkbox" {...form.register('show_in_catalog')} /> Show in Public Catalogue
               <small> Only active products appear. Check all public text and images for confidential details.</small>
             </label>
-            <Field label="Available colours"><Input maxLength={300} placeholder="Blue, green, white" {...form.register('catalog_colours')} /></Field>
-            <Field label="Material"><Input maxLength={150} {...form.register('catalog_material')} /></Field>
-            <Field label="Dimensions"><Input maxLength={150} placeholder={frame ? 'Defaults to frame size' : 'Include units'} {...form.register('catalog_dimensions')} /></Field>
-            <Field label="Packaging"><Input maxLength={300} {...form.register('catalog_packaging')} /></Field>
+            <Field label="Available colours"><SavedSuggestionInput enabled={open} fieldKey="catalog_colours" maxLength={300} placeholder="Blue, green, white" {...form.register('catalog_colours')} /></Field>
+            <Field label="Material"><SavedSuggestionInput enabled={open} fieldKey="catalog_material" maxLength={150} {...form.register('catalog_material')} /></Field>
+            <Field label="Dimensions"><SavedSuggestionInput enabled={open} fieldKey="catalog_dimensions" maxLength={150} placeholder={frame && Number(size) > 0 ? Number(size) + ' in (automatic)' : 'Include units'} {...form.register('catalog_dimensions')} /></Field>
+            <Field label="Packaging"><SavedSuggestionInput enabled={open} fieldKey="catalog_packaging" maxLength={300} {...form.register('catalog_packaging')} /></Field>
             <Field label="Public specifications" className="field--span-2">
               <Textarea rows={2} maxLength={1000} {...form.register('catalog_specs')} />
             </Field>

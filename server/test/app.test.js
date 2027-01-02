@@ -129,6 +129,23 @@ describe('Node API handler', () => {
     expect((await forged.json()).code).toBe('company_access_denied')
   })
 
+  it('searches stock by name, SKU and product type within the available produced stock', async () => {
+    gateway.selectPage = vi.fn(async () => ({ items: [] }))
+    const result = await fetch(origin + '/api/v1/inventory/finished?produced_only=true&available_only=true&q=PRD-7', {
+      headers: auth(),
+    })
+    expect(result.status).toBe(200)
+    expect(gateway.selectPage).toHaveBeenCalledWith('company_inventory_position', expect.objectContaining({
+      companyId: COMPANY_ID,
+      filters: expect.arrayContaining([
+        { column: 'stage', operator: 'eq', value: 'finished' },
+        { column: 'quantity_on_hand', operator: 'gt', value: 0 },
+        { column: 'last_movement_at', operator: 'not.is', value: 'null' },
+        { column: 'or', operator: 'anyMatch', value: 'item_name.ilike."*PRD-7*",sku.ilike."*PRD-7*",product_type.ilike."*PRD-7*"' },
+      ]),
+    }))
+  })
+
   it('scopes saved dropdown suggestions to the selected company and bank context', async () => {
     gateway.selectPage = vi.fn(async () => ({ items: [{ id: 'branch', value: 'Colombo' }] }))
     const result = await fetch(origin + '/api/v1/field-suggestions?field=bank_branch&context=Bank%20%20of%20Ceylon', {

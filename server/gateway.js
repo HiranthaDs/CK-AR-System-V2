@@ -959,6 +959,7 @@ function parseTotal(contentRange, fallback) {
 }
 
 function filterValue(filter) {
+  if (filter.operator === 'anyMatch' && filter.column === 'or') return `(${filter.value})`
   if (filter.operator === 'in') return `in.(${filter.value})`
   return `${filter.operator}.${typeof filter.value === 'boolean' ? String(filter.value).toLowerCase() : filter.value}`
 }

@@ -15,7 +15,23 @@ export const BULK_RM_TYPES = [
   'Packing Bags',
 ] as const
 
+export const BANK_NAMES = [
+  'Bank of Ceylon',
+  'Peoples Bank',
+  'Commercial Bank',
+  'Hatton National Bank',
+  'Sampath Bank',
+  'Seylan Bank',
+  'National Savings Bank',
+]
+
 export type SavedField =
+  | 'catalog_material'
+  | 'catalog_dimensions'
+  | 'catalog_packaging'
+  | 'catalog_colours'
+  | 'mold_location'
+  | 'cheque_bank'
   | 'job_role'
   | 'department'
   | 'bank_name'

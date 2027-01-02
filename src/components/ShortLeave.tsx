@@ -1,3 +1,4 @@
+import { SuggestionInput } from './SuggestionInput'
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
@@ -468,13 +469,8 @@ function PolicyEditor({
                 <Input required type="date" {...field('effective_to')} />
               </Field>
               <Field label="Employment type" required hint="Select a type, enter an exact type or use all.">
-                <Input required list="leave-types" maxLength={80} {...field('category')} />
+                <SuggestionInput required options={['all', 'Permanent', 'Contract', 'Temporary', 'Casual', 'Part time', 'Manpower']} maxLength={80} {...field('category')} />
               </Field>
-              <datalist id="leave-types">
-                {['all', 'Permanent', 'Contract', 'Temporary', 'Casual', 'Part time', 'Manpower'].map((t) => (
-                  <option value={t} key={t} />
-                ))}
-              </datalist>
               {dropdown('shift')}
             </div>
           </Card>

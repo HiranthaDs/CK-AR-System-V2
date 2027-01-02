@@ -192,13 +192,17 @@ const bulkRmRate = z
 
 const rmPurchaseItem = z
   .object({
-    bulk_rm_rate_id: uuid,
+    bulk_rm_rate_id: optional(uuid),
+    material_type: optional(text()),
     quantity_kg: positiveQuantity,
     rate_per_kg: positiveMoney,
     total_cost: optional(positiveMoney),
     notes: optional(text(2000, 0)),
   })
   .strict()
+  .refine(line => Boolean(line.bulk_rm_rate_id) !== Boolean(line.material_type), {
+    message: 'Choose a material or a saved rate',
+  })
 
 const rmPurchase = z
   .object({
@@ -214,7 +218,8 @@ const rmPurchase = z
   })
   .strict()
   .superRefine((value, ctx) => {
-    const rateIds = value.items.map((item) => item.bulk_rm_rate_id)
+    const rateIds = value.items.map(item => item.bulk_rm_rate_id
+      ? 'id:' + item.bulk_rm_rate_id : 'name:' + (item.material_type ?? '').replace(/\s+/g, ' ').toLowerCase())
     if (new Set(rateIds).size !== rateIds.length)
       ctx.addIssue({
         code: 'custom',

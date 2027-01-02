@@ -20,6 +20,7 @@ const products = [24, 26].map((size) => ({
   is_active: true,
 }))
 const data: Record<string, unknown[]> = {
+  '/shift-settings': [{ day_start: '08:00:00', day_end: '16:45:00' }],
   '/products': products,
   '/mold-catalog': products.map((p) => ({
     ...p,
@@ -85,7 +86,7 @@ it('preselects the saved product, groups codes and previews multiple physical to
   await user.clear(form.getByLabelText(/Quantity/))
   await user.type(form.getByLabelText(/Quantity/), '3')
   expect(form.getByText('24DS-M05 – 24DS-M07')).toBeVisible()
-  await user.type(form.getByLabelText(/Location/), 'Block C')
+  await user.type(form.getByRole('combobox', { name: /Location/ }), 'Block C')
   await user.click(form.getByRole('button', { name: 'Add molds' }))
   expect(post).toHaveBeenCalledWith(
     '/molds',
@@ -103,7 +104,7 @@ it('links selection in both directions, hides unavailable molds and clears the m
   await user.selectOptions(mold, 'm4')
   expect(screen.getByLabelText(/Final product name/)).toHaveValue('26')
   await user.selectOptions(screen.getByLabelText(/Final product name/), '24')
-  expect(mold).toHaveValue('')
+  expect(mold).toHaveValue('m0')
   expect(within(mold).getAllByRole('option')).toHaveLength(2)
   await user.selectOptions(mold, 'm0')
   await user.selectOptions(screen.getByLabelText(/Machine/), 'machine1')
@@ -137,6 +138,6 @@ it('disables an already reserved mold on another machine and submits Sri Lanka t
   await user.click(screen.getByText('Save plan'))
   expect(post).toHaveBeenCalledWith(
     '/production-plans',
-    expect.objectContaining({ product_id: '26', mold_id: 'm4', starts_at: day + 'T08:00:00+05:30' }),
+    expect.objectContaining({ product_id: '26', mold_id: 'm4', starts_at: day + 'T08:00:00+05:30', ends_at: day + 'T16:45:00+05:30' }),
   )
 })

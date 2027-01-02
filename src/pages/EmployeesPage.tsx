@@ -85,7 +85,7 @@ import { useToast } from '../components/Toast'
 import { ConfirmDialog, Dialog } from '../components/Dialog'
 import { RemoteSelect } from '../components/RemoteSelect'
 import { PopupSelect, type RemoveOption } from '../components/PopupSelect'
-import { useSavedFieldOptions } from '../lib/fieldSuggestions'
+import { BANK_NAMES, useSavedFieldOptions } from '../lib/fieldSuggestions'
 import { SavedSuggestionInput } from '../components/SavedSuggestionInput'
 import {
   EmployeeDailyLogDialog,
@@ -180,15 +180,7 @@ const staffOptions = {
   ],
   employment_type: ['Permanent', 'Contract', 'Temporary', 'Casual', 'Part time', 'Manpower'],
   shift: ['Day', 'Night', 'Rotating', 'Flexible'],
-  bank_name: [
-    'Bank of Ceylon',
-    'Peoples Bank',
-    'Commercial Bank',
-    'Hatton National Bank',
-    'Sampath Bank',
-    'Seylan Bank',
-    'National Savings Bank',
-  ],
+  bank_name: BANK_NAMES,
 }
 const lineTypes = {
   earning: ['monthly_salary', 'attendance_allowance', 'transport_allowance', 'meal_allowance', 'bonus', 'commission'],
@@ -3019,7 +3011,9 @@ function EmployeeDialog({
         <SectionTitle title="Bank details" />
         <div className="employee-editor-grid">
           <Field label="Bank">
-            <SavedSuggestionInput fieldKey="bank_name" enabled={open} presets={staffOptions.bank_name} maxLength={100} {...form.register('bank_name')} />
+            <SavedSuggestionInput fieldKey="bank_name" enabled={open} presets={staffOptions.bank_name} maxLength={100} {...form.register('bank_name', {
+              onChange: () => form.setValue('bank_branch', '', { shouldDirty: true }),
+            })} />
           </Field>
           <Field label="Branch">
             <SavedSuggestionInput fieldKey="bank_branch" enabled={open} contextKey={form.watch('bank_name')} maxLength={100} {...form.register('bank_branch')} />

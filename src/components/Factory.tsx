@@ -13,7 +13,7 @@ import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { api, makeRequestId } from '../lib/api'
-import { useMaster, useFactory, type FactoryLabel as Label } from '../lib/productionMaster'
+import { useMaster, useFactory, useProductionShift, type FactoryLabel as Label } from '../lib/productionMaster'
 import {
   BULK_RM_TYPES,
   useSavedFieldOptions,
@@ -24,6 +24,8 @@ import {
 import { money, quantity, shortDate, localIsoDate, titleCase } from '../lib/format'
 import type { ConversionType, PieceworkRate, Employee, InventoryItem } from '../types/api'
 import { MachineSelect, ProductPicker } from './MachineMaster'
+import { ConversionTypeDialog, PieceworkRateDialog } from './ConversionSetupDialogs'
+import { PopupSelect } from './PopupSelect'
 import { ProductionSuggestion } from './ProductionSuggestion'
 import { Review, TransactionDialog as Dialog } from './TransactionDialog'
 import {
@@ -60,6 +62,7 @@ export type Inspection = {
   reference_no: string
   production_date: string
   product: string
+  product_id: string
   produced: number
   pending: number
   passed: number
@@ -162,6 +165,52 @@ function usePost(company: string, done: () => void) {
   })
 }
 
+function WasteCategory({ company, labels, value, change, used = [], manage = false }: {
+  company: string
+  labels: Label[]
+  value: string
+  change: (id: string) => void
+  used?: string[]
+  manage?: boolean
+}) {
+  const cache = useQueryClient()
+  const remove = useRemoveSuggestion()
+  const categories = labels.filter(row => row.kind === 'Waste')
+  async function create(name: string) {
+    const existing = categories.find(row => normalizeSuggestion(row.name) === normalizeSuggestion(name))
+    if (existing) {
+      if (used.includes(existing.id)) throw new Error('This category is already used in another waste row.')
+      return existing.id
+    }
+    const { id } = await api.post<{ id: string }>('/factory', { action: 'label', kind: 'Waste', name }, makeRequestId())
+    if (!id) throw new Error('Could not confirm the saved category. Refresh the list and try again.')
+    const queryKey = ['master', company, '/factory/labels']
+    await cache.cancelQueries({ queryKey })
+    cache.setQueryData<Label[]>(queryKey, (rows = labels) =>
+      rows.some(row => row.id === id) ? rows : [...rows, { kind: 'Waste', id, name }],
+    )
+    void cache.invalidateQueries({ queryKey })
+    return id
+  }
+  return (
+    <Field label="Waste category" required={!manage}>
+      <PopupSelect
+        label="Waste category"
+        value={value}
+        onChange={change}
+        options={categories.filter(row => !used.includes(row.id)).map(row => ({ value: row.id, label: row.name }))}
+        placeholder="Choose or add a category"
+        searchPlaceholder="Search or type waste category"
+        customPlaceholder="Type waste category"
+        createValue={create}
+        createLabel="Save & use"
+        maxLength={80}
+        removeOption={manage ? id => () => remove('factory', id) : undefined}
+      />
+    </Field>
+  )
+}
+
 export function FactoryMaster({
   company,
   kind,
@@ -193,18 +242,20 @@ export function FactoryMaster({
         title={kind === 'RM' ? 'RM types' : 'Waste categories'}
         description={
           kind === 'RM'
-            ? 'Set the purchase rate under Bulk RM rates after adding a type.'
+            ? 'Enter the price on each purchase or set an optional fallback rate.'
             : 'Use these categories to separate recoverable waste during sorting.'
         }
       />
-      {write && (
+      {write && kind === 'Waste' && (
+        <WasteCategory company={company} labels={labels.data} value={name} change={setName} manage />
+      )}
+      {write && kind === 'RM' && (
         <div className="toolbar">
           <ProductionSuggestion
-            label={kind === 'RM' ? 'Material type' : 'Waste category'}
+            label="Material type"
             choices={options}
             removeOption={(value) => {
               if (
-                kind === 'RM' &&
                 BULK_RM_TYPES.some((preset) => normalizeSuggestion(preset) === normalizeSuggestion(value))
               )
                 return
@@ -971,10 +1022,12 @@ export function FactoryForm({
     sale = action === 'pellet' || action === 'waste',
     opening = action === 'opening'
   const [date, setDate] = useState(localIsoDate)
-  const [start, setStart] = useState('')
-  const [end, setEnd] = useState('')
-  const [hours, setHours] = useState('8')
   const [shift, setShift] = useState('Day')
+  const defaults = useProductionShift(company, process || run, shift)
+  const [times, setTimes] = useState<{ start: string; end: string }>()
+  const [enteredHours, setHours] = useState<string>()
+  const { start, end } = times ?? defaults
+  const hours = enteredHours ?? String(defaults.hours)
   const [booking, setBooking] = useState('')
   const plans = useMaster<{
     id: string
@@ -1004,13 +1057,13 @@ export function FactoryForm({
     ) ?? []
   const selectedJob = jobs.find((p) => p.id === booking)
   function clockChange(a: string, b: string) {
-    setStart(a)
-    setEnd(b)
+    setTimes({ start: a, end: b })
     if (a && b) setHours(String(productionHours(a, b)))
   }
   const [manual, setManual] = useState(false)
   const [destination, setDestination] = useState('inventory')
   const [stage, setStage] = useState(initialStage ?? 'Shredder')
+  const shredder = process && stage === 'Shredder'
   const [source, choose] = useState(() => {
     if (pack || (!qc && selected)) return selected
     if (!preferredSource) return ''
@@ -1022,6 +1075,8 @@ export function FactoryForm({
   const [machine, setMachine] = useState('')
   const [product, pick] = useState<InventoryItem | undefined>(initialProduct ?? undefined)
   const [crew, setCrew] = useState([blank()])
+  const [creatingTypeFor, setCreatingTypeFor] = useState<number>()
+  const [addingRate, setAddingRate] = useState<{ index: number; type: ConversionType }>()
   const [waste, setWaste] = useState<ReturnType<typeof blank>[]>([])
   const [job, setJob] = useState(selected)
   const formId = useId()
@@ -1030,28 +1085,29 @@ export function FactoryForm({
     ),
     [out, output] = useState('')
   const [customer, setCustomer] = useState('')
-  const [price, setPrice] = useState(''),
+  const [enteredPrice, setPrice] = useState<string>(),
     [paid, setPaid] = useState('0')
   const [method, setMethod] = useState('credit')
   const staff = useMaster<Employee>(company, '/factory/crew', !sale && !opening)
   const types = useMaster<ConversionType>(company, '/conversion-types', process)
   const rates = useMaster<PieceworkRate>(company, '/piecework-rates', process)
+  const rateMethod = ['Washing', 'Dryer'].includes(stage) ? (manual ? 'Manual' : 'Machine') : undefined
   const methods = useMaster<RateMethod>(
     company,
     '/factory/rate-methods',
-    process && ['Washing', 'Dryer'].includes(stage),
+    process && !!rateMethod,
   )
   const packing = useMaster<Pack>(company, '/inventory/packing', pack)
   const selectedPack = packing.data?.find((r) => r.item_id === source)
-  const type = types.data?.find((t) => t.status === 'active' && t.name.toLowerCase() === stage.toLowerCase())
+  const savedType = types.data?.find((t) => t.name.toLowerCase() === stage.toLowerCase())
+  const type = savedType?.status === 'active' ? savedType : undefined
+  const inactiveType = savedType?.status === 'inactive'
+  const ratesReady = !!types.data && !!rates.data && (!rateMethod || !!methods.data)
   const options = (rates.data ?? []).filter(
     (r) =>
       !!type &&
       r.conversion_type_id === type.id &&
-      (!['Washing', 'Dryer'].includes(stage) ||
-        methods.data?.some(
-          (a) => a.enabled && a.rate_id === r.id && a.method === (manual ? 'Manual' : 'Machine'),
-        )) &&
+      (!rateMethod || methods.data?.some((a) => a.enabled && a.rate_id === r.id && a.method === rateMethod)) &&
       r.status === 'active' &&
       date >= r.effective_from &&
       (!r.effective_to || r.effective_to >= date),
@@ -1073,6 +1129,11 @@ export function FactoryForm({
   )
   const src = sources.find((r) => r.id === source)
   const check = inspections.find((r) => r.id === job)
+  const saleProducts = useMaster<Pick<InventoryItem, 'id' | 'selling_price'>>(
+    company, '/order-products', qc && !!canSell && destination === 'sale',
+  )
+  const masterPrice = qc && check ? saleProducts.data?.find(item => item.id === check.product_id)?.selling_price : undefined
+  const price = enteredPrice ?? (Number(masterPrice) > 0 ? String(masterPrice) : '')
   const sumWaste = waste.reduce((n, r) => n + Number(r.qty), 0)
   const loss = Number((Number(qty) - Number(out) - sumWaste).toFixed(6))
   const total = Math.round(Number(price) * Number(qty) * 100) / 100
@@ -1088,7 +1149,7 @@ export function FactoryForm({
   )
   const allocated = crew.reduce((n, r) => n + Number(r.qty), 0)
   const post = usePost(company, onSaved ?? close)
-  const problem = [staff, types, rates, packing].find((q) => q.isError)
+  const problem = [staff, types, rates, packing, ...(rateMethod ? [methods] : [])].find((q) => q.isError)
   const timeError = (process || run) && (!!start !== !!end || (!!start && start === end))
   const stalePlan =
     run &&
@@ -1102,6 +1163,7 @@ export function FactoryForm({
     exceeds ||
     (qc && !check) ||
     (pack && (!selectedPack?.verified || !!selectedPack.unclassified)) ||
+    (sort && waste.some(row => !labels.some(label => label.kind === 'Waste' && label.id === row.id))) ||
     (sort && (Number(qty) <= 0 || Number(out) <= 0 || pureTooHigh || Number(qty) > Number(src?.qty))) ||
     timeError ||
     stalePlan ||
@@ -1392,7 +1454,7 @@ export function FactoryForm({
           )}
           {qc ? (
             <Field label="Run · product · pending">
-              <Select required value={job} onChange={(e) => setJob(e.target.value)}>
+              <Select required value={job} onChange={(e) => { setJob(e.target.value); setPrice(undefined) }}>
                 <option value="">Select run</option>
                 {inspections
                   .filter((r) => r.pending > 0)
@@ -1428,6 +1490,7 @@ export function FactoryForm({
                 onChange={(e) => {
                   const id = e.target.value
                   choose(id)
+                  if (sale) { setPrice(undefined); setPaid('0') }
                   if (sort) {
                     input(String(sources.find((row) => row.id === id)?.qty ?? ''))
                     output('')
@@ -1438,11 +1501,18 @@ export function FactoryForm({
                 <option value="">Choose stock</option>
                 {sources.map((r) => (
                   <option key={r.id} value={r.id}>
-                    {[r.store, r.detail, r.rm_type, kg(r.qty)].filter(Boolean).join(' · ')}
+                    {[r.store, r.detail, r.rm_type, !shredder && kg(r.qty)].filter(Boolean).join(' · ')}
                   </option>
                 ))}
               </Select>
             </Field>
+          )}
+          {shredder && (
+            <div className="calculated-field" aria-live="polite" aria-atomic="true">
+              <span>{src ? 'Available ' + src.store : 'Available stock'}</span>
+              <strong>{src ? kg(src.qty) : '—'}</strong>
+              {src?.store === 'Pure' && <small>Remaining after sorting and previous Shredder runs</small>}
+            </div>
           )}
           {opening && (
             <>
@@ -1640,7 +1710,7 @@ export function FactoryForm({
               <Field label="Customer">
                 <CustomerInput company={company} name="customer" value={customer} change={setCustomer} />
               </Field>
-              <Field label="Unit price · LKR">
+              <Field label="Unit price · LKR" hint={masterPrice ? 'Product price ' + money(masterPrice) + ' · editable' : 'Enter the agreed selling price.'}>
                 <Input
                   required
                   type="number"
@@ -1718,21 +1788,13 @@ export function FactoryForm({
                 setWaste(waste.map((x, j) => (i === j ? { ...x, [k]: v } : x)))
               return (
                 <div className="prod-line" key={i}>
-                  <Field label="Waste category">
-                    <Select required value={w.id} onChange={(e) => set('id', e.target.value)}>
-                      <option value="">Select category</option>
-                      {labels
-                        .filter(
-                          (l) =>
-                            l.kind === 'Waste' && !waste.some((row, index) => index !== i && row.id === l.id),
-                        )
-                        .map((l) => (
-                          <option value={l.id} key={l.id}>
-                            {l.name}
-                          </option>
-                        ))}
-                    </Select>
-                  </Field>
+                  <WasteCategory
+                    company={company}
+                    labels={labels}
+                    value={w.id}
+                    change={id => set('id', id)}
+                    used={waste.filter((_, index) => index !== i).map(row => row.id)}
+                  />
                   <Field label="Waste kg">
                     <Input
                       required
@@ -1813,10 +1875,11 @@ export function FactoryForm({
                 </>
               }
             />
-            {process && !options.length && (
+            {process && ratesReady && !options.length && (
               <p role="alert">
-                Configure an approved {manual ? 'manual' : 'machine'} rate for {stage} on {date} in Master →
-                Rate master.
+                {inactiveType ? `The ${stage} conversion type is inactive. Reactivate it before adding a rate.`
+                  : rateMethod ? `No approved ${rateMethod} rate for ${stage} on ${date}. An admin can enable it in Master → Rate master.`
+                  : `No active worker rate for ${stage} on ${date}.`}
               </p>
             )}
             {crew.map((w, i) => {
@@ -1841,8 +1904,22 @@ export function FactoryForm({
                           onChange={(e) => set('qty', e.target.value)}
                         />
                       </Field>
-                      <Field label="Rate per kg" hint={'Estimated pay · ' + money(earnings[i])}>
+                      <div className="field">
+                        <div className="field__label-row">
+                          <label className="field__label" htmlFor={formId + '-rate-' + i}>Rate per kg</label>
+                          {!previewReason && !inactiveType && (
+                            <button
+                              type="button"
+                              className="text-button"
+                              disabled={!date || !ratesReady || post.isPending}
+                              onClick={() => type ? setAddingRate({ index: i, type }) : setCreatingTypeFor(i)}
+                            >
+                              Add rate
+                            </button>
+                          )}
+                        </div>
                         <Select
+                          id={formId + '-rate-' + i}
                           required
                           value={options.length === 1 ? options[0]?.id : w.rate}
                           onChange={(e) => set('rate', e.target.value)}
@@ -1854,7 +1931,8 @@ export function FactoryForm({
                             </option>
                           ))}
                         </Select>
-                      </Field>
+                        <span className="field__hint">Estimated pay · {money(earnings[i])}</span>
+                      </div>
                     </>
                   )}
                   {i > 0 && (
@@ -1882,6 +1960,28 @@ export function FactoryForm({
         {problem && <ErrorState error={problem.error} />}
         {post.isError && <ErrorState error={post.error} />}
       </form>
+      {creatingTypeFor !== undefined && (
+        <ConversionTypeDialog
+          open
+          processName={stage}
+          onCreated={(created) => setAddingRate({ index: creatingTypeFor, type: created })}
+          onClose={() => setCreatingTypeFor(undefined)}
+        />
+      )}
+      {addingRate && (
+        <PieceworkRateDialog
+          open
+          process={{ type: addingRate.type, date, method: rateMethod }}
+          onCreated={(id) => {
+            const previous = options.length === 1 ? options[0]!.id : undefined
+            setCrew((workers) => workers.map((worker, i) => ({
+              ...worker,
+              rate: i === addingRate.index ? id : previous ?? worker.rate,
+            })))
+          }}
+          onClose={() => setAddingRate(undefined)}
+        />
+      )}
     </Dialog>
   )
 }

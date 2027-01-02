@@ -49,6 +49,10 @@ describe('production Product Master selection', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Record production' }))
     const dialog = screen.getByRole('dialog', { name: 'Record production run' })
+    expect(within(dialog).getByLabelText('Shift')).toHaveValue('Day')
+    expect(within(dialog).getByLabelText(/Start time/)).toHaveValue('08:30')
+    expect(within(dialog).getByLabelText(/End time/)).toHaveValue('17:30')
+    expect(within(dialog).getByLabelText(/Working hours/)).toHaveValue(9)
 
     fireEvent.change(within(dialog).getByLabelText(/Start time/), { target: { value: '22:15' } })
     fireEvent.change(within(dialog).getByLabelText(/End time/), { target: { value: '05:45' } })
@@ -57,8 +61,11 @@ describe('production Product Master selection', () => {
     expect(screen.queryByRole('textbox', { name: 'Final product name' })).not.toBeInTheDocument()
     await user.selectOptions(screen.getByRole('combobox', { name: 'Shift' }), 'Night')
     expect(screen.getByRole('combobox', { name: 'Shift' })).toHaveValue('Night')
+    expect(within(dialog).getByLabelText(/Start time/)).toHaveValue('22:15')
 
     await user.selectOptions(screen.getByRole('combobox',{name:'Product category'}),await screen.findByRole('option',{name:'Sample group'}))
+    expect(screen.getByLabelText(/Product type/)).toHaveValue('Frame Stand')
+    expect(screen.getByLabelText(/Selling price/)).toHaveValue(2250)
     await user.selectOptions(screen.getByRole('combobox',{name:'Product type'}),'Frame Stand')
     const productSelect = screen.getByRole('combobox', { name: 'Final product name' })
     await user.selectOptions(productSelect,await screen.findByRole('option', { name: /Frame Stand Pro/ }))
@@ -75,6 +82,7 @@ describe('production Product Master selection', () => {
     await user.click(await screen.findByRole('option', {name: /Production Worker/}))
     await user.click(screen.getByRole('combobox', {name: 'Converted chip'}))
     await user.click(await screen.findByRole('option', {name: /Black chips/}))
+    expect(list).toHaveBeenCalledWith('/inventory/chips', expect.objectContaining({ available_only: true }), expect.any(AbortSignal))
     const input = screen.getByRole('spinbutton', {name: /Chip input/})
     await user.clear(input)
     await user.type(input, '101')
@@ -84,6 +92,11 @@ describe('production Product Master selection', () => {
     await user.click(screen.getByRole('button', {name: 'Cancel'}))
     await user.click(screen.getByRole('button', {name: 'Record production'}))
     expect(screen.getByRole('combobox', {name: 'Final product name'})).toHaveValue('')
+    screen.getByRole('combobox', {name: 'Final product name'}).focus()
+    await user.keyboard('PRD-001{Enter}')
+    expect(screen.getByLabelText(/Product category/)).toHaveValue('Sample group')
+    expect(screen.getByLabelText(/Product type/)).toHaveValue('Frame Stand')
+    expect(screen.getByLabelText(/Selling price/)).toHaveValue(2250)
     expect(screen.getByRole('combobox', {name: 'Machine'})).toHaveValue('')
     expect(screen.getByRole('spinbutton', {name: /Chip input/})).toHaveValue(0)
     await waitFor(() => expect(list).toHaveBeenCalledWith('/products', expect.objectContaining({
