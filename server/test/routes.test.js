@@ -34,6 +34,7 @@ GET /order-products
 GET /supplier-payables
 GET /customer-funds
 GET /order-stages
+GET /order-position
 GET /order-dues
 GET /order-fund-summary
 GET /sales-receipts

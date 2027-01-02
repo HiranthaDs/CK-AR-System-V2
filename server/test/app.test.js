@@ -53,6 +53,19 @@ describe('Node API handler', () => {
 
   const auth = (extra = {}) => ({ Authorization: 'Bearer test-token', ...extra })
 
+  it('scopes order totals to the authorized company and limits the card details to a page', async () => {
+    gateway.rpcObject = vi.fn(async () => ({ active: 5 }))
+    const url = origin + '/api/v1/order-position?from_date=2027-01-01&q=Test*&order_id='
+    const response = await fetch(url + USER_ID, { headers: auth({ 'X-Company-ID': OTHER_COMPANY_ID }) })
+    expect(await response.json()).toEqual({ active: 5 })
+    expect(gateway.rpcObject).toHaveBeenCalledWith('order_position', {
+      p_company_id: OTHER_COMPANY_ID, p_order_ids: [USER_ID], p_from: '2027-01-01', p_to: null,
+      p_search: 'Test', p_order_no: null,
+    }, expect.objectContaining({ retrySafe: true }), expect.any(String))
+    expect((await fetch(url + 'bad-id', { headers: auth() })).status).toBe(422)
+    expect(gateway.rpcObject).toHaveBeenCalledTimes(1)
+  })
+
   it('shares only simultaneous reads of one token and resolves each company independently', async () => {
     const lookup = Promise.withResolvers()
     gateway.fetchProfile.mockImplementation(() => lookup.promise)

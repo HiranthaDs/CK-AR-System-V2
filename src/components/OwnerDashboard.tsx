@@ -95,6 +95,8 @@ export function OwnerDashboard() {
   const query = useQuery({
     queryKey: ['dashboard', company, 'owner', from, to],
     enabled: valid,
+    staleTime: 30000,
+    refetchOnMount: true,
     refetchInterval: 60000,
     queryFn: async ({ signal }) => {
       const snapshot = await api.get<OwnerData>(
@@ -111,6 +113,8 @@ export function OwnerDashboard() {
     queryKey: ['dashboard', company, year],
     queryFn: ({ signal }) => api.get<DashboardSummary>('/dashboard', { year }, signal, company),
     enabled: tab === 'business',
+    staleTime: 30000,
+    refetchOnMount: true,
     refetchInterval: 60000,
   })
   const data = query.data

@@ -57,6 +57,8 @@ function Overview() {
   const { year, me, basePath } = useAppContext()
   const query = useQuery({
     queryKey: ['dashboard', me.active_company_id, year],
+    staleTime: 30000,
+    refetchOnMount: true,
     queryFn: ({ signal }) => api.get<DashboardSummary>('/dashboard', { year }, signal),
   })
 

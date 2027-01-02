@@ -34,7 +34,8 @@ import {
   WalletCards,
 } from 'lucide-react'
 import { z } from 'zod/v3'
-import { api } from '../lib/api'
+import { api, ApiError, type ApiQuery } from '../lib/api'
+import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { localIsoDate, money, numberValue, quantity, shortDate, titleCase } from '../lib/format'
 import {
   invoiceCategory,
@@ -240,6 +241,7 @@ export function SalesPage() {
     )
   const [page, setPage] = useState(1)
   const [search, setSearch] = useState('')
+  const searchTerm = useDebouncedSearch(search)
   const [newInvoice, setNewInvoice] = useState(false)
   const [saleOpen, setSaleOpen] = useState(false)
   const [editingSale, setEditingSale] = useState<Sale | null>(null)
@@ -281,11 +283,11 @@ export function SalesPage() {
   const dateQuery = { from_date: `${year}-01-01`, to_date: `${year}-12-31` }
   const [category, setCategory] = useState<InvoiceTab>('All invoices')
   const salesQuery = useQuery({
-    queryKey: ['sales', me.active_company_id, year, page, search, category],
+    queryKey: ['sales', me.active_company_id, year, page, searchTerm, category],
     queryFn: ({ signal }) =>
       api.list<Sale>(
         '/sales',
-        { ...dateQuery, invoice_category: invoiceTabs[category], page, page_size: pageSize, q: search },
+        { ...dateQuery, invoice_category: invoiceTabs[category], page, page_size: pageSize, q: searchTerm },
         signal,
       ),
     enabled: tab === 'invoices',
@@ -293,21 +295,21 @@ export function SalesPage() {
   const [paymentView, setPaymentView] = useState('Outstanding invoices')
   const history = tab === 'outstanding' && paymentView !== 'Outstanding invoices'
   const outstandingQuery = useQuery({
-    queryKey: ['sales-outstanding', me.active_company_id, year, page, search],
+    queryKey: ['sales-outstanding', me.active_company_id, year, page, searchTerm],
     queryFn: ({ signal }) =>
-      api.list<Sale>('/sales-outstanding', { ...dateQuery, page, page_size: pageSize, q: search }, signal),
+      api.list<Sale>('/sales-outstanding', { ...dateQuery, page, page_size: pageSize, q: searchTerm }, signal),
     enabled: tab === 'outstanding' && !history,
   })
   const reportQuery = useQuery({
-    queryKey: ['report', 'sales', me.active_company_id, year, page, search],
+    queryKey: ['report', 'sales', me.active_company_id, year, page, searchTerm],
     queryFn: ({ signal }) =>
-      api.list<Sale>('/reports/sales', { ...dateQuery, page, page_size: pageSize, q: search }, signal),
+      api.list<Sale>('/reports/sales', { ...dateQuery, page, page_size: pageSize, q: searchTerm }, signal),
     enabled: tab === 'report',
   })
   const quotationsQuery = useQuery({
-    queryKey: ['quotations', me.active_company_id, year, page, search],
+    queryKey: ['quotations', me.active_company_id, year, page, searchTerm],
     queryFn: ({ signal }) =>
-      api.list<Quotation>('/quotations', { ...dateQuery, page, page_size: pageSize, q: search }, signal),
+      api.list<Quotation>('/quotations', { ...dateQuery, page, page_size: pageSize, q: searchTerm }, signal),
     enabled: tab === 'quotations',
   })
   const viewOrder = (order: CustomerOrder, section: ProfileSection = 'Overview') => {
@@ -331,20 +333,20 @@ export function SalesPage() {
     onSuccess: (row) => viewOrder(row),
     onError: (error) => toast.error('Order unavailable', error.message),
   })
-  const numberSearch = /^#?\d+$/.test(search.trim()) ? search.trim().replace(/^#/, '').padStart(4, '0') : null
+  const numberSearch = /^#?\d+$/.test(searchTerm) ? searchTerm.replace(/^#/, '').padStart(4, '0') : null
   const orderFilters = {
     ...(orderNo || numberSearch ? { order_no: orderNo || numberSearch } : dateQuery),
-    q: numberSearch ? '' : search,
+    q: numberSearch ? '' : searchTerm,
   }
   const ordersQuery = useQuery({
-    queryKey: ['customer-orders', me.active_company_id, year, page, search, orderNo, stage],
+    queryKey: ['customer-orders', me.active_company_id, year, page, searchTerm, orderNo, stage],
     queryFn: ({ signal }) =>
       api.list<CustomerOrder>(
         '/customer-orders',
         { stage, ...orderFilters, page, page_size: pageSize },
         signal,
       ),
-    enabled: tab === 'orders',
+    enabled: tab === 'orders' && !profileNo,
   })
   const ordersCompanyQuery = useQuery({
     queryKey: ['company-profile', me.active_company_id],
@@ -852,6 +854,45 @@ function orderStatusTone(status: CustomerOrderStatus) {
   return 'neutral' as const
 }
 
+type OrderPosition = {
+  counts: Record<string, number>
+  active: number
+  outstanding: number
+  advances: number
+  pendingCheques: number
+  dues: { order_id: string | null; balance_due: number; paid_amount: number }[]
+  funds: { order_id: string | null; state: string; remaining: number; amount: number }[]
+  coverage: Pick<Coverage, 'order_no' | 'item_id' | 'fulfilled' | 'packed_cover' | 'packing_pending' | 'shortage'>[]
+}
+
+async function orderPosition(filters: ApiQuery, ids: string[], signal: AbortSignal): Promise<OrderPosition> {
+  try {
+    const result = await api.get<OrderPosition>('/order-position', { ...filters, order_id: ids }, signal)
+    if (!result.counts || !result.dues || !result.funds || !result.coverage) throw Error('Incomplete order summary')
+    return result
+  } catch (error) {
+    if (!(error instanceof ApiError) || (error.status !== 404 && error.code !== 'supabase_schema_unavailable')) throw error
+  }
+
+  // During a staged rollout the previous API can still supply these totals.
+  const [matching, orders, dues, funds, coverage] = await Promise.all([
+    fetchStaffRows<{ stage: string }>('/order-stages', filters, signal, true),
+    fetchStaffRows<{ stage: string }>('/order-stages', {}, signal, true),
+    fetchStaffRows<OrderPosition['dues'][number]>('/order-dues', {}, signal, true),
+    fetchStaffRows<OrderPosition['funds'][number]>('/order-fund-summary', {}, signal, true),
+    fetchStaffRows<Coverage>('/customer-order-shortages', {}, signal, true),
+  ])
+  const counts: Record<string, number> = { all: matching.length }
+  for (const row of matching) counts[row.stage] = (counts[row.stage] ?? 0) + 1
+  return {
+    counts, dues, funds, coverage,
+    active: orders.filter(order => !['completed', 'rejected'].includes(order.stage)).length,
+    outstanding: dues.reduce((sum, row) => sum + Number(row.balance_due), 0),
+    advances: funds.reduce((sum, row) => sum + Number(row.remaining), 0),
+    pendingCheques: funds.reduce((sum, row) => sum + (row.state === 'pending' ? Number(row.amount) : 0), 0),
+  }
+}
+
 function CustomerOrdersList({
   filters,
   company,
@@ -867,7 +908,7 @@ function CustomerOrdersList({
   onPrint,
   printingOrderId,
 }: {
-  filters: Parameters<typeof api.list>[1]
+  filters: ApiQuery
   company: string
   stage: string
   setStage: (stage: string) => void
@@ -882,32 +923,13 @@ function CustomerOrdersList({
   printingOrderId: string | null
 }) {
   const rows = query.data?.items ?? []
-  const counts = useQuery({
-    queryKey: ['customer-orders', company, 'stage-counts', filters],
-    queryFn: ({ signal }) => fetchStaffRows<{ stage: string }>('/order-stages', filters, signal, true),
-    refetchInterval: 30000,
-  })
+  const orderIds = rows.map(order => order.id)
   const summary = useQuery({
-    queryKey: ['customer-orders', company, 'position'],
-    queryFn: async ({ signal }) => {
-      const [orders, dues, funds, coverage] = await Promise.all([
-        fetchStaffRows<{ stage: string }>('/order-stages', {}, signal, true),
-        fetchStaffRows<{ order_id: string; balance_due: number; paid_amount: number }>(
-          '/order-dues',
-          {},
-          signal,
-          true,
-        ),
-        fetchStaffRows<{ order_id: string; state: string; remaining: number; amount: number }>(
-          '/order-fund-summary',
-          {},
-          signal,
-          true,
-        ),
-        fetchStaffRows<Coverage>('/customer-order-shortages', {}, signal, true),
-      ])
-      return { orders, dues, funds, coverage }
-    },
+    queryKey: ['customer-orders', company, 'position', filters, orderIds],
+    queryFn: ({ signal }) => orderPosition(filters, orderIds, signal),
+    enabled: query.isSuccess,
+    refetchOnMount: true,
+    staleTime: 15000,
     refetchInterval: 30000,
   })
   const data = summary.data
@@ -922,26 +944,24 @@ function CustomerOrdersList({
         <section>
           Active orders
           <strong>
-            {data ? data.orders.filter((o) => !['completed', 'rejected'].includes(o.stage)).length : '—'}
+            {data?.active ?? '—'}
           </strong>
           <small>All periods · includes orders on hold</small>
         </section>
         <section>
           Outstanding invoices
-          <strong>{data ? money(data.dues.reduce((n, r) => n + Number(r.balance_due), 0)) : '—'}</strong>
+          <strong>{data ? money(data.outstanding) : '—'}</strong>
           <small>All unpaid invoice balances</small>
         </section>
         <section>
           Customer advances
-          <strong>{data ? money(data.funds.reduce((n, r) => n + Number(r.remaining), 0)) : '—'}</strong>
+          <strong>{data ? money(data.advances) : '—'}</strong>
           <small>Cleared and unallocated</small>
         </section>
         <section>
           Pending cheques
           <strong>
-            {data
-              ? money(data.funds.reduce((n, r) => n + (r.state === 'pending' ? Number(r.amount) : 0), 0))
-              : '—'}
+            {data ? money(data.pendingCheques) : '—'}
           </strong>
           <small>Excluded from cleared cash</small>
         </section>
@@ -956,7 +976,7 @@ function CustomerOrdersList({
         items={Object.entries(stages).map(([value, label]) => ({
           value,
           label,
-          count: counts.data?.filter((o) => value === 'all' || o.stage === value).length,
+          count: data ? data.counts[value] ?? 0 : undefined,
         }))}
       />
       <div className="toolbar">
@@ -2642,13 +2662,14 @@ function PaymentRecords({
   order: (o: CustomerOrder) => void
 }) {
   const [search, setSearch] = useState('')
+  const searchTerm = useDebouncedSearch(search)
   const [page, setPage] = useState(1)
   const records = useQuery({
-    queryKey: ['fulfilment', company, 'payment-history', year, receipts, page, search],
+    queryKey: ['fulfilment', company, 'payment-history', year, receipts, page, searchTerm],
     queryFn: ({ signal }) =>
       api.list<PaymentRow>(
         receipts ? '/sales-receipts' : '/order-fund-summary',
-        { page, page_size: 30, q: search, from_date: year + '-01-01', to_date: year + '-12-31' },
+        { page, page_size: 30, q: searchTerm, from_date: year + '-01-01', to_date: year + '-12-31' },
         signal,
       ),
   })

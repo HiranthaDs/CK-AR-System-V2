@@ -64,7 +64,7 @@ export async function createPayrollPaysheetPdfBlob(input: PayrollPaysheetPdfInpu
   })
   document.setFillColor(23, 32, 51)
   document.rect(0, 0, pageWidth, 34, 'F')
-  addBrandLogo(document, { x: margin, y: 7, maxWidth: 32, maxHeight: 20 })
+  await addBrandLogo(document, { x: margin, y: 7, maxWidth: 32, maxHeight: 20 })
   document.setTextColor(255, 255, 255)
   document.setFont('helvetica', 'bold')
   document.setFontSize(18)

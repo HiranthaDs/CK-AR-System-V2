@@ -113,11 +113,17 @@ it('filters the order cards on the server and shows delivery progress independen
       stage:'partial',status:'in_progress',source:'staff',total_amount:30,created_at:'2026-12-01'}]:[],
     page:1,pages:1,total:1,page_size:30,
   }))
-  vi.spyOn(api,'get').mockResolvedValue({})
+  const get = vi.spyOn(api,'get').mockImplementation(path => Promise.resolve(path === '/order-position' ? {
+    counts: { all: 4, partial: 1 }, active: 3, outstanding: 200, advances: 50, pendingCheques: 25,
+    dues: [{ order_id: 'a', balance_due: 12, paid_amount: 18 }], funds: [], coverage: [],
+  } : {}))
   const user=view(<SalesPage/>,['sales.read'])
   await user.click(await screen.findByRole('tab',{name:'Customer orders'}))
   await user.click(await screen.findByRole('tab',{name:/^Partially delivered/}))
   expect(await screen.findByText('4 of 10 units delivered')).toBeVisible()
+  expect(await screen.findByText('Partially paid')).toBeVisible()
+  expect(get).toHaveBeenCalledWith('/order-position', expect.objectContaining({order_id:['a']}), expect.any(AbortSignal))
+  expect(list.mock.calls.filter(([path]) => path === '/order-stages')).toHaveLength(0)
   expect(list).toHaveBeenCalledWith('/customer-orders',expect.objectContaining({stage:'partial',page:1}),expect.anything())
   await user.click(screen.getByText('View order →'))
   expect(await screen.findByRole('heading',{name:/Order Profile/})).toBeVisible()

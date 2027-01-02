@@ -41,7 +41,7 @@ export async function downloadEmployeeProfilePdf(employee: Employee, companyName
   })
   document.setFillColor(22, 34, 55)
   document.rect(0, 0, width, 38, 'F')
-  addBrandLogo(document, { x: margin, y: 7, maxWidth: 35, maxHeight: 22 })
+  await addBrandLogo(document, { x: margin, y: 7, maxWidth: 35, maxHeight: 22 })
   document.setTextColor(255, 255, 255)
   document.setFont('helvetica', 'bold')
   document.setFontSize(17)

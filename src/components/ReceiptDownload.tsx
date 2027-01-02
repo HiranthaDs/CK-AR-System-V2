@@ -22,7 +22,7 @@ export function ReceiptDownload({receipt,date,customer,documentNo}:{
     mutationFn:async()=>{
       const [{jsPDF},profile]=await Promise.all([import('jspdf'),api.get<CompanyProfile>('/company-profile')])
       const pdf=new jsPDF({unit:'mm',format:'a4',compress:true})
-      drawInvoiceHeader(pdf,{company:invoiceCompany(profile),title:receipt.method==='advance'?'CREDIT APPLIED':'PAYMENT RECEIPT',number:receipt.reference_no})
+      await drawInvoiceHeader(pdf,{company:invoiceCompany(profile),title:receipt.method==='advance'?'CREDIT APPLIED':'PAYMENT RECEIPT',number:receipt.reference_no})
       pdf.setTextColor(23,32,51)
       pdf.setFontSize(12)
       pdf.text([shortDate(date),documentNo,customer,titleCase(receipt.method),money(receipt.amount),titleCase(receipt.status??'posted')],14,60,{maxWidth:180,lineHeightFactor:1.6})

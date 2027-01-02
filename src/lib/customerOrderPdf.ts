@@ -43,7 +43,7 @@ export async function createCustomerOrderPdfBlob(input: CustomerOrderPdfInput): 
     author: company.name,
     creator: company.code + ' SYS',
   })
-  drawInvoiceHeader(document, { company, title: 'SHIPPING ORDER', number: order.order_no })
+  await drawInvoiceHeader(document, { company, title: 'SHIPPING ORDER', number: order.order_no })
 
   document.setTextColor(23, 32, 51)
   document.setFont('helvetica', 'bold')

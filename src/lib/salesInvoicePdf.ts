@@ -44,7 +44,7 @@ export async function createSalesInvoicePdfBlob(input: SalesInvoicePdfInput): Pr
     author: company.name,
     creator: company.code + ' SYS',
   })
-  drawInvoiceHeader(document, { company, title: 'SALES INVOICE', number: sale.invoice_no })
+  await drawInvoiceHeader(document, { company, title: 'SALES INVOICE', number: sale.invoice_no })
 
   document.setTextColor(23, 32, 51)
   document.setFont('helvetica', 'bold')

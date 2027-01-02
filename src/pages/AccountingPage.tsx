@@ -25,6 +25,7 @@ import {
 } from 'lucide-react'
 import { z } from 'zod/v3'
 import { api, pageItems } from '../lib/api'
+import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { localIsoDate, money, numberValue, shortDate, titleCase } from '../lib/format'
 import type { AccountBalance, Journal, JournalLine, JsonRecord, LedgerRow, MutationReceipt, Page, ReportPayload } from '../types/api'
 import { useAppContext } from '../layout/AppShell'
@@ -170,6 +171,7 @@ export function AccountingPage() {
   const [ledgerPage, setLedgerPage] = useState(1)
   const [journalPage, setJournalPage] = useState(1)
   const [search, setSearch] = useState('')
+  const searchTerm = useDebouncedSearch(search)
   const [moduleFilter, setModuleFilter] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('')
   const [monthFilter, setMonthFilter] = useState('')
@@ -187,12 +189,12 @@ export function AccountingPage() {
     queryFn: ({ signal }) => loadAccountBalances(year, signal),
   })
   const ledgerQuery = useQuery({
-    queryKey: ['ledger', me.active_company_id, year, ledgerPage, search, moduleFilter, categoryFilter, effectiveMonthFilter],
+    queryKey: ['ledger', me.active_company_id, year, ledgerPage, searchTerm, moduleFilter, categoryFilter, effectiveMonthFilter],
     queryFn: ({ signal }) => api.list<LedgerRow>('/ledger', {
       year,
       page: ledgerPage,
       page_size: 50,
-      q: search,
+      q: searchTerm,
       source_type: moduleFilter,
       category: categoryFilter,
       month: effectiveMonthFilter,

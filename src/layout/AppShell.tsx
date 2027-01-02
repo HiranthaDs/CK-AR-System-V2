@@ -109,16 +109,18 @@ export function AppShell() {
     queryKey: ['customer-orders', 'notifications', meQuery.data?.active_company_id],
     queryFn: ({ signal }) => api.list<CustomerOrder>('/customer-orders', {
       status: 'pending',
+      fields: 'notification',
       page: 1,
       page_size: 5,
       sort: 'created_at',
       descending: true,
     }, signal),
     enabled: canReadSales,
-    refetchInterval: () => navigator.onLine && document.visibilityState === 'visible' ? 60_000 : false,
+    refetchInterval: 60_000,
     refetchIntervalInBackground: false,
-    refetchOnWindowFocus: 'always',
-    refetchOnReconnect: 'always',
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+    refetchOnMount: true,
     staleTime: 30_000,
   })
 

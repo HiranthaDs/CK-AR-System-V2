@@ -1137,6 +1137,20 @@ add('GET','/dashboard/owner',{permissions:['dashboard.read','reports.read','inve
     {token:ctx.principal.token,requestId:ctx.requestId,retrySafe:true},'Invalid operations dashboard')}
 })
 
+add('GET', '/order-position', { permissions: ['sales.read'] }, async (ctx) => {
+  const { q, fromDate, toDate } = collection(ctx.query)
+  const ids = ctx.query.getAll('order_id')
+  if (ids.length > 100) throw new ApiError(422, 'Limit the list to 100 orders', { code: 'request_validation_failed' })
+  return { body: await ctx.gateway.rpcObject('order_position', {
+    p_company_id: ctx.principal.companyId,
+    p_order_ids: ids.map(id => requireUuid(id, 'order_id')),
+    p_from: fromDate,
+    p_to: toDate,
+    p_search: q?.replace(/[*%]/g, '') || null,
+    p_order_no: ctx.query.get('order_no') || null,
+  }, { token: ctx.principal.token, requestId: ctx.requestId, retrySafe: true }, 'Invalid order summary') }
+})
+
 add('GET', '/dashboard', { permissions: ['dashboard.read'] }, async (ctx) => {
   const year = numberQuery(ctx.query, 'year', { minimum: 2000, maximum: 2200 })
   return {
@@ -1660,7 +1674,10 @@ const listSpecs = [
     ['sales.read'],
     {
       source: ctx=>ctx.query.has('stage')?'order_workspace':'customer_orders',
-      select: ctx=>ctx.query.has('stage')?'*':CUSTOMER_ORDER_SELECT,
+      select: ctx => {
+        if (ctx.query.get('fields') === 'notification') return 'id,customer_name,order_no,created_at,total_amount'
+        return ctx.query.has('stage') ? '*' : CUSTOMER_ORDER_SELECT
+      },
       extra:ctx=>[
         ...(ctx.query.has('order_id')?[f('id','eq',requireUuid(ctx.query.get('order_id'),'order_id'))]:[]),
         ...(ctx.query.has('stage') && ctx.query.get('stage')!=='all' ? [f('stage','eq',parse(z.enum(['pending','partial','waiting','completed','rejected']),ctx.query.get('stage')))] : []),

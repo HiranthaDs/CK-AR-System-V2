@@ -36,6 +36,7 @@ import {
 } from 'lucide-react'
 import { z } from 'zod/v3'
 import { api, getActiveCompanyId } from '../lib/api'
+import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { AttendanceWorkspace, FingerprintScanDetails, FingerprintPunchSuggestions, useAttendanceSettings, useAttendanceRules, type AttendancePrefill } from '../components/AttendanceWorkspace'
 import { attendancePayrollTypes, attendanceRuleForDate, deductibleHours, calculateAttendance, payForHours, manualOtMinutes, previewOtPay, type OtPricing, formatFingerprintUid, localPunchTime, isFingerprintCheckoutWithinShift, shiftTimeline, shiftCalendarDate, lateAmount } from '../lib/attendance'
 import { supabase } from '../lib/supabase'
@@ -492,6 +493,7 @@ export function EmployeesPage() {
   const [tab, setTab] = useState<StaffTab>('employees')
   const [page, setPage] = useState(1)
   const [search, setSearch] = useState('')
+  const searchTerm = useDebouncedSearch(search)
   const [employeeStatus, setEmployeeStatus] = useState('active')
   const [employeeShift, setEmployeeShift] = useState('')
   const [employeePayModel, setEmployeePayModel] = useState('')
@@ -617,17 +619,17 @@ export function EmployeesPage() {
     enabled: tab === 'daily-work',
   })
   const overtimeQuery = useQuery({
-    queryKey: ['overtime', year, page],
+    queryKey: ['overtime', me.active_company_id, year, page],
     queryFn: ({ signal }) =>
       api.list<OvertimeRecord>('/overtime', { ...period, page, page_size: pageSize, descending: true }, signal),
     enabled: tab === 'overtime',
   })
   const advancesQuery = useQuery({
-    queryKey: ['salary-advances', year, page, search],
+    queryKey: ['salary-advances', me.active_company_id, year, page, searchTerm],
     queryFn: ({ signal }) =>
       api.list<SalaryAdvance>(
         '/salary-advances',
-        { ...period, page, page_size: pageSize, q: search, descending: true },
+        { ...period, page, page_size: pageSize, q: searchTerm, descending: true },
         signal,
       ),
     enabled: tab === 'advances',
@@ -638,9 +640,9 @@ export function EmployeesPage() {
     enabled: tab === 'shift-settings',
   })
   const earningsQuery = useQuery({
-    queryKey: ['open-earnings', year, page, search],
+    queryKey: ['open-earnings', me.active_company_id, year, page, searchTerm],
     queryFn: ({ signal }) =>
-      api.list<OpenEarning>('/open-earnings', { ...period, page, page_size: pageSize, q: search }, signal),
+      api.list<OpenEarning>('/open-earnings', { ...period, page, page_size: pageSize, q: searchTerm }, signal),
     enabled: tab === 'earnings',
   })
   const payrollMonth = payrollMonthSelection ? monthForFiscalYear(year, payrollMonthSelection) : ''

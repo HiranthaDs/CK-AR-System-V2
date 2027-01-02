@@ -296,6 +296,8 @@ function Ledger({ companies, item }: { companies: Company[]; item?: Stock }) {
           to_date: to || undefined,
         }),
       enabled: !to || to >= from,
+      staleTime: 30000,
+      refetchOnMount: true,
       refetchInterval: 60000,
     })),
   })
@@ -512,10 +514,19 @@ export function InventoryPage({ initial }: { initial?: string | null }) {
   const owner = companies.find((c) => c.company_id === scope) ?? active
   const visible = shared ? companies : [owner]
   const report = visible.every((c) => allowed(c, 'reports.read'))
+  const material =
+    !shared &&
+    owner.company_id === active.company_id &&
+    (tab === 'overview' || tab === 'chip' || tab === 'bulk' || tab === 'pellets') &&
+    !filter &&
+    !search
+  const showStock = tab !== 'packing' && tab !== 'movements' && (tab !== 'pellets' || material)
   const queries = useQueries({
-    queries: visible.map((c) => ({
+    queries: (showStock ? visible : []).map((c) => ({
       queryKey: ['inventory', 'watch', c.company_id],
       queryFn: ({ signal }: { signal: AbortSignal }) => all<Stock>('/inventory/watch', c.company_id, signal),
+      staleTime: 30000,
+      refetchOnMount: true,
       refetchInterval: 60000,
     })),
   })
@@ -591,12 +602,6 @@ export function InventoryPage({ initial }: { initial?: string | null }) {
       </Button>
     )
   }
-  const material =
-    !shared &&
-    owner.company_id === active.company_id &&
-    (tab === 'overview' || tab === 'chip' || tab === 'bulk' || tab === 'pellets') &&
-    !filter &&
-    !search
   const refresh = () =>
     void Promise.all(
       ['inventory', 'fulfilment', 'master'].map((key) => cache.invalidateQueries({ queryKey: [key] })),

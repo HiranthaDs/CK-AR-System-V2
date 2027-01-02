@@ -3,6 +3,7 @@ import { Check, ChevronDown, LoaderCircle, Search, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api, type ApiQuery } from '../lib/api'
+import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { Field, Input } from './UI'
 
 interface RemoteSelectProps<T> {
@@ -60,13 +61,8 @@ export function RemoteSelect<T>({
   const searchRef = useRef<HTMLInputElement>(null)
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
-  const [debouncedSearch, setDebouncedSearch] = useState('')
+  const debouncedSearch = useDebouncedSearch(search)
   const [position, setPosition] = useState<PopupPosition | null>(null)
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 250)
-    return () => window.clearTimeout(timer)
-  }, [search])
 
   const result = useQuery({
     queryKey: ['lookup', queryKey, query ?? {}, debouncedSearch],

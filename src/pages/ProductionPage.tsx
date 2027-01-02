@@ -38,6 +38,7 @@ import {
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { z } from 'zod/v3'
 import { api } from '../lib/api'
+import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { autoChipStockNameForConversion, conversionTypeForBulkMaterial } from '../lib/conversionSetup'
 import { localIsoDate, money, numberValue, quantity, recordValue, shortDate, titleCase } from '../lib/format'
 import type { BulkRmRate, Conversion, ConversionType, Employee, InventoryItem, InventoryPosition, MutationReceipt, Page, PieceworkRate, ProductionRun, ProductionSummary, RawMaterialPurchase } from '../types/api'
@@ -214,6 +215,7 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
   }
   const [page, setPage] = useState(1)
   const [search, setSearch] = useState('')
+  const searchTerm = useDebouncedSearch(search)
   const [purchaseOpen, setPurchaseOpen] = useState(false)
   const [bulkRateOpen, setBulkRateOpen] = useState(false)
   const [invoicePurchaseId, setInvoicePurchaseId] = useState<string | null>(null)
@@ -239,28 +241,28 @@ export function ProductionPage({company,year,permissions,initial}: {initial?:str
     enabled: tab === 'dashboard',
   })
   const ratesQuery = useQuery({
-    queryKey: ['piecework-rates', company, year, page, search],
-    queryFn: ({ signal }) => api.list<PieceworkRate>('/piecework-rates', { page, page_size: pageSize, q: search, descending: false }, signal),
+    queryKey: ['piecework-rates', company, year, page, searchTerm],
+    queryFn: ({ signal }) => api.list<PieceworkRate>('/piecework-rates', { page, page_size: pageSize, q: searchTerm, descending: false }, signal),
     enabled: tab === 'products' && master === 'Rate master',
   })
   const purchasesQuery = useQuery({
-    queryKey: ['rm-purchases', company, year, page, search],
-    queryFn: ({ signal }) => api.list<RawMaterialPurchase>('/rm-purchases', { ...period, page, page_size: pageSize, q: search }, signal),
+    queryKey: ['rm-purchases', company, year, page, searchTerm],
+    queryFn: ({ signal }) => api.list<RawMaterialPurchase>('/rm-purchases', { ...period, page, page_size: pageSize, q: searchTerm }, signal),
     enabled: tab === 'purchases',
   })
   const bulkRatesQuery = useQuery({
-    queryKey: ['bulk-rm-rates', company, year, page, search],
-    queryFn: ({ signal }) => api.list<BulkRmRate>('/bulk-rm-rates', { page, page_size: pageSize, q: search, descending: false }, signal),
+    queryKey: ['bulk-rm-rates', company, year, page, searchTerm],
+    queryFn: ({ signal }) => api.list<BulkRmRate>('/bulk-rm-rates', { page, page_size: pageSize, q: searchTerm, descending: false }, signal),
     enabled: tab === 'products' && master === 'Bulk RM rates',
   })
   const conversionsQuery = useQuery({
-    queryKey: ['conversions', company, year, page, search],
-    queryFn: ({ signal }) => api.list<Conversion>('/conversions', { ...period, page, page_size: pageSize, q: search }, signal),
+    queryKey: ['conversions', company, year, page, searchTerm],
+    queryFn: ({ signal }) => api.list<Conversion>('/conversions', { ...period, page, page_size: pageSize, q: searchTerm }, signal),
     enabled: tab === 'conversions',
   })
   const runsQuery = useQuery({
-    queryKey: ['production', company, year, page, search],
-    queryFn: ({ signal }) => api.list<ProductionRun>('/production', { ...period, page, page_size: pageSize, q: search }, signal),
+    queryKey: ['production', company, year, page, searchTerm],
+    queryFn: ({ signal }) => api.list<ProductionRun>('/production', { ...period, page, page_size: pageSize, q: searchTerm }, signal),
     enabled: tab === 'runs',
   })
   const viewingProducts = tab === 'products' && master === 'Products'

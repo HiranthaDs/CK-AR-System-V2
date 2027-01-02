@@ -83,7 +83,7 @@ export async function createFinancialPdfBlob(model: FinancialReportModel): Promi
     keywords: 'financial summary, account balances',
   })
 
-  addBrandLogo(document, { x: margin, y: 12, maxWidth: 34, maxHeight: 21 })
+  await addBrandLogo(document, { x: margin, y: 12, maxWidth: 34, maxHeight: 21 })
   let cursorY = 18
   const addPageIfNeeded = (minimumHeight: number) => {
     if (cursorY + minimumHeight <= pageHeight - 24) return

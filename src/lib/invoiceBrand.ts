@@ -22,7 +22,7 @@ export function invoiceCompany(company?: Partial<CompanyProfile> | null) {
   }
 }
 
-export function drawInvoiceHeader(document: jsPDF, options: {
+export async function drawInvoiceHeader(document: jsPDF, options: {
   company: ReturnType<typeof invoiceCompany>
   title: string
   number: string
@@ -34,7 +34,7 @@ export function drawInvoiceHeader(document: jsPDF, options: {
   document.rect(0, 0, width, 43, 'F')
   let companyX = margin
   try {
-    addBrandLogo(document, { x: margin, y: 8, maxWidth: 31, maxHeight: 22 }, company.code)
+    await addBrandLogo(document, { x: margin, y: 8, maxWidth: 31, maxHeight: 22 }, company.code)
     companyX = 50
   } catch {
     // Keep the document usable if a PDF renderer cannot decode the embedded image.
